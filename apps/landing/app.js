@@ -1,6 +1,6 @@
 const REPO = "glc-works/mihon-sync";
 const RELEASES_URL = `https://github.com/${REPO}/releases`;
-const FALLBACK_TAG = "v0.21.3-sync.49";
+const FALLBACK_TAG = "v0.21.3-sync.51";
 const FALLBACK_ARM64_URL = `${RELEASES_URL}/download/${FALLBACK_TAG}/mihon-sync-${FALLBACK_TAG}-arm64-v8a.apk`;
 const FALLBACK_UNIVERSAL_URL = `${RELEASES_URL}/download/${FALLBACK_TAG}/mihon-sync-${FALLBACK_TAG}-universal.apk`;
 const FALLBACK_NOGMS_ARM64_URL = `${RELEASES_URL}/download/${FALLBACK_TAG}/mihon-sync-${FALLBACK_TAG}-nogms_arm64-v8a.apk`;
@@ -46,6 +46,7 @@ const COPY = {
     fact_client: "Login 1-Klik",
     fact_client_val: "Akun GLC + WebDAV / S3",
     obtainium_label: "Update otomatis via Obtainium:",
+    obtainium_preset: "Preset JSON",
     copy_repo: "Salin URL Repo",
     copied: "Tersalin!",
     feat_heading: "Dirancang agar terasa instan",
@@ -53,9 +54,9 @@ const COPY = {
     f1_title: "Zero-Server Per-Device Delta Log",
     f1_body:
       "Setiap perangkat hanya menulis ke foldernya sendiri di storage cloud. Nol race condition, delta gzip di bawah 2 KB, dan compaction otomatis ke snapshot.",
-    f2_title: "1-Klik Akun GLC, Custom WebDAV, atau S3",
+    f2_title: "1-Klik Akun GLC (Gratis 500 MB), WebDAV, atau S3",
     f2_body:
-      "Login cepat via OIDC PKCE ke Akun GLC langsung terhubung ke GLC Drive, atau gunakan server WebDAV dan S3-compatible (R2/MinIO/AWS) milikmu sendiri.",
+      "Daftar akun @glmail.id gratis (500 MB Mail & Drive bersama) atau login 1-klik via OIDC PKCE langsung terhubung ke GLC Drive—atau pakai Custom WebDAV / S3 milikmu sendiri.",
     f3_title: "Migrasi Source Tanpa Hilang Jejak",
     f3_body:
       "Riwayat baca dan posisi halaman terakhir ikut dipindahkan, mendukung pencocokan chapter tanpa nomor standar, serta mencegah source lama balik jadi zombie.",
@@ -67,9 +68,9 @@ const COPY = {
     s1_title: "Unduh & Pasang APK",
     s1_body:
       "Ketuk tombol Unduh APK (ARM64), lalu izinkan instalasi aplikasi dari browser. Aplikasi muncul sebagai Mihon Sync.",
-    s2_title: "Masuk dengan Akun GLC",
+    s2_title: "Masuk atau Daftar Gratis GLC ID",
     s2_body:
-      "Buka Settings → Cloud Sync → ketuk Sign in with GLC Account (atau pilih Custom WebDAV / S3 jika memakai storage sendiri).",
+      "Ketuk Buat GLC ID gratis (500 MB @glmail.id) atau Masuk dengan Akun GLC saat onboarding / tab Lainnya — atau pilih Custom WebDAV / S3.",
     s3_title: "Lanjut Baca di Perangkat Lain",
     s3_body:
       "Pasang Mihon Sync di tablet atau HP kedua dengan akun yang sama. Pustaka, kategori, riwayat baca, dan halaman terakhir langsung tersinkron.",
@@ -96,7 +97,7 @@ const COPY = {
     priv_heading: "Privasi & Keamanan",
     priv_sub: "Data bacamu tetap milikmu sepenuhnya.",
     priv_1:
-      "Tanpa telemetri & tanpa pelacak: Firebase Crashlytics/Analytics upstream dinonaktifkan pada build fork Mihon Sync.",
+      "Transparan per varian build: Build Clean & No-GMS bebas GMS/Firebase sepenuhnya (zero telemetry); build Standard menyertakan Firebase Crashlytics opsional (opt-in) untuk laporan crash dan tidak pernah mengumpulkan riwayat bacaan.",
     priv_2:
       "Tanpa server sync perantara: Delta baca hanya dikirim langsung antara perangkatmu dan storage GLC Drive, WebDAV, atau S3 pilihanmu.",
     priv_3:
@@ -148,6 +149,7 @@ const COPY = {
     fact_client: "1-Click Sign-In",
     fact_client_val: "GLC Account + WebDAV / S3",
     obtainium_label: "Auto-updates via Obtainium:",
+    obtainium_preset: "JSON Preset",
     copy_repo: "Copy Repo URL",
     copied: "Copied!",
     feat_heading: "Built to stay fast and conflict-free",
@@ -155,9 +157,9 @@ const COPY = {
     f1_title: "Zero-Server Per-Device Delta Log",
     f1_body:
       "Each device writes exclusively to its own remote folder. Zero write races, sub-2 KB gzipped deltas, and periodic snapshot compaction.",
-    f2_title: "1-Click GLC Account, Custom WebDAV, or S3",
+    f2_title: "1-Click GLC Account (Free 500 MB), WebDAV, or S3",
     f2_body:
-      "Sign in with OIDC PKCE to pair GLC Drive automatically, or bring your own WebDAV or S3-compatible bucket (Cloudflare R2, MinIO, AWS S3).",
+      "Create a free @glmail.id account (500 MB shared Mail & Drive) or sign in 1-click via OIDC PKCE to pair GLC Drive—or bring your own WebDAV or S3-compatible bucket.",
     f3_title: "Smooth Source Migration",
     f3_body:
       "Carries over reading history and last page read, matches unnumbered chapters and oneshots, and tombstones the old source so it never comes back as a zombie.",
@@ -169,9 +171,9 @@ const COPY = {
     s1_title: "Download & Install APK",
     s1_body:
       "Tap Download APK (ARM64) and allow installing from your browser. The app installs cleanly as Mihon Sync.",
-    s2_title: "Sign In with GLC Account",
+    s2_title: "Sign In or Create a Free GLC ID",
     s2_body:
-      "Open Settings → Cloud Sync → tap Sign in with GLC Account (or configure Custom WebDAV / S3 with your own storage).",
+      "Tap Create free GLC ID (500 MB @glmail.id) or Sign in with GLC Account in onboarding or the More tab—or configure Custom WebDAV / S3.",
     s3_title: "Pick Up on Any Device",
     s3_body:
       "Install Mihon Sync on your tablet or second phone using the same account. Library, categories, history, and exact page progress sync automatically.",
@@ -198,7 +200,7 @@ const COPY = {
     priv_heading: "Privacy & Security",
     priv_sub: "Your reading data stays yours.",
     priv_1:
-      "Zero telemetry or tracking: upstream Firebase Crashlytics/Analytics are disabled on Mihon Sync fork builds.",
+      "Transparent by build variant: Clean & No-GMS builds completely omit GMS/Firebase (zero telemetry); Standard builds include opt-in Firebase Crashlytics for crash reports and never collect reading history.",
     priv_2:
       "No middleman sync server: reading deltas sync directly between your devices and your chosen GLC Drive, WebDAV, or S3 storage.",
     priv_3:

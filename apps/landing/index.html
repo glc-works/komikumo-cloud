@@ -164,6 +164,13 @@
 
             <div class="obtainium-row">
               <span data-i18n="obtainium_label">Update otomatis via Obtainium:</span>
+              <a
+                class="copy-link"
+                href="https://raw.githubusercontent.com/glc-works/mihon-sync/main/obtainium-preset.json"
+                target="_blank"
+                rel="noopener"
+                data-i18n="obtainium_preset"
+              >Preset JSON</a>
               <button id="copy-repo-btn" class="copy-link" type="button" data-i18n="copy_repo">Salin URL Repo</button>
             </div>
           </aside>
@@ -378,7 +385,7 @@
           <div class="release-notes-box">
             <ul class="release-notes-list">
               <li data-i18n="priv_1">
-                <strong>Tanpa telemetri &amp; tanpa pelacak</strong>: Firebase Crashlytics/Analytics upstream dinonaktifkan pada build fork Mihon Sync.
+                <strong>Transparan per varian build</strong>: Build Clean &amp; No-GMS bebas GMS/Firebase sepenuhnya (zero telemetry); build Standard menyertakan Firebase Crashlytics opsional (opt-in) untuk laporan crash dan tidak pernah mengumpulkan riwayat bacaan.
               </li>
               <li data-i18n="priv_2">
                 <strong>Tanpa server sync perantara</strong>: Delta baca hanya dikirim langsung antara perangkatmu dan storage GLC Drive, WebDAV, atau S3 pilihanmu.
