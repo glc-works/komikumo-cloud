@@ -67,13 +67,14 @@ pub struct ListCommentsQuery {
     pub sort: CommentSort,
 }
 
-// CORS_ALLOWED_ORIGIN unset means any origin (local dev); deploy/compose.yaml sets it.
-fn cors_layer(origin: Option<String>) -> CorsLayer {
-    let allow = match origin {
-        Some(o) => AllowOrigin::exact(
-            o.parse()
-                .expect("CORS_ALLOWED_ORIGIN is not a valid origin"),
-        ),
+// CORS_ALLOWED_ORIGIN is a comma-separated list; unset means any origin (local dev); deploy/compose.yaml sets it.
+fn cors_layer(origins: Option<String>) -> CorsLayer {
+    let allow = match origins {
+        Some(list) => AllowOrigin::list(list.split(',').map(|o| {
+            o.trim()
+                .parse()
+                .expect("CORS_ALLOWED_ORIGIN has an invalid origin")
+        })),
         None => AllowOrigin::any(),
     };
     CorsLayer::new()
@@ -361,19 +362,25 @@ mod tests {
     use tower::ServiceExt;
 
     #[tokio::test]
-    async fn cors_allows_only_the_configured_origin() {
+    async fn cors_allows_only_the_configured_origins() {
         let app: Router = Router::new()
             .route("/", get(|| async {}))
-            .layer(cors_layer(Some("https://msync.glcode.id".into())));
-        let req = Request::get("/")
-            .header("origin", "https://evil.example")
-            .body(Body::empty())
-            .unwrap();
-        let res = app.oneshot(req).await.unwrap();
-        assert_eq!(
-            res.headers()["access-control-allow-origin"],
-            "https://msync.glcode.id"
-        );
+            .layer(cors_layer(Some(
+                "https://msync.glcode.id, https://msync-app.glcode.id".into(),
+            )));
+        for (origin, allowed) in [
+            ("https://msync.glcode.id", true),
+            ("https://msync-app.glcode.id", true),
+            ("https://evil.example", false),
+        ] {
+            let req = Request::get("/")
+                .header("origin", origin)
+                .body(Body::empty())
+                .unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            let got = res.headers().get("access-control-allow-origin");
+            assert_eq!(got.map(|v| v.to_str().unwrap()), allowed.then_some(origin));
+        }
     }
 
     #[tokio::test]
