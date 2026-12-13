@@ -132,20 +132,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: |
-          node --check apps/landing/app.js
-          node --check apps/landing/qr.js
-          node -e '
-            const fs = require("fs");
-            const html = fs.readFileSync("apps/landing/index.html", "utf8");
-            for (const m of html.matchAll(/(?:src|href)="\.\/([^"]+)"/g)) {
-              const p = "apps/landing/" + m[1];
-              if (!fs.existsSync(p)) {
-                console.error("Missing local landing asset:", p);
-                process.exit(1);
-              }
-            }
-          '
+      - run: node apps/landing/scripts/check.mjs
 
   ci:
     name: CI

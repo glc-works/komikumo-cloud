@@ -1,0 +1,474 @@
+<!doctype html>
+<html lang="id" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Docs &amp; Guides — Mihon Sync</title>
+    <meta
+      name="description"
+      content="Panduan lengkap Mihon Sync: instalasi, migrasi backup .tachibk dari Mihon, setup GLC Drive / WebDAV / S3-R2, Multi-Profile Vaults, Desktop/PWA, BYOR plugins, dan FAQ."
+    />
+    <meta property="og:title" content="Docs &amp; Guides — Mihon Sync" />
+    <meta
+      property="og:description"
+      content="Dokumentasi lengkap setup sinkronisasi lintas perangkat, migrasi dari Mihon resmi, vault terenkripsi, dan troubleshooting."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://msync.glcode.id/docs.html" />
+    <meta property="og:image" content="https://msync.glcode.id/assets/og-card.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#faf4e6" />
+    <link rel="canonical" href="https://msync.glcode.id/docs.html" />
+    <link rel="alternate" hreflang="id" href="https://msync.glcode.id/docs.html" />
+    <link rel="alternate" hreflang="en" href="https://msync.glcode.id/en/docs.html" />
+    <link rel="alternate" hreflang="x-default" href="https://msync.glcode.id/docs.html" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body data-page="docs">
+    <a class="skip" href="#main" data-i18n="skip_main">Lompat ke konten utama</a>
+    <header class="site-header">
+      <div class="wrap header-inner">
+        <div class="brand-group">
+          <a class="brand" href="./">
+            <img src="./favicon.svg" alt="Mihon Sync" width="30" height="30" />
+            <span>Mihon Sync</span>
+          </a>
+          <a class="version-chip" href="./changelogs.html" data-live-version>v0.21.3-sync.49</a>
+        </div>
+
+        <nav class="nav-links" aria-label="Main navigation">
+          <a class="nav-link" href="./" data-i18n="nav_home">Beranda</a>
+          <a class="nav-link" href="./download.html" data-i18n="nav_download">Unduh</a>
+          <a class="nav-link" href="./docs.html" aria-current="page" data-i18n="nav_docs">Panduan</a>
+          <a class="nav-link" href="./faq.html" data-i18n="nav_faq">FAQ</a>
+          <a class="nav-link" href="./changelogs.html" data-i18n="nav_changelogs">Changelog</a>
+          <a class="nav-link" href="/app/" data-i18n="nav_community">Komunitas</a>
+          <a class="nav-link" href="https://glc-works.github.io/msync/" target="_blank" rel="noopener">Web PWA ↗</a>
+          <a class="nav-link" href="https://github.com/glc-works/mihon-sync" target="_blank" rel="noopener">GitHub ↗</a>
+        </nav>
+
+        <div class="header-controls">
+          <button id="lang-toggle" class="ctrl-btn" type="button" aria-label="Switch language">EN</button>
+          <button id="theme-toggle" class="ctrl-btn" type="button" aria-label="Switch theme">Dark</button>
+          <button id="menu-toggle" class="ctrl-btn menu-toggle" type="button" aria-expanded="false" aria-controls="mobile-drawer" aria-label="Toggle menu">☰</button>
+        </div>
+      </div>
+    </header>
+
+    <div id="mobile-drawer" class="mobile-drawer">
+      <nav aria-label="Mobile navigation">
+        <a class="nav-link" href="./" data-i18n="nav_home">Beranda</a>
+        <a class="nav-link" href="./download.html" data-i18n="nav_download">Unduh</a>
+        <a class="nav-link" href="./docs.html" aria-current="page" data-i18n="nav_docs">Panduan</a>
+        <a class="nav-link" href="./faq.html" data-i18n="nav_faq">FAQ</a>
+        <a class="nav-link" href="./changelogs.html" data-i18n="nav_changelogs">Changelog</a>
+          <a class="nav-link" href="/app/" data-i18n="nav_community">Komunitas</a>
+        <a class="nav-link" href="https://glc-works.github.io/msync/" target="_blank" rel="noopener">Web PWA (iOS/Browser) ↗</a>
+        <a class="nav-link" href="https://github.com/glc-works/mihon-sync" target="_blank" rel="noopener">GitHub ↗</a>
+      </nav>
+    </div>
+
+    <main id="main" class="wrap docs-shell">
+      <aside class="docs-sidebar" aria-label="Documentation navigation">
+        <label for="docs-search" class="sr-only">Filter documentation</label>
+        <input id="docs-search" class="docs-search" type="search" placeholder="Cari panduan / FAQ… (/)" autocomplete="off" />
+
+        <div class="docs-group-title" data-i18n="doc_g_start">Mulai</div>
+        <nav class="docs-nav">
+          <a href="#getting-started" class="active" data-i18n="doc_s_start">Mulai Cepat &amp; Varian APK</a>
+          <a href="#migrate" data-i18n="doc_s_mig">Migrasi dari Mihon (.tachibk)</a>
+          <a href="#sync-setup" data-i18n="doc_s_sync">Setup Cloud Sync</a>
+        </nav>
+
+        <div class="docs-group-title" data-i18n="doc_g_adv">Fitur Lanjutan</div>
+        <nav class="docs-nav">
+          <a href="#vaults" data-i18n="doc_s_vault">Multi-Profile &amp; Stealth Vault</a>
+          <a href="#desktop-pwa" data-i18n="doc_s_desk">Desktop &amp; Web PWA</a>
+          <a href="#extensions" data-i18n="doc_s_ext">Ekstensi &amp; Portable Plugins</a>
+          <a href="#trackers" data-i18n="doc_s_track">Tracker &amp; Library Tools</a>
+        </nav>
+
+        <div class="docs-group-title" data-i18n="doc_g_help">Bantuan</div>
+        <nav class="docs-nav">
+          <a href="#faq" data-i18n="doc_s_faq">FAQ &amp; Troubleshooting</a>
+          <a href="#security" data-i18n="doc_s_sec">Privasi &amp; Keamanan</a>
+        </nav>
+      </aside>
+
+      <article class="docs-content" id="docs-content">
+        <header style="margin-bottom: 36px;">
+          <p class="kicker" data-i18n="doc_kicker">DOCUMENTATION &amp; GUIDES</p>
+          <h1 style="font-size: clamp(30px, 4vw, 44px);" data-i18n="doc_h1">Panduan Mihon Sync</h1>
+          <p class="lead" data-i18n="doc_lead">
+            Semua yang perlu kamu ketahui untuk memasang Mihon Sync, memindahkan pustaka Mihon lama, mengatur sinkronisasi lintas perangkat, dan memecahkan kendala umum.
+          </p>
+        </header>
+
+        <section class="doc-section" id="getting-started">
+          <h2 data-i18n="d1_h2">1. Panduan Install dari Nol &amp; Varian APK</h2>
+
+          <div data-lang="id">
+            <p>
+              Baru pertama kali pakai Mihon Sync? Ikuti <strong>5 tahapan urut</strong> di bawah ini dari unduh APK sampai siap baca komik—kurang dari 3 menit:
+            </p>
+
+            <div class="step-cards">
+              <div class="step-card">
+                <div class="step-num">01</div>
+                <div class="step-body">
+                  <h3>Unduh &amp; Pasang Aplikasi (.apk)</h3>
+                  <ol>
+                    <li>Buka halaman <a href="./download.html" style="color: var(--accent); font-weight: 700; text-decoration: underline;">Unduh Mihon Sync</a> dan pilih <strong>Standard APK (ARM64-v8a)</strong> untuk hampir semua HP Android modern (atau <strong>No-GMS</strong> untuk Huawei).</li>
+                    <li>Setelah selesai terunduh, buka berkas <code class="inline-code">.apk</code> lewat notifikasi atau File Manager.</li>
+                    <li>Jika Android menampilkan pesan blokir pemasangan, ketuk <strong>Setelan (Settings)</strong> → aktifkan <strong>Izinkan dari sumber ini (Allow from this source)</strong> untuk browser/File Manager-mu, lalu kembali dan ketuk <strong>Pasang (Install)</strong>.</li>
+                  </ol>
+                </div>
+              </div>
+
+              <div class="step-card">
+                <div class="step-num">02</div>
+                <div class="step-body">
+                  <h3>Setup Awal (Pilih Folder Penyimpanan)</h3>
+                  <ol>
+                    <li>Buka <strong>Mihon Sync</strong> pertama kali untuk menjalankan panduan onboarding.</li>
+                    <li>Saat diminta <strong>Storage location</strong>, buat folder baru di penyimpanan internal (misalnya <code class="inline-code">/Internal Storage/MihonSync/</code>), lalu pilih folder tersebut dan ketuk <strong>Gunakan folder ini</strong>.</li>
+                    <li><strong>Jangan pilih</strong> folder sistem seperti <code class="inline-code">Downloads</code> atau <code class="inline-code">Documents</code> karena dibatasi oleh Android 11+ (Scoped Storage).</li>
+                    <li>Izinkan notifikasi agar progres unduhan &amp; update bab baru terlihat.</li>
+                  </ol>
+                </div>
+              </div>
+
+              <div class="step-card">
+                <div class="step-num">03</div>
+                <div class="step-body">
+                  <h3>Tambahkan Repo &amp; Pasang Ekstensi (Sumber Komik)</h3>
+                  <p>Mihon Sync tidak menyertakan situs komik bawaan. Agar bisa mencari komik, tambahkan sumber dengan salah satu cara:</p>
+                  <ol>
+                    <li><strong>Ekstensi APK (paling umum):</strong> buka <span class="ui-path">More → Settings → Browse → Extension repos</span> → ketuk <strong>Add</strong> → tempel URL <code class="inline-code">index.min.json</code> dari repo komunitas yang kamu percaya (atau klik tautan 1-klik <code class="inline-code">tachiyomi://add-repo?url=...</code>).</li>
+                    <li>Pindah ke tab <span class="ui-path">Browse → Extensions</span> lalu <strong>tarik layar ke bawah</strong> (<em>pull to refresh</em>) sampai daftar ekstensi muncul.</li>
+                    <li>Cari sumber yang diinginkan → ketuk tombol <strong>Install</strong> → izinkan <strong>Install unknown apps</strong> untuk Mihon Sync (cukup sekali saja) → ketuk <strong>Trust</strong> jika muncul prompt keamanan tanda tangan.</li>
+                    <li>Pindah ke <span class="ui-path">Browse → Sources</span>. Jika sumber belum muncul, ketuk ikon <strong>Filter</strong> di pojok kanan atas lalu centang bahasa sumbernya (mis. <em>Indonesian</em>, <em>English</em>, <em>Japanese</em>).</li>
+                  </ol>
+                  <p style="font-size: 13.5px;">
+                    Pakai build <strong>Clean</strong>, <strong>Desktop</strong>, <strong>Web PWA</strong>, atau komik offline? Lihat detail lengkap di <a href="#extensions" style="color: var(--accent); font-weight: 700; text-decoration: underline;">Bagian 6: Cara Pasang Ekstensi &amp; Portable Plugins</a>.
+                  </p>
+                </div>
+              </div>
+
+              <div class="step-card">
+                <div class="step-num">04</div>
+                <div class="step-body">
+                  <h3>Cari &amp; Tambahkan Komik ke Library</h3>
+                  <ol>
+                    <li>Di <span class="ui-path">Browse → Sources</span>, pilih salah satu sumber lalu jelajahi tab <strong>Popular</strong> / <strong>Latest</strong>, atau ketuk ikon <strong>Cari (Search)</strong> di pojok kanan atas untuk <strong>Global Search</strong> lintas semua sumber sekaligus.</li>
+                    <li>Ketuk judul yang kamu mau → ketuk tombol <strong>Add to library</strong> (ikon hati) agar masuk ke pustakamu.</li>
+                    <li>Ketuk bab untuk mulai membaca!</li>
+                  </ol>
+                  <p style="font-size: 13.5px;">
+                    <strong>Tips bila judul tidak ketemu:</strong> sebagian sumber memakai judul <em>romaji Jepang</em> atau ejaan berbeda — contoh: coba <code class="inline-code">Boku no Hero Academia</code> alih-alih <code class="inline-code">My Hero Academia</code>, atau <code class="inline-code">Bungou Stray Dogs</code> vs <code class="inline-code">Bungo Stray Dogs</code>.
+                  </p>
+                </div>
+              </div>
+
+              <div class="step-card">
+                <div class="step-num">05</div>
+                <div class="step-body">
+                  <h3>(Opsional) Aktifkan Cloud Sync ke HP Lain / Laptop / iPhone</h3>
+                  <p>
+                    Buka <span class="ui-path">More → Settings → Cloud Sync</span> lalu hubungkan ke <strong>GLC Drive (1-klik)</strong>, <strong>WebDAV</strong>, atau <strong>S3 / Cloudflare R2</strong> milikmu sendiri. Setelah itu, progres bacamu otomatis sinkron dengan HP kedua, MSync Desktop, maupun iOS Web PWA (<a href="#sync-setup" style="color: var(--accent); font-weight: 700; text-decoration: underline;">lihat panduan Setup Sync</a>).
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <h3>Memilih Varian APK yang Tepat</h3>
+          </div>
+
+          <div data-lang="en">
+            <p>
+              First time installing Mihon Sync? Follow these <strong>5 clear steps</strong> from downloading the APK to reading your first chapter—takes under 3 minutes:
+            </p>
+
+            <div class="step-cards">
+              <div class="step-card">
+                <div class="step-num">01</div>
+                <div class="step-body">
+                  <h3>Download &amp; Install the App (.apk)</h3>
+                  <ol>
+                    <li>Open the <a href="./download.html" style="color: var(--accent); font-weight: 700; text-decoration: underline;">Download Center</a> and grab <strong>Standard APK (ARM64-v8a)</strong> for almost all modern Android phones (or <strong>No-GMS</strong> for Huawei).</li>
+                    <li>Once downloaded, tap the <code class="inline-code">.apk</code> file from your notifications or File Manager.</li>
+                    <li>If Android blocks installation, tap <strong>Settings</strong> → toggle on <strong>Allow from this source</strong> for your browser/File Manager, then go back and tap <strong>Install</strong>.</li>
+                  </ol>
+                </div>
+              </div>
+
+              <div class="step-card">
+                <div class="step-num">02</div>
+                <div class="step-body">
+                  <h3>First-Launch Setup (Pick Storage Folder)</h3>
+                  <ol>
+                    <li>Open <strong>Mihon Sync</strong> to walk through quick onboarding.</li>
+                    <li>When asked for a <strong>Storage location</strong>, create a dedicated folder in internal storage (e.g. <code class="inline-code">/Internal Storage/MihonSync/</code>), select it, and tap <strong>Use this folder</strong>.</li>
+                    <li><strong>Do not pick</strong> system folders like <code class="inline-code">Downloads</code> or <code class="inline-code">Documents</code>—Android 11+ Scoped Storage restricts them.</li>
+                    <li>Allow notifications so chapter downloads and library updates display properly.</li>
+                  </ol>
+                </div>
+              </div>
+
+              <div class="step-card">
+                <div class="step-num">03</div>
+                <div class="step-body">
+                  <h3>Add a Repository &amp; Install Extensions (Sources)</h3>
+                  <p>Mihon Sync comes with zero built-in comic sites. Add sources using any of these options:</p>
+                  <ol>
+                    <li><strong>APK Extensions (most common):</strong> go to <span class="ui-path">More → Settings → Browse → Extension repos</span> → tap <strong>Add</strong> → paste a trusted community <code class="inline-code">index.min.json</code> URL (or tap a 1-click <code class="inline-code">tachiyomi://add-repo?url=...</code> link).</li>
+                    <li>Open <span class="ui-path">Browse → Extensions</span> and <strong>pull down to refresh</strong> until the extension list appears.</li>
+                    <li>Search for a source → tap <strong>Install</strong> → grant <strong>Install unknown apps</strong> for Mihon Sync (one-time) → tap <strong>Trust</strong> if prompted to verify its signature.</li>
+                    <li>Switch to <span class="ui-path">Browse → Sources</span>. If a source isn't visible yet, tap the <strong>Filter</strong> icon in the top-right and enable its language (e.g. <em>English</em>, <em>Indonesian</em>, <em>Japanese</em>).</li>
+                  </ol>
+                  <p style="font-size: 13.5px;">
+                    Using the <strong>Clean</strong> build, <strong>Desktop</strong>, <strong>Web PWA</strong>, or offline files? See full steps in <a href="#extensions" style="color: var(--accent); font-weight: 700; text-decoration: underline;">Section 6: How to Install Extensions &amp; Portable Plugins</a>.
+                  </p>
+                </div>
+              </div>
+
+              <div class="step-card">
+                <div class="step-num">04</div>
+                <div class="step-body">
+                  <h3>Find &amp; Add Series to Your Library</h3>
+                  <ol>
+                    <li>Under <span class="ui-path">Browse → Sources</span>, tap a source to browse <strong>Popular</strong> / <strong>Latest</strong>, or tap the top-right <strong>Search</strong> icon for <strong>Global Search</strong> across all installed sources.</li>
+                    <li>Tap any series → press <strong>Add to library</strong> (heart icon).</li>
+                    <li>Tap a chapter and start reading!</li>
+                  </ol>
+                  <p style="font-size: 13.5px;">
+                    <strong>Can't find a title?</strong> Some sources use <em>romanized Japanese</em> or alternate spellings—for example, try <code class="inline-code">Boku no Hero Academia</code> instead of <code class="inline-code">My Hero Academia</code>, or <code class="inline-code">Bungou Stray Dogs</code> vs <code class="inline-code">Bungo Stray Dogs</code>.
+                  </p>
+                </div>
+              </div>
+
+              <div class="step-card">
+                <div class="step-num">05</div>
+                <div class="step-body">
+                  <h3>(Optional) Enable Cloud Sync Across Devices</h3>
+                  <p>
+                    Go to <span class="ui-path">More → Settings → Cloud Sync</span> and connect your own <strong>GLC Drive (1-click)</strong>, <strong>WebDAV</strong>, or <strong>S3 / Cloudflare R2</strong>. Your library and page progress will automatically stay in sync across Android, MSync Desktop, and iOS Web PWA (<a href="#sync-setup" style="color: var(--accent); font-weight: 700; text-decoration: underline;">see Sync Setup guide</a>).
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <h3>Choosing the Right APK Variant</h3>
+          </div>
+
+          <p data-i18n="d1_p1">
+            Mihon Sync membutuhkan <strong>Android 8.0 (API 26)</strong> atau lebih baru dan terpasang sebagai aplikasi terpisah (<code class="inline-code">id.glcode.mihonsync</code>), sehingga tidak pernah menimpa instalasi Mihon resmi (<code class="inline-code">app.mihon</code>).
+          </p>
+          <ul>
+            <li data-i18n="d1_l1"><strong>Standard ARM64-v8a (Direkomendasikan):</strong> Untuk hampir semua HP &amp; tablet Android modern. Ukuran lebih kecil dan optimal.</li>
+            <li data-i18n="d1_l2"><strong>No-GMS (Huawei / HarmonyOS 2–4):</strong> Dibangun tanpa Google Play Services &amp; Firebase dengan package ID yang sama, menjaga callback OIDC GLC tetap lancar di perangkat Huawei.</li>
+            <li data-i18n="d1_l3"><strong>Clean (AppGallery / BYOR):</strong> Bebas izin installer APK eksternal; gunakan plugin portabel <code class="inline-code">.msync-src.json</code> dan paket Aidoku <code class="inline-code">.aix</code>.</li>
+            <li data-i18n="d1_l4"><strong>Universal:</strong> Mencakup semua arsitektur CPU (ARM64, ARMv7, x86_64) jika ragu dengan arsitektur perangkat.</li>
+          </ul>
+          <div class="callout info">
+            <strong data-i18n="d1_tip_t">Tips Pembaruan Otomatis</strong>
+            <span data-i18n="d1_tip_b">Mihon Sync sudah memiliki in-app updater (mendukung changelog kumulatif multi-versi via feed statis). Kamu juga bisa menambahkan <code class="inline-code">https://github.com/glc-works/mihon-sync</code> ke Obtainium.</span>
+          </div>
+        </section>
+
+        <section class="doc-section" id="migrate">
+          <h2 data-i18n="d2_h2">2. Migrasi dari Mihon Resmi (.tachibk)</h2>
+          <p data-i18n="d2_p1">
+            Karena Mihon Sync menjaga kompatibilitas 100% terhadap format backup <code class="inline-code">.tachibk</code>, seluruh pustaka, kategori, riwayat baca, progress halaman, tracker, dan daftar extension repo dapat dipindahkan dalam hitungan detik:
+          </p>
+          <ol>
+            <li data-i18n="d2_s1">Di Mihon resmi, buka <strong>More → Data and storage → Create backup</strong> (atau ambil berkas terbaru di folder <code class="inline-code">autobackup</code>).</li>
+            <li data-i18n="d2_s2">Buka <strong>Mihon Sync</strong> → saat onboarding atau lewat <strong>Settings → Cloud Sync</strong>, ketuk <strong>Migrasi dari Mihon (.tachibk)</strong> dan pilih file backup tadi.</li>
+            <li data-i18n="d2_s3">Setelah restore selesai, aktifkan Cloud Sync. Mihon Sync otomatis memadatkan dan mengunggah pustakamu ke storage cloud agar langsung muncul di tablet, HP kedua, atau Desktop.</li>
+          </ol>
+        </section>
+
+        <section class="doc-section" id="sync-setup">
+          <h2 data-i18n="d3_h2">3. Setup Cloud Sync (Zero-Server)</h2>
+          <p data-i18n="d3_p1">
+            Setiap perangkat hanya menulis ke folder miliknya sendiri (<code class="inline-code">devices/&lt;device_id&gt;/</code>) dalam format Gzipped JSONL (<code class="inline-code">&lt; 2 KB</code> per delta) dengan resolusi konflik deterministik Last-Write-Wins (LWW) dan anti-zombie tombstones.
+          </p>
+
+          <h3 data-i18n="d3_glc_h3">Opsi A: 1-Klik Akun GLC → GLC Drive</h3>
+          <p data-i18n="d3_glc_p">
+            Buka <strong>Settings → Cloud Sync → Sign in with GLC Account</strong>. Login via OIDC PKCE (<code class="inline-code">account.glcode.id</code>), pilih mailbox/drive jika memiliki lebih dari satu, lalu tekan Sync. Saat kamu disconnect, refresh token dicabut otomatis di server.
+          </p>
+
+          <h3 data-i18n="d3_dav_h3">Opsi B: Custom WebDAV (Nextcloud, Koofr, Synology NAS)</h3>
+          <p data-i18n="d3_dav_p">
+            Masukkan URL folder dasar HTTPS (mis. <code class="inline-code">https://cloud.example.com/remote.php/dav/files/user/msync/</code>), username, dan App Password. Gunakan App Password khusus, bukan password akun utama.
+          </p>
+
+          <h3 data-i18n="d3_s3_h3">Opsi C: Custom S3-Compatible (Cloudflare R2, MinIO, AWS S3, Backblaze B2)</h3>
+          <p data-i18n="d3_s3_p">
+            Isi Endpoint URL, Region (mis. <code class="inline-code">auto</code> untuk Cloudflare R2), Bucket, Access Key ID, dan Secret Access Key. Klien menggunakan penandatanganan AWS SigV4 langsung dari perangkat.
+          </p>
+
+          <pre><code>msync-root/
+  devices/&lt;device_id&gt;/head.json
+  devices/&lt;device_id&gt;/snapshot-&lt;seq&gt;.jsonl.gz
+  devices/&lt;device_id&gt;/ops/&lt;seq&gt;.jsonl.gz
+  vaults/&lt;profile_namespace_id&gt;/state.mse2</code></pre>
+        </section>
+
+        <section class="doc-section" id="vaults">
+          <h2 data-i18n="d4_h2">4. Multi-Profile Vaults &amp; Stealth PIN</h2>
+          <p data-i18n="d4_p1">
+            Kamu bisa membuat profil pustaka tak terbatas di <strong>More → Profiles</strong>—misalnya memisahkan komik harian dari koleksi pribadi atau NSFW.
+          </p>
+          <ul>
+            <li data-i18n="d4_l1"><strong>Stealth PIN Routing:</strong> Masukkan PIN profil tertentu di layar kunci untuk langsung masuk ke profil tersebut tanpa menampilkan daftar profil rahasia.</li>
+            <li data-i18n="d4_l2"><strong>Enkripsi End-to-End (.mse2):</strong> Data profil privat diturunkan kuncinya dengan <strong>Argon2id</strong> dan dienkripsi dengan <strong>XChaCha20-Poly1305</strong> sebelum diunggah ke cloud.</li>
+            <li data-i18n="d4_l3"><strong>Pairing Lintas Perangkat:</strong> Gunakan <strong>Sync Namespace ID</strong> kustom yang sama pada perangkat Android, Desktop, dan Web PWA agar vault yang sama tersinkron secara aman.</li>
+            <li data-i18n="d4_l4"><strong>Isolasi Fail-Closed:</strong> Pustaka, riwayat, kategori, dan tracker outbox antar profil benar-benar terisolasi.</li>
+          </ul>
+        </section>
+
+        <section class="doc-section" id="desktop-pwa">
+          <h2 data-i18n="d5_h2">5. MSync Desktop (Tauri v2) &amp; Web PWA</h2>
+          <p data-i18n="d5_p1">
+            Companion lintas platform <a href="https://github.com/glc-works/msync" target="_blank" rel="noopener" style="color: var(--accent); text-decoration: underline;">glc-works/msync</a> menjalankan inti Rust <code class="inline-code">msync-core v0.5.1</code> yang sama persis dalam bentuk WebAssembly (3.9 MB).
+          </p>
+          <ul>
+            <li data-i18n="d5_l1"><strong>Desktop (Linux, macOS, Windows):</strong> Memakai bridge HTTP native (<code class="inline-code">msync_native_fetch</code>) tanpa hambatan CORS dengan proteksi SSRF DNS pinning dan blokir downgrade HTTPS.</li>
+            <li data-i18n="d5_l2"><strong>Web PWA (iOS / iPadOS / Browser):</strong> Buka <a href="https://glc-works.github.io/msync/" target="_blank" rel="noopener" style="color: var(--accent); text-decoration: underline;">glc-works.github.io/msync</a> lalu pilih <em>Add to Home Screen</em>.</li>
+            <li data-i18n="d5_l3"><strong>Suwayomi &amp; Komga:</strong> Hubungkan server bacaan self-hosted dan tetap sinkronkan progres bacanya dengan Android Mihon Sync.</li>
+          </ul>
+        </section>
+
+        <section class="doc-section" id="extensions">
+          <h2 data-i18n="d6_h2">6. Cara Pasang Ekstensi &amp; Portable Plugins</h2>
+          <p data-i18n="d6_p1">
+            Mihon Sync <strong>tidak menyertakan sumber komik bawaan</strong> (<em>Bring Your Own Repo / BYOR</em>). Karena <code class="inline-code">:source-api</code>, <code class="inline-code">NetworkHelper</code>, dan <code class="inline-code">ExtensionLoader</code> dijaga 100% utuh, kamu bisa memasang ekstensi APK komunitas maupun plugin portabel non-APK dengan langkah berikut:
+          </p>
+
+          <h3 data-i18n="d6_apk_h3">Opsi A: Ekstensi APK Mihon (Build Standard &amp; Huawei No-GMS)</h3>
+          <ol>
+            <li data-i18n="d6_apk_s1">Buka <strong>More → Settings → Browse → Extension repos</strong>, lalu ketuk tombol <strong>Add</strong> (atau langsung klik tautan 1-klik <code class="inline-code">tachiyomi://add-repo?url=...</code> dari penyedia repo komunitas yang kamu percaya).</li>
+            <li data-i18n="d6_apk_s2">Tempel URL <code class="inline-code">index.min.json</code> dari repositori ekstensi pihak ketiga, lalu ketuk <strong>Add</strong>.</li>
+            <li data-i18n="d6_apk_s3">Buka tab <strong>Browse → Extensions</strong>, lalu tarik ke bawah (<em>pull to refresh</em>) hingga daftar ekstensi tampil.</li>
+            <li data-i18n="d6_apk_s4">Cari sumber yang diinginkan dan ketuk <strong>Install</strong>. Jika Android meminta izin <em>Install unknown apps</em> untuk pertama kali, izinkan lalu kembali untuk menyelesaikan pemasangan.</li>
+            <li data-i18n="d6_apk_s5">Jika muncul prompt keamanan tanda tangan, ketuk <strong>Trust</strong> agar ekstensi dapat berjalan.</li>
+            <li data-i18n="d6_apk_s6">Buka tab <strong>Browse → Sources</strong>. Jika sumber tidak langsung terlihat karena beda bahasa dengan HP-mu, ketuk ikon <strong>Filter</strong> di pojok kanan atas lalu aktifkan bahasanya (mis. Indonesian, English, Japanese).</li>
+          </ol>
+
+          <div class="callout info">
+            <strong data-i18n="d6_tip_t">Tips Xiaomi / MIUI &amp; Update Ekstensi Otomatis</strong>
+            <span data-i18n="d6_tip_b">Jika pemasangan ekstensi gagal di Xiaomi/MIUI, ubah installer di More → Settings → Advanced → Extension installer ke Legacy. Untuk update ekstensi massal tanpa konfirmasi berulang di Android 12+, gunakan PackageInstaller atau Shizuku.</span>
+          </div>
+
+          <h3 data-i18n="d6_port_h3">Opsi B: Portable Plugins Non-APK &amp; Aidoku .aix (Clean BYOR, Desktop &amp; Web PWA)</h3>
+          <p data-i18n="d6_p2">
+            Cocok untuk build <strong>Clean</strong> (tanpa izin install APK), <strong>MSync Desktop</strong>, dan <strong>Web PWA</strong>, sekaligus bisa dipakai di Standard &amp; No-GMS. Seluruh plugin diverifikasi SHA-256 dan berjalan aman di dalam sandbox Rust <code class="inline-code">wasmi</code>.
+          </p>
+          <ol>
+            <li data-i18n="d6_port_s1">Di Android, buka <strong>More → Settings → Browse → Portable plugin repos (Non-APK)</strong>. Di <strong>MSync Desktop / Web PWA</strong>, buka menu <strong>Sources</strong> di sidebar kiri.</li>
+            <li data-i18n="d6_port_s2">Pilih <strong>Add signed repo</strong>, masukkan URL <code class="inline-code">index.json</code> (HTTPS) dari repo bertanda tangan Ed25519 (dan opsional kunci publik tersemat), lalu ketuk <strong>Verify &amp; add</strong>—atau pilih <strong>Import .msync-src.json</strong> / paket Aidoku <code class="inline-code">.aix</code> langsung dari penyimpanan.</li>
+            <li data-i18n="d6_port_s3">Ketuk <strong>Install</strong> pada plugin yang diinginkan. Sumber akan langsung aktif di tab Browse sesuai kebijakan NSFW profil aktif (profil SFW otomatis menyembunyikan plugin dewasa).</li>
+          </ol>
+
+          <h3 data-i18n="d6_loc_h3">Opsi C: Local Source (Komik Offline Tanpa Ekstensi)</h3>
+          <p data-i18n="d6_loc_p">
+            Simpan berkas komikmu di <code class="inline-code">&lt;Storage Location&gt;/local/&lt;Judul Manga&gt;/&lt;Bab&gt;.cbz</code> (atau folder gambar per bab), lalu buka <strong>Browse → Sources → Local source</strong> untuk langsung membacanya secara offline.
+          </p>
+
+          <div class="callout warn">
+            <strong data-i18n="d6_disc_t">Catatan BYOR (Bring Your Own Repo)</strong>
+            <span data-i18n="d6_disc_b">Mihon Sync tidak menghosting, menyediakan, ataupun berafiliasi dengan repositori ekstensi pihak ketiga mana pun. Pastikan kamu hanya menambahkan repo dari sumber komunitas yang kamu percaya.</span>
+          </div>
+        </section>
+
+        <section class="doc-section" id="trackers">
+          <h2 data-i18n="d7_h2">7. Tracker &amp; Alat Pustaka Lanjutan</h2>
+          <ul>
+            <li data-i18n="d7_l1"><strong>Import from Tracker:</strong> Impor seluruh daftar bacaan dari AniList atau MyAnimeList ke pustaka perangkat dengan pilihan source &amp; kategori.</li>
+            <li data-i18n="d7_l2"><strong>Bulk Auto-Track:</strong> Pasangkan banyak judul sekaligus ke tracker dengan preview kandidat &amp; switcher pencocokan manual.</li>
+            <li data-i18n="d7_l3"><strong>Library Duplicate Detector:</strong> Temukan judul duplikat lintas source/bahasa dan gabungkan dengan <em>Smart Merge</em> agar progress tertinggi tetap terjaga.</li>
+            <li data-i18n="d7_l4"><strong>Batch Source Migration:</strong> Pindahkan seluruh judul dari source yang down ke source alternatif sambil mempertahankan progress bab &amp; halaman.</li>
+          </ul>
+        </section>
+
+        <section class="doc-section" id="faq">
+          <h2 data-i18n="d8_h2">8. FAQ &amp; Troubleshooting</h2>
+          <div class="faq-list">
+            <details class="faq-item" open>
+              <summary data-i18n="faq1_title">Apakah aman dipasang berdampingan dengan Mihon resmi?</summary>
+              <div class="faq-answer" data-i18n="faq1_body">
+                Ya. Mihon Sync memakai package ID <code class="inline-code">id.glcode.mihonsync</code> dengan ikon &amp; database terpisah, tidak akan menimpa data Mihon resmi (<code class="inline-code">app.mihon</code>). Build Nightly memakai <code class="inline-code">id.glcode.mihonsync.debug</code>.
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary data-i18n="faq2_title">Halaman sumber terkena Cloudflare / gagal termuat?</summary>
+              <div class="faq-answer" data-i18n="faq2_body">
+                Buka halaman detail manga → ketuk ikon WebView (globe) di kanan atas untuk menyelesaikan verifikasi browser secara normal, lalu kembali dan muat ulang daftar bab. Mihon Sync tidak pernah melakukan bypass CAPTCHA otomatis.
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary data-i18n="faq3_title">Kenapa muncul peringatan saat bulk library update?</summary>
+              <div class="faq-answer" data-i18n="faq3_body">
+                Batasi kategori yang diperbarui otomatis di <strong>Settings → Library</strong> agar ekstensi sumber tidak terkena rate limit (HTTP 429) atau blokir IP sementara. Circuit breaker bawaan juga melindungi sumber yang sedang down agar tidak menghambat sumber sehat.
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary data-i18n="faq4_title">Bagaimana jika gagal install update dari v0.21.3-sync.1 / sync.2?</summary>
+              <div class="faq-answer" data-i18n="faq4_body">
+                Kunci tanda tangan rilis resmi berubah setelah sync.2 sehingga Android menolak update langsung. Pastikan data sudah tersinkron ke cloud (atau buat backup <code class="inline-code">.tachibk</code>), copot aplikasi lama, lalu pasang APK terbaru.
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary data-i18n="faq5_title">Apakah gambar unduhan muncul di Galeri foto HP?</summary>
+              <div class="faq-answer" data-i18n="faq5_body">
+                Tidak, selama berkas <code class="inline-code">.nomedia</code> ada di folder unduhan Mihon Sync. Jika galeri sempat memindai folder lama, pastikan file kosong bernama <code class="inline-code">.nomedia</code> berada di root folder downloads.
+              </div>
+            </details>
+          </div>
+          <div style="margin-top: 18px;">
+            <a class="btn btn-secondary btn-sm" href="./faq.html" data-i18n="docs_full_faq_btn">Buka Halaman FAQ Lengkap (43 Pertanyaan) →</a>
+          </div>
+        </section>
+
+        <section class="doc-section" id="security">
+          <h2 data-i18n="d9_h2">9. Privasi &amp; Keamanan</h2>
+          <div class="callout ok">
+            <strong data-i18n="d9_box_t">Prinsip Data Mihon Sync</strong>
+            <span data-i18n="d9_box_b">Zero server sync perantara, zero pelacakan bacaan, dan kode 100% open-source di bawah lisensi Apache-2.0.</span>
+          </div>
+          <ul>
+            <li data-i18n="priv_1"><strong>Tanpa telemetri &amp; pelacak:</strong> Build No-GMS &amp; Clean menghilangkan GMS/Firebase sepenuhnya, dan aplikasi tidak pernah mengumpulkan riwayat bacaanmu.</li>
+            <li data-i18n="priv_2"><strong>Kredensial terenkripsi di perangkat:</strong> Token OIDC, password WebDAV, dan secret key S3 disimpan menggunakan <strong>AndroidKeyStore AES-256-GCM</strong>.</li>
+            <li data-i18n="priv_3"><strong>Pencabutan token &amp; kontrol penuh:</strong> Putuskan koneksi sync kapan saja untuk mencabut refresh token dan menghapus data remote langsung dari storage milikmu sendiri.</li>
+          </ul>
+        </section>
+      </article>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap">
+        <div class="footer-bottom" style="border-top: 0; padding-top: 0;">
+          <span>Mihon Sync · Apache-2.0 · <a href="./" data-i18n="nav_home" style="text-decoration: underline;">Beranda</a> · <a href="./download.html" data-i18n="nav_download" style="text-decoration: underline;">Unduh</a> · <a href="./changelogs.html" data-i18n="nav_changelogs" style="text-decoration: underline;">Changelog</a></span>
+          <span data-i18n="footer_disclaimer">Aplikasi ini tidak menghosting konten komik apa pun.</span>
+        </div>
+      </div>
+    </footer>
+
+    <script src="./app.js" defer></script>
+  </body>
+</html>

@@ -2,6 +2,10 @@
   Content-Type: application/json; charset=utf-8
   Cache-Control: public, max-age=3600
 
+/obtainium.json
+  Content-Type: application/json; charset=utf-8
+  Cache-Control: public, max-age=3600
+
 /oauth/callback
   Cache-Control: no-store
   Referrer-Policy: no-referrer

@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://msync.glcode.id/</loc>
+    <xhtml:link rel="alternate" hreflang="id" href="https://msync.glcode.id/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://msync.glcode.id/en/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://msync.glcode.id/" />
+    <lastmod>2026-12-13</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+  </url>
+  <url>
+    <loc>https://msync.glcode.id/en/</loc>
+    <xhtml:link rel="alternate" hreflang="id" href="https://msync.glcode.id/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://msync.glcode.id/en/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://msync.glcode.id/" />
+    <lastmod>2026-12-13</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+  </url>
+  <url>
+    <loc>https://msync.glcode.id/download.html</loc>
+    <xhtml:link rel="alternate" hreflang="id" href="https://msync.glcode.id/download.html" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://msync.glcode.id/en/download.html" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://msync.glcode.id/download.html" />
+    <lastmod>2026-12-13</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+  </url>
+  <url>
+    <loc>https://msync.glcode.id/en/download.html</loc>
+    <xhtml:link rel="alternate" hreflang="id" href="https://msync.glcode.id/download.html" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://msync.glcode.id/en/download.html" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://msync.glcode.id/download.html" />
+    <lastmod>2026-12-13</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+  </url>
+  <url>
+    <loc>https://msync.glcode.id/docs.html</loc>
+    <xhtml:link rel="alternate" hreflang="id" href="https://msync.glcode.id/docs.html" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://msync.glcode.id/en/docs.html" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://msync.glcode.id/docs.html" />
+    <lastmod>2026-12-13</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://msync.glcode.id/en/docs.html</loc>
+    <xhtml:link rel="alternate" hreflang="id" href="https://msync.glcode.id/docs.html" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://msync.glcode.id/en/docs.html" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://msync.glcode.id/docs.html" />
+    <lastmod>2026-12-13</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://msync.glcode.id/faq.html</loc>
+    <xhtml:link rel="alternate" hreflang="id" href="https://msync.glcode.id/faq.html" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://msync.glcode.id/en/faq.html" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://msync.glcode.id/faq.html" />
+    <lastmod>2026-12-13</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.85</priority>
+  </url>
+  <url>
+    <loc>https://msync.glcode.id/en/faq.html</loc>
+    <xhtml:link rel="alternate" hreflang="id" href="https://msync.glcode.id/faq.html" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://msync.glcode.id/en/faq.html" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://msync.glcode.id/faq.html" />
+    <lastmod>2026-12-13</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.85</priority>
+  </url>
+  <url>
+    <loc>https://msync.glcode.id/changelogs.html</loc>
+    <xhtml:link rel="alternate" hreflang="id" href="https://msync.glcode.id/changelogs.html" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://msync.glcode.id/en/changelogs.html" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://msync.glcode.id/changelogs.html" />
+    <lastmod>2026-12-13</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://msync.glcode.id/en/changelogs.html</loc>
+    <xhtml:link rel="alternate" hreflang="id" href="https://msync.glcode.id/changelogs.html" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://msync.glcode.id/en/changelogs.html" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://msync.glcode.id/changelogs.html" />
+    <lastmod>2026-12-13</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+</urlset>

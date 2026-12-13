@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://msync.glcode.id/sitemap.xml
