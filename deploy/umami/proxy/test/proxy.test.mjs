@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import http from "node:http";
+import test from "node:test";
+
+import {
+  createProxyServer,
+  isEmailAllowed,
+  isPublicAnalyticsRoute,
+  pkceChallenge,
+  signPayload,
+  verifyPayload,
+} from "../server.mjs";
+
+test("public analytics routes allow only script.js, /api/send, and /api/heartbeat", () => {
+  assert.equal(isPublicAnalyticsRoute("GET", "/script.js"), true);
+  assert.equal(isPublicAnalyticsRoute("POST", "/api/send"), true);
+  assert.equal(isPublicAnalyticsRoute("OPTIONS", "/api/send"), true);
+  assert.equal(isPublicAnalyticsRoute("GET", "/api/heartbeat"), true);
+  assert.equal(isPublicAnalyticsRoute("GET", "/"), false);
+  assert.equal(isPublicAnalyticsRoute("POST", "/api/auth/login"), false);
+  assert.equal(isPublicAnalyticsRoute("GET", "/api/websites"), false);
+});
+
+test("email allowlist fails closed and honors exact emails and domains", () => {
+  assert.equal(isEmailAllowed("admin@glcode.id", new Set(), new Set()), false);
+  assert.equal(
+    isEmailAllowed("admin@glcode.id", new Set(["admin@glcode.id"]), new Set()),
+    true,
+  );
+  assert.equal(
+    isEmailAllowed("other@glcode.id", new Set(), new Set(["glcode.id"])),
+    true,
+  );
+  assert.equal(
+    isEmailAllowed("intruder@evil.test", new Set(["admin@glcode.id"]), new Set(["glcode.id"])),
+    false,
+  );
+});
+
+test("signed gateway cookies reject tampering and expiry", () => {
+  const secret = "super-secret-signing-key-for-tests";
+  const valid = signPayload({ sub: "u1", exp: Math.floor(Date.now() / 1000) + 60 }, secret);
+  assert.equal(verifyPayload(valid, secret)?.sub, "u1");
+  assert.equal(verifyPayload(`${valid}x`, secret), null);
+
+  const expired = signPayload({ sub: "u1", exp: Math.floor(Date.now() / 1000) - 5 }, secret);
+  assert.equal(verifyPayload(expired, secret), null);
+  assert.ok(pkceChallenge("verifier-123").length > 20);
+});
+
+test("proxy passes /api/send publicly, blocks /api/auth/login, and redirects dashboard to GLC OIDC", async () => {
+  const upstream = http.createServer((req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ proxiedPath: req.url }));
+  });
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  const upPort = upstream.address().port;
+
+  const proxy = createProxyServer({
+    port: 0,
+    umamiUpstream: `http://127.0.0.1:${upPort}`,
+    publicBaseUrl: "https://analytics.glcode.id",
+    isHttps: true,
+    oidcIssuer: "https://account.glcode.id",
+    clientId: "umami-glc",
+    clientSecret: "",
+    sessionSecret: "test-session-secret-1234567890",
+    allowedEmails: new Set(),
+    allowedDomains: new Set(["glcode.id"]),
+    umamiUser: "admin",
+    umamiPassword: "secret",
+  });
+  await new Promise((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+  const proxyPort = proxy.address().port;
+
+  try {
+    // Public /api/send succeeds without login
+    const sendResp = await fetch(`http://127.0.0.1:${proxyPort}/api/send`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "event", payload: { website: "w1", url: "/" } }),
+    });
+    assert.equal(sendResp.status, 200);
+    const sendJson = await sendResp.json();
+    assert.equal(sendJson.proxiedPath, "/api/send");
+
+    // Password login endpoint is blocked
+    const pwResp = await fetch(`http://127.0.0.1:${proxyPort}/api/auth/login`, {
+      method: "POST",
+      body: "{}",
+    });
+    assert.equal(pwResp.status, 403);
+
+    // Unauthenticated dashboard redirects to /oidc/start
+    const dashResp = await fetch(`http://127.0.0.1:${proxyPort}/`, { redirect: "manual" });
+    assert.equal(dashResp.status, 302);
+    assert.equal(dashResp.headers.get("location"), "/oidc/start");
+
+    // /oidc/start redirects to account.glcode.id with PKCE S256
+    const startResp = await fetch(`http://127.0.0.1:${proxyPort}/oidc/start`, {
+      redirect: "manual",
+    });
+    assert.equal(startResp.status, 302);
+    const loc = new URL(startResp.headers.get("location"));
+    assert.equal(loc.origin, "https://account.glcode.id");
+    assert.equal(loc.pathname, "/oauth/authorize");
+    assert.equal(loc.searchParams.get("code_challenge_method"), "S256");
+    assert.equal(loc.searchParams.get("client_id"), "umami-glc");
+  } finally {
+    proxy.close();
+    upstream.close();
+  }
+});
