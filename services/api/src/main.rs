@@ -12,7 +12,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use crate::auth::{AuthVerifier, OidcConfig};
 use crate::pg_store::PgCatalogStore;
-use crate::routes::{build_router, AppState};
+use crate::routes::{build_router, AppState, WriteRateLimiter};
 use crate::store::CatalogBackend;
 
 #[tokio::main]
@@ -51,6 +51,7 @@ async fn main() {
     let oidc_cfg = OidcConfig::from_env();
     tracing::info!(
         jwks_configured = oidc_cfg.jwks_url.is_some(),
+        userinfo_configured = oidc_cfg.userinfo_url.is_some(),
         dev_bearer_allowed = oidc_cfg.allow_dev_bearer,
         "Configured authentication verifier"
     );
@@ -58,6 +59,7 @@ async fn main() {
     let state = AppState {
         store: Arc::new(backend),
         auth: AuthVerifier::new(oidc_cfg),
+        rate_limiter: WriteRateLimiter::default(),
     };
     let app = build_router(state);
 

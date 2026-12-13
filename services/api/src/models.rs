@@ -60,6 +60,14 @@ pub struct ReviewsResponse {
     pub reviews: Vec<ReviewRecord>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CommentSort {
+    #[default]
+    New,
+    Top,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommentRecord {
@@ -70,12 +78,53 @@ pub struct CommentRecord {
     pub body: String,
     pub is_spoiler: bool,
     pub created_at_ms: i64,
+    #[serde(default)]
+    pub like_count: usize,
+    #[serde(default)]
+    pub viewer_liked: bool,
+    #[serde(default)]
+    pub is_own: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommentsResponse {
     pub comments: Vec<CommentRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentVoteResponse {
+    pub comment_id: String,
+    pub liked: bool,
+    pub like_count: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportCommentRequest {
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportCommentResponse {
+    pub comment_id: String,
+    pub reported: bool,
+    pub hidden: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChapterCommentCount {
+    pub chapter_number: f64,
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChapterCountsResponse {
+    pub counts: Vec<ChapterCommentCount>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

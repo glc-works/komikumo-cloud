@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -17,6 +18,7 @@ pub struct OidcConfig {
     pub jwks_url: Option<String>,
     pub issuer: Option<String>,
     pub audience: Option<String>,
+    pub userinfo_url: Option<String>,
     pub allow_dev_bearer: bool,
 }
 
@@ -34,6 +36,15 @@ impl OidcConfig {
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+        let userinfo_url = std::env::var("GLC_OIDC_USERINFO_URL")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                issuer
+                    .as_deref()
+                    .map(|iss| format!("{}/oauth/userinfo", iss.trim_end_matches('/')))
+            });
         let allow_dev_bearer = match std::env::var("ALLOW_DEV_BEARER_AUTH") {
             Ok(v) => matches!(v.to_lowercase().as_str(), "1" | "true" | "yes"),
             Err(_) => false,
@@ -42,6 +53,7 @@ impl OidcConfig {
             jwks_url,
             issuer,
             audience,
+            userinfo_url,
             allow_dev_bearer,
         }
     }
@@ -52,6 +64,7 @@ impl OidcConfig {
             jwks_url: None,
             issuer: None,
             audience: None,
+            userinfo_url: None,
             allow_dev_bearer: true,
         }
     }
@@ -63,11 +76,18 @@ struct CachedJwks {
 }
 
 #[derive(Clone)]
+struct CachedHandle {
+    handle: String,
+    fetched_at: Instant,
+}
+
+#[derive(Clone)]
 pub struct AuthVerifier {
     config: OidcConfig,
     http: reqwest::Client,
     cache: Arc<RwLock<Option<CachedJwks>>>,
     last_refresh_attempt: Arc<RwLock<Option<Instant>>>,
+    handle_cache: Arc<RwLock<HashMap<String, CachedHandle>>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -79,8 +99,33 @@ struct OidcClaims {
     name: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+struct UserinfoResponse {
+    #[serde(default)]
+    preferred_username: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+}
+
 fn short_sub_prefix(sub: &str) -> String {
     sub.chars().take(8).collect()
+}
+
+fn sanitize_handle(raw: Option<String>, sub: &str) -> String {
+    let cleaned = raw
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            // Strip email domain when preferred_username is an email address (e.g. dexa@glmail.id -> dexa)
+            let local = s.split('@').next().unwrap_or(&s);
+            local
+                .chars()
+                .filter(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
+                .take(32)
+                .collect::<String>()
+        })
+        .filter(|s| !s.is_empty());
+    cleaned.unwrap_or_else(|| format!("reader_{}", short_sub_prefix(sub)))
 }
 
 impl AuthVerifier {
@@ -98,6 +143,7 @@ impl AuthVerifier {
                 .expect("reqwest client"),
             cache: Arc::new(RwLock::new(None)),
             last_refresh_attempt: Arc::new(RwLock::new(None)),
+            handle_cache: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -175,24 +221,71 @@ impl AuthVerifier {
         if sub.is_empty() {
             return None;
         }
-        let raw_handle = data
-            .claims
-            .preferred_username
-            .or(data.claims.name)
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| format!("reader_{}", short_sub_prefix(&sub)));
-        let safe_handle: String = raw_handle
-            .chars()
-            .filter(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
-            .take(32)
-            .collect();
-        let handle = if safe_handle.is_empty() {
-            format!("reader_{}", short_sub_prefix(&sub))
+        let claim_handle = data.claims.preferred_username.or(data.claims.name);
+        let handle = if claim_handle.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+            sanitize_handle(claim_handle, &sub)
         } else {
-            safe_handle
+            self.resolve_userinfo_handle(token, &sub).await
         };
         Some(ActorIdentity { sub, handle })
+    }
+
+    async fn resolve_userinfo_handle(&self, token: &str, sub: &str) -> String {
+        const HANDLE_TTL: Duration = Duration::from_secs(900);
+        const MAX_CACHE_ENTRIES: usize = 5_000;
+
+        {
+            let guard = self.handle_cache.read().await;
+            if let Some(entry) = guard.get(sub) {
+                if entry.fetched_at.elapsed() < HANDLE_TTL {
+                    return entry.handle.clone();
+                }
+            }
+        }
+
+        let Some(url) = self.config.userinfo_url.as_deref() else {
+            return sanitize_handle(None, sub);
+        };
+
+        let fetched = match self
+            .http
+            .get(url)
+            .bearer_auth(token)
+            .header("Accept", "application/json")
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => resp
+                .json::<UserinfoResponse>()
+                .await
+                .ok()
+                .and_then(|u| u.preferred_username.or(u.name)),
+            Ok(resp) => {
+                tracing::debug!(status = %resp.status(), "OIDC userinfo returned non-200");
+                None
+            }
+            Err(err) => {
+                tracing::debug!(error = %err, "OIDC userinfo lookup failed");
+                None
+            }
+        };
+
+        let handle = sanitize_handle(fetched, sub);
+        let mut guard = self.handle_cache.write().await;
+        if guard.len() >= MAX_CACHE_ENTRIES {
+            guard.retain(|_, v| v.fetched_at.elapsed() < HANDLE_TTL);
+            if guard.len() >= MAX_CACHE_ENTRIES {
+                guard.clear();
+            }
+        }
+        guard.insert(
+            sub.to_string(),
+            CachedHandle {
+                handle: handle.clone(),
+                fetched_at: Instant::now(),
+            },
+        );
+        handle
     }
 
     async fn find_jwk(&self, jwks_url: &str, kid: Option<&str>) -> Option<jsonwebtoken::jwk::Jwk> {
@@ -283,6 +376,7 @@ mod tests {
             jwks_url: None,
             issuer: None,
             audience: None,
+            userinfo_url: None,
             allow_dev_bearer: false,
         });
         let mut headers = HeaderMap::new();
@@ -291,6 +385,22 @@ mod tests {
             HeaderValue::from_static("Bearer some-dev-token-1234"),
         );
         assert!(verifier.authenticate(&headers).await.is_none());
+    }
+
+    #[test]
+    fn sanitize_handle_strips_email_domain_and_falls_back() {
+        assert_eq!(
+            sanitize_handle(Some("dexa@glmail.id".into()), "sub12345678"),
+            "dexa"
+        );
+        assert_eq!(
+            sanitize_handle(Some("   ".into()), "sub12345678"),
+            "reader_sub12345"
+        );
+        assert_eq!(
+            sanitize_handle(Some("Alice_99!".into()), "sub12345678"),
+            "Alice_99"
+        );
     }
 
     #[tokio::test]

@@ -1,15 +1,26 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::RwLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use uuid::Uuid;
 
 use crate::models::{
-    CatalogStatsResponse, CommentRecord, PostCommentRequest, RateRequest, ReviewRecord,
-    WireExternalIds, WorkResolveRequest, WorkSummary,
+    CatalogStatsResponse, ChapterCommentCount, CommentRecord, CommentSort, CommentVoteResponse,
+    PostCommentRequest, RateRequest, ReportCommentResponse, ReviewRecord, WireExternalIds,
+    WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::{normalize_text, trigram_similarity};
 use crate::pg_store::PgCatalogStore;
+
+pub const AUTO_HIDE_REPORT_THRESHOLD: usize = 3;
+pub const MAX_COMMENT_CHARS: usize = 1000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteCommentOutcome {
+    Deleted,
+    Forbidden,
+    NotFound,
+}
 
 #[derive(Debug, Clone)]
 struct RatingEntry {
@@ -17,6 +28,43 @@ struct RatingEntry {
     stars: u8,
     review: Option<String>,
     updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone)]
+struct StoredComment {
+    id: String,
+    work_id: String,
+    chapter_number: Option<f64>,
+    user_sub: String,
+    author_handle: String,
+    body: String,
+    is_spoiler: bool,
+    created_at_ms: i64,
+    deleted_at_ms: Option<i64>,
+    hidden_at_ms: Option<i64>,
+    votes: HashSet<String>,
+    reports: HashSet<String>,
+}
+
+impl StoredComment {
+    fn is_visible(&self) -> bool {
+        self.deleted_at_ms.is_none() && self.hidden_at_ms.is_none()
+    }
+
+    fn to_record(&self, viewer_sub: Option<&str>) -> CommentRecord {
+        CommentRecord {
+            id: self.id.clone(),
+            work_id: self.work_id.clone(),
+            chapter_number: self.chapter_number,
+            author_handle: self.author_handle.clone(),
+            body: self.body.clone(),
+            is_spoiler: self.is_spoiler,
+            created_at_ms: self.created_at_ms,
+            like_count: self.votes.len(),
+            viewer_liked: viewer_sub.is_some_and(|s| self.votes.contains(s)),
+            is_own: viewer_sub.is_some_and(|s| self.user_sub == s),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -28,7 +76,7 @@ struct WorkRecord {
     external_ids: WireExternalIds,
     aliases: Vec<String>,
     ratings: HashMap<String, RatingEntry>,
-    comments: Vec<CommentRecord>,
+    comments: Vec<StoredComment>,
 }
 
 pub struct CatalogStore {
@@ -211,25 +259,66 @@ impl CatalogStore {
         Some(list)
     }
 
-    pub fn list_comments(&self, work_id: &str, chapter: Option<f64>) -> Option<Vec<CommentRecord>> {
+    pub fn list_comments(
+        &self,
+        work_id: &str,
+        chapter: Option<f64>,
+        sort: CommentSort,
+        viewer_sub: Option<&str>,
+    ) -> Option<Vec<CommentRecord>> {
         let guard = self.works.read().expect("catalog lock");
         let record = guard.get(work_id)?;
         let mut list: Vec<CommentRecord> = record
             .comments
             .iter()
+            .filter(|c| c.is_visible())
             .filter(|c| match chapter {
                 None => true,
                 Some(ch) => c.chapter_number.is_some_and(|cn| (cn - ch).abs() < 0.001),
             })
-            .cloned()
+            .map(|c| c.to_record(viewer_sub))
             .collect();
-        list.sort_by_key(|a| std::cmp::Reverse(a.created_at_ms));
+        match sort {
+            CommentSort::New => list.sort_by_key(|a| std::cmp::Reverse(a.created_at_ms)),
+            CommentSort::Top => list.sort_by(|a, b| {
+                b.like_count
+                    .cmp(&a.like_count)
+                    .then_with(|| b.created_at_ms.cmp(&a.created_at_ms))
+            }),
+        }
         Some(list)
+    }
+
+    pub fn list_chapter_counts(&self, work_id: &str) -> Option<Vec<ChapterCommentCount>> {
+        let guard = self.works.read().expect("catalog lock");
+        let record = guard.get(work_id)?;
+        let mut by_chapter: HashMap<i64, (f64, usize)> = HashMap::new();
+        for c in record.comments.iter().filter(|c| c.is_visible()) {
+            if let Some(ch) = c.chapter_number {
+                let bucket = (ch * 1000.0).round() as i64;
+                let entry = by_chapter.entry(bucket).or_insert((ch, 0));
+                entry.1 += 1;
+            }
+        }
+        let mut counts: Vec<ChapterCommentCount> = by_chapter
+            .into_values()
+            .map(|(chapter_number, count)| ChapterCommentCount {
+                chapter_number,
+                count,
+            })
+            .collect();
+        counts.sort_by(|a, b| {
+            a.chapter_number
+                .partial_cmp(&b.chapter_number)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        Some(counts)
     }
 
     pub fn add_comment(
         &self,
         work_id: &str,
+        user_sub: &str,
         author_handle: &str,
         req: PostCommentRequest,
     ) -> Option<CommentRecord> {
@@ -239,24 +328,106 @@ impl CatalogStore {
         }
         let mut guard = self.works.write().expect("catalog lock");
         let record = guard.get_mut(work_id)?;
-        let comment = CommentRecord {
+        let stored = StoredComment {
             id: format!("cmt_{}", Uuid::new_v4().simple()),
             work_id: work_id.to_string(),
             chapter_number: req.chapter_number,
+            user_sub: user_sub.to_string(),
             author_handle: author_handle.to_string(),
-            body: clean_body.chars().take(2000).collect(),
+            body: clean_body.chars().take(MAX_COMMENT_CHARS).collect(),
             is_spoiler: req.is_spoiler,
             created_at_ms: now_ms(),
+            deleted_at_ms: None,
+            hidden_at_ms: None,
+            votes: HashSet::new(),
+            reports: HashSet::new(),
         };
-        record.comments.push(comment.clone());
-        Some(comment)
+        let out = stored.to_record(Some(user_sub));
+        record.comments.push(stored);
+        Some(out)
+    }
+
+    pub fn toggle_comment_vote(
+        &self,
+        work_id: &str,
+        comment_id: &str,
+        user_sub: &str,
+    ) -> Option<CommentVoteResponse> {
+        let mut guard = self.works.write().expect("catalog lock");
+        let record = guard.get_mut(work_id)?;
+        let comment = record
+            .comments
+            .iter_mut()
+            .find(|c| c.id == comment_id && c.is_visible())?;
+        let liked = if comment.votes.contains(user_sub) {
+            comment.votes.remove(user_sub);
+            false
+        } else {
+            comment.votes.insert(user_sub.to_string());
+            true
+        };
+        Some(CommentVoteResponse {
+            comment_id: comment.id.clone(),
+            liked,
+            like_count: comment.votes.len(),
+        })
+    }
+
+    pub fn delete_comment(
+        &self,
+        work_id: &str,
+        comment_id: &str,
+        user_sub: &str,
+    ) -> DeleteCommentOutcome {
+        let mut guard = self.works.write().expect("catalog lock");
+        let Some(record) = guard.get_mut(work_id) else {
+            return DeleteCommentOutcome::NotFound;
+        };
+        let Some(comment) = record
+            .comments
+            .iter_mut()
+            .find(|c| c.id == comment_id && c.deleted_at_ms.is_none())
+        else {
+            return DeleteCommentOutcome::NotFound;
+        };
+        if comment.user_sub != user_sub {
+            return DeleteCommentOutcome::Forbidden;
+        }
+        comment.deleted_at_ms = Some(now_ms());
+        DeleteCommentOutcome::Deleted
+    }
+
+    pub fn report_comment(
+        &self,
+        work_id: &str,
+        comment_id: &str,
+        reporter_sub: &str,
+    ) -> Option<ReportCommentResponse> {
+        let mut guard = self.works.write().expect("catalog lock");
+        let record = guard.get_mut(work_id)?;
+        let comment = record
+            .comments
+            .iter_mut()
+            .find(|c| c.id == comment_id && c.deleted_at_ms.is_none())?;
+        comment.reports.insert(reporter_sub.to_string());
+        if comment.reports.len() >= AUTO_HIDE_REPORT_THRESHOLD && comment.hidden_at_ms.is_none() {
+            comment.hidden_at_ms = Some(now_ms());
+        }
+        Some(ReportCommentResponse {
+            comment_id: comment.id.clone(),
+            reported: true,
+            hidden: comment.hidden_at_ms.is_some(),
+        })
     }
 
     pub fn stats(&self) -> CatalogStatsResponse {
         let guard = self.works.read().expect("catalog lock");
         let work_count = guard.len();
         let rating_count: usize = guard.values().map(|w| w.ratings.len()).sum();
-        let comment_count: usize = guard.values().map(|w| w.comments.len()).sum();
+        let comment_count: usize = guard
+            .values()
+            .map(|w| w.comments.iter().filter(|c| c.is_visible()).count())
+            .sum();
         CatalogStatsResponse {
             work_count,
             rating_count,
@@ -340,10 +511,22 @@ impl CatalogBackend {
         &self,
         work_id: &str,
         chapter: Option<f64>,
+        sort: CommentSort,
+        viewer_sub: Option<&str>,
     ) -> Result<Option<Vec<CommentRecord>>, sqlx::Error> {
         match self {
-            Self::Memory(s) => Ok(s.list_comments(work_id, chapter)),
-            Self::Postgres(pg) => pg.list_comments(work_id, chapter).await,
+            Self::Memory(s) => Ok(s.list_comments(work_id, chapter, sort, viewer_sub)),
+            Self::Postgres(pg) => pg.list_comments(work_id, chapter, sort, viewer_sub).await,
+        }
+    }
+
+    pub async fn list_chapter_counts(
+        &self,
+        work_id: &str,
+    ) -> Result<Option<Vec<ChapterCommentCount>>, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.list_chapter_counts(work_id)),
+            Self::Postgres(pg) => pg.list_chapter_counts(work_id).await,
         }
     }
 
@@ -355,8 +538,48 @@ impl CatalogBackend {
         req: PostCommentRequest,
     ) -> Result<Option<CommentRecord>, sqlx::Error> {
         match self {
-            Self::Memory(s) => Ok(s.add_comment(work_id, author_handle, req)),
+            Self::Memory(s) => Ok(s.add_comment(work_id, user_sub, author_handle, req)),
             Self::Postgres(pg) => pg.add_comment(work_id, user_sub, author_handle, req).await,
+        }
+    }
+
+    pub async fn toggle_comment_vote(
+        &self,
+        work_id: &str,
+        comment_id: &str,
+        user_sub: &str,
+    ) -> Result<Option<CommentVoteResponse>, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.toggle_comment_vote(work_id, comment_id, user_sub)),
+            Self::Postgres(pg) => pg.toggle_comment_vote(work_id, comment_id, user_sub).await,
+        }
+    }
+
+    pub async fn delete_comment(
+        &self,
+        work_id: &str,
+        comment_id: &str,
+        user_sub: &str,
+    ) -> Result<DeleteCommentOutcome, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.delete_comment(work_id, comment_id, user_sub)),
+            Self::Postgres(pg) => pg.delete_comment(work_id, comment_id, user_sub).await,
+        }
+    }
+
+    pub async fn report_comment(
+        &self,
+        work_id: &str,
+        comment_id: &str,
+        reporter_sub: &str,
+        reason: &str,
+    ) -> Result<Option<ReportCommentResponse>, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.report_comment(work_id, comment_id, reporter_sub)),
+            Self::Postgres(pg) => {
+                pg.report_comment(work_id, comment_id, reporter_sub, reason)
+                    .await
+            }
         }
     }
 
@@ -403,12 +626,13 @@ fn summarize(record: &WorkRecord, viewer_sub: Option<&str>) -> WorkSummary {
         ((sum as f64 / rating_count as f64) * 10.0).round() / 10.0
     };
     let user_rating = viewer_sub.and_then(|sub| record.ratings.get(sub).map(|r| r.stars));
+    let comment_count = record.comments.iter().filter(|c| c.is_visible()).count();
     WorkSummary {
         work_id: record.work_id.clone(),
         canonical_title: record.canonical_title.clone(),
         average_rating,
         rating_count,
-        comment_count: record.comments.len(),
+        comment_count,
         user_rating,
     }
 }

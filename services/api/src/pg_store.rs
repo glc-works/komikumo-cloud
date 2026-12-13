@@ -2,12 +2,15 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use crate::models::{
-    CatalogStatsResponse, CommentRecord, PostCommentRequest, RateRequest, ReviewRecord,
-    WorkResolveRequest, WorkSummary,
+    CatalogStatsResponse, ChapterCommentCount, CommentRecord, CommentSort, CommentVoteResponse,
+    PostCommentRequest, RateRequest, ReportCommentResponse, ReviewRecord, WorkResolveRequest,
+    WorkSummary,
 };
 use crate::normalize::normalize_text;
+use crate::store::{DeleteCommentOutcome, AUTO_HIDE_REPORT_THRESHOLD, MAX_COMMENT_CHARS};
 
 const MIGRATION_0001: &str = include_str!("../migrations/0001_initial_catalog_social.sql");
+const MIGRATION_0002: &str = include_str!("../migrations/0002_social_votes_moderation.sql");
 
 #[derive(Clone)]
 pub struct PgCatalogStore {
@@ -18,6 +21,7 @@ impl PgCatalogStore {
     pub async fn connect(database_url: &str) -> Result<Self, sqlx::Error> {
         let pool = PgPool::connect(database_url).await?;
         sqlx::raw_sql(MIGRATION_0001).execute(&pool).await?;
+        sqlx::raw_sql(MIGRATION_0002).execute(&pool).await?;
         Ok(Self { pool })
     }
 
@@ -207,7 +211,7 @@ impl PgCatalogStore {
                     w.canonical_title,
                     COALESCE(ROUND(AVG(r.stars)::numeric, 1)::float8, 0.0) AS average_rating,
                     COUNT(DISTINCT r.user_sub)::bigint AS rating_count,
-                    (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id) AS comment_count,
+                    (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) AS comment_count,
                     (SELECT r2.stars FROM work_ratings r2 WHERE r2.work_id = w.work_id AND r2.user_sub = $2) AS user_rating
                 FROM canonical_works w
                 LEFT JOIN work_ratings r ON r.work_id = w.work_id
@@ -234,7 +238,7 @@ impl PgCatalogStore {
                     w.canonical_title,
                     COALESCE(ROUND(AVG(r.stars)::numeric, 1)::float8, 0.0) AS average_rating,
                     COUNT(DISTINCT r.user_sub)::bigint AS rating_count,
-                    (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id) AS comment_count,
+                    (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) AS comment_count,
                     (SELECT r2.stars FROM work_ratings r2 WHERE r2.work_id = w.work_id AND r2.user_sub = $1) AS user_rating
                 FROM canonical_works w
                 LEFT JOIN work_ratings r ON r.work_id = w.work_id
@@ -263,7 +267,7 @@ impl PgCatalogStore {
                 w.canonical_title,
                 COALESCE(ROUND(AVG(r.stars)::numeric, 1)::float8, 0.0) AS average_rating,
                 COUNT(DISTINCT r.user_sub)::bigint AS rating_count,
-                (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id) AS comment_count,
+                (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) AS comment_count,
                 (SELECT r2.stars FROM work_ratings r2 WHERE r2.work_id = w.work_id AND r2.user_sub = $2) AS user_rating
             FROM canonical_works w
             LEFT JOIN work_ratings r ON r.work_id = w.work_id
@@ -374,6 +378,8 @@ impl PgCatalogStore {
         &self,
         work_id: &str,
         chapter: Option<f64>,
+        sort: CommentSort,
+        viewer_sub: Option<&str>,
     ) -> Result<Option<Vec<CommentRecord>>, sqlx::Error> {
         let exists: bool =
             sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM canonical_works WHERE work_id = $1)")
@@ -384,49 +390,137 @@ impl PgCatalogStore {
             return Ok(None);
         }
 
+        let order_clause = match sort {
+            CommentSort::New => "c.created_at_ms DESC",
+            CommentSort::Top => "like_count DESC, c.created_at_ms DESC",
+        };
+
         let rows = if let Some(ch) = chapter {
-            sqlx::query(
+            let sql = format!(
                 r#"
-                SELECT id, work_id, chapter_number, author_handle, body, is_spoiler, created_at_ms
-                FROM work_comments
-                WHERE work_id = $1
-                  AND chapter_number BETWEEN ($2 - 0.001) AND ($2 + 0.001)
-                ORDER BY created_at_ms DESC
+                SELECT
+                    c.id,
+                    c.work_id,
+                    c.chapter_number,
+                    c.author_handle,
+                    c.body,
+                    c.is_spoiler,
+                    c.created_at_ms,
+                    (SELECT COUNT(*)::bigint FROM comment_votes v WHERE v.comment_id = c.id) AS like_count,
+                    CASE WHEN $3::text IS NOT NULL AND EXISTS(
+                        SELECT 1 FROM comment_votes v2 WHERE v2.comment_id = c.id AND v2.user_sub = $3
+                    ) THEN TRUE ELSE FALSE END AS viewer_liked,
+                    CASE WHEN $3::text IS NOT NULL AND c.user_sub = $3 THEN TRUE ELSE FALSE END AS is_own
+                FROM work_comments c
+                WHERE c.work_id = $1
+                  AND c.deleted_at_ms IS NULL
+                  AND c.hidden_at_ms IS NULL
+                  AND c.chapter_number BETWEEN ($2 - 0.001) AND ($2 + 0.001)
+                ORDER BY {order_clause}
                 LIMIT 100
-                "#,
-            )
-            .bind(work_id)
-            .bind(ch)
-            .fetch_all(&self.pool)
-            .await?
+                "#
+            );
+            sqlx::query(&sql)
+                .bind(work_id)
+                .bind(ch)
+                .bind(viewer_sub)
+                .fetch_all(&self.pool)
+                .await?
         } else {
-            sqlx::query(
+            let sql = format!(
                 r#"
-                SELECT id, work_id, chapter_number, author_handle, body, is_spoiler, created_at_ms
-                FROM work_comments
-                WHERE work_id = $1
-                ORDER BY created_at_ms DESC
+                SELECT
+                    c.id,
+                    c.work_id,
+                    c.chapter_number,
+                    c.author_handle,
+                    c.body,
+                    c.is_spoiler,
+                    c.created_at_ms,
+                    (SELECT COUNT(*)::bigint FROM comment_votes v WHERE v.comment_id = c.id) AS like_count,
+                    CASE WHEN $2::text IS NOT NULL AND EXISTS(
+                        SELECT 1 FROM comment_votes v2 WHERE v2.comment_id = c.id AND v2.user_sub = $2
+                    ) THEN TRUE ELSE FALSE END AS viewer_liked,
+                    CASE WHEN $2::text IS NOT NULL AND c.user_sub = $2 THEN TRUE ELSE FALSE END AS is_own
+                FROM work_comments c
+                WHERE c.work_id = $1
+                  AND c.deleted_at_ms IS NULL
+                  AND c.hidden_at_ms IS NULL
+                ORDER BY {order_clause}
                 LIMIT 100
-                "#,
-            )
-            .bind(work_id)
-            .fetch_all(&self.pool)
-            .await?
+                "#
+            );
+            sqlx::query(&sql)
+                .bind(work_id)
+                .bind(viewer_sub)
+                .fetch_all(&self.pool)
+                .await?
         };
 
         let list = rows
             .into_iter()
-            .map(|r| CommentRecord {
-                id: r.get("id"),
-                work_id: r.get("work_id"),
-                chapter_number: r.get("chapter_number"),
-                author_handle: r.get("author_handle"),
-                body: r.get("body"),
-                is_spoiler: r.get("is_spoiler"),
-                created_at_ms: r.get("created_at_ms"),
+            .map(|r| {
+                let like_count: i64 = r.get("like_count");
+                CommentRecord {
+                    id: r.get("id"),
+                    work_id: r.get("work_id"),
+                    chapter_number: r.get("chapter_number"),
+                    author_handle: r.get("author_handle"),
+                    body: r.get("body"),
+                    is_spoiler: r.get("is_spoiler"),
+                    created_at_ms: r.get("created_at_ms"),
+                    like_count: like_count.max(0) as usize,
+                    viewer_liked: r.get("viewer_liked"),
+                    is_own: r.get("is_own"),
+                }
             })
             .collect();
         Ok(Some(list))
+    }
+
+    pub async fn list_chapter_counts(
+        &self,
+        work_id: &str,
+    ) -> Result<Option<Vec<ChapterCommentCount>>, sqlx::Error> {
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM canonical_works WHERE work_id = $1)")
+                .bind(work_id)
+                .fetch_one(&self.pool)
+                .await?;
+        if !exists {
+            return Ok(None);
+        }
+
+        let rows = sqlx::query(
+            r#"
+            SELECT
+                ROUND(chapter_number::numeric, 3)::float8 AS chapter_number,
+                COUNT(*)::bigint AS comment_count
+            FROM work_comments
+            WHERE work_id = $1
+              AND chapter_number IS NOT NULL
+              AND deleted_at_ms IS NULL
+              AND hidden_at_ms IS NULL
+            GROUP BY ROUND(chapter_number::numeric, 3)
+            ORDER BY chapter_number ASC
+            LIMIT 500
+            "#,
+        )
+        .bind(work_id)
+        .fetch_all(&self.pool)
+        .await?;
+
+        let counts = rows
+            .into_iter()
+            .map(|r| {
+                let count: i64 = r.get("comment_count");
+                ChapterCommentCount {
+                    chapter_number: r.get("chapter_number"),
+                    count: count.max(0) as usize,
+                }
+            })
+            .collect();
+        Ok(Some(counts))
     }
 
     pub async fn add_comment(
@@ -450,7 +544,7 @@ impl PgCatalogStore {
         }
 
         let id = format!("cmt_{}", Uuid::new_v4().simple());
-        let body: String = clean_body.chars().take(2000).collect();
+        let body: String = clean_body.chars().take(MAX_COMMENT_CHARS).collect();
         let created = now_ms();
         sqlx::query(
             r#"
@@ -479,6 +573,171 @@ impl PgCatalogStore {
             body,
             is_spoiler: req.is_spoiler,
             created_at_ms: created,
+            like_count: 0,
+            viewer_liked: false,
+            is_own: true,
+        }))
+    }
+
+    pub async fn toggle_comment_vote(
+        &self,
+        work_id: &str,
+        comment_id: &str,
+        user_sub: &str,
+    ) -> Result<Option<CommentVoteResponse>, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        let exists: bool = sqlx::query_scalar(
+            r#"
+            SELECT EXISTS(
+                SELECT 1 FROM work_comments
+                WHERE id = $1 AND work_id = $2
+                  AND deleted_at_ms IS NULL AND hidden_at_ms IS NULL
+            )
+            "#,
+        )
+        .bind(comment_id)
+        .bind(work_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !exists {
+            return Ok(None);
+        }
+
+        let removed = sqlx::query(
+            "DELETE FROM comment_votes WHERE comment_id = $1 AND user_sub = $2",
+        )
+        .bind(comment_id)
+        .bind(user_sub)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+
+        let liked = if removed > 0 {
+            false
+        } else {
+            sqlx::query(
+                r#"
+                INSERT INTO comment_votes (comment_id, user_sub, created_at_ms)
+                VALUES ($1, $2, $3)
+                ON CONFLICT DO NOTHING
+                "#,
+            )
+            .bind(comment_id)
+            .bind(user_sub)
+            .bind(now_ms())
+            .execute(&mut *tx)
+            .await?;
+            true
+        };
+
+        let count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*)::bigint FROM comment_votes WHERE comment_id = $1")
+                .bind(comment_id)
+                .fetch_one(&mut *tx)
+                .await?;
+        tx.commit().await?;
+
+        Ok(Some(CommentVoteResponse {
+            comment_id: comment_id.to_string(),
+            liked,
+            like_count: count.max(0) as usize,
+        }))
+    }
+
+    pub async fn delete_comment(
+        &self,
+        work_id: &str,
+        comment_id: &str,
+        user_sub: &str,
+    ) -> Result<DeleteCommentOutcome, sqlx::Error> {
+        let owner: Option<String> = sqlx::query_scalar(
+            r#"
+            SELECT user_sub FROM work_comments
+            WHERE id = $1 AND work_id = $2 AND deleted_at_ms IS NULL
+            "#,
+        )
+        .bind(comment_id)
+        .bind(work_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(owner_sub) = owner else {
+            return Ok(DeleteCommentOutcome::NotFound);
+        };
+        if owner_sub != user_sub {
+            return Ok(DeleteCommentOutcome::Forbidden);
+        }
+        sqlx::query("UPDATE work_comments SET deleted_at_ms = $1 WHERE id = $2")
+            .bind(now_ms())
+            .bind(comment_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(DeleteCommentOutcome::Deleted)
+    }
+
+    pub async fn report_comment(
+        &self,
+        work_id: &str,
+        comment_id: &str,
+        reporter_sub: &str,
+        reason: &str,
+    ) -> Result<Option<ReportCommentResponse>, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        let exists: bool = sqlx::query_scalar(
+            r#"
+            SELECT EXISTS(
+                SELECT 1 FROM work_comments
+                WHERE id = $1 AND work_id = $2 AND deleted_at_ms IS NULL
+            )
+            "#,
+        )
+        .bind(comment_id)
+        .bind(work_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !exists {
+            return Ok(None);
+        }
+
+        let now = now_ms();
+        sqlx::query(
+            r#"
+            INSERT INTO comment_reports (comment_id, reporter_sub, reason, created_at_ms)
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT (comment_id, reporter_sub) DO NOTHING
+            "#,
+        )
+        .bind(comment_id)
+        .bind(reporter_sub)
+        .bind(reason)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+
+        let report_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*)::bigint FROM comment_reports WHERE comment_id = $1",
+        )
+        .bind(comment_id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let hidden = if (report_count.max(0) as usize) >= AUTO_HIDE_REPORT_THRESHOLD {
+            sqlx::query(
+                "UPDATE work_comments SET hidden_at_ms = COALESCE(hidden_at_ms, $1) WHERE id = $2",
+            )
+            .bind(now)
+            .bind(comment_id)
+            .execute(&mut *tx)
+            .await?;
+            true
+        } else {
+            false
+        };
+        tx.commit().await?;
+
+        Ok(Some(ReportCommentResponse {
+            comment_id: comment_id.to_string(),
+            reported: true,
+            hidden,
         }))
     }
 
@@ -489,9 +748,11 @@ impl PgCatalogStore {
         let rating_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM work_ratings")
             .fetch_one(&self.pool)
             .await?;
-        let comment_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM work_comments")
-            .fetch_one(&self.pool)
-            .await?;
+        let comment_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM work_comments WHERE deleted_at_ms IS NULL AND hidden_at_ms IS NULL",
+        )
+        .fetch_one(&self.pool)
+        .await?;
         Ok(CatalogStatsResponse {
             work_count: work_count.max(0) as usize,
             rating_count: rating_count.max(0) as usize,
@@ -627,15 +888,16 @@ mod pg_tests {
             .expect("work exists");
 
         let filtered = store
-            .list_comments(&w1.work_id, Some(45.5))
+            .list_comments(&w1.work_id, Some(45.5), CommentSort::New, Some("user-sub-1"))
             .await
             .expect("list comments")
             .expect("work exists");
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].body, "Arise!");
+        assert!(filtered[0].is_own);
 
         let empty = store
-            .list_comments(&w1.work_id, Some(99.0))
+            .list_comments(&w1.work_id, Some(99.0), CommentSort::New, None)
             .await
             .expect("list empty")
             .expect("work exists");
