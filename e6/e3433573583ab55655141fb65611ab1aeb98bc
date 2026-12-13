@@ -1,0 +1,21 @@
+deploy/compose.yaml
+  s_acb18f183b3c53::t_f4915ebab38815 27
+services/api/src/routes.rs
+  s_acb18f183b3c53::t_a4e539ab538190 70-77,365,368-383
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e6e3433573583ab55655141fb65611ab1aeb98bc",
+  "prompts": {},
+  "sessions": {
+    "s_acb18f183b3c53": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_acb18f183b3c53",
+        "model": "unknown"
+      },
+      "human_author": "Cid <308343041+convergenceID@users.noreply.github.com>"
+    }
+  }
+}
