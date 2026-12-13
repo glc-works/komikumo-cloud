@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "id.glcode.mihonsync",
+      "sha256_cert_fingerprints": [
+        "50:16:5A:84:66:F6:FF:B3:69:71:C7:A7:51:1D:E8:6E:64:BE:3D:1F:AC:4B:85:B6:1F:F5:2B:D7:A9:48:E6:55"
+      ]
+    }
+  }
+]
