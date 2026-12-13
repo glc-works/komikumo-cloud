@@ -1,6 +1,6 @@
 const REPO = "glc-works/mihon-sync";
 const RELEASES_URL = `https://github.com/${REPO}/releases`;
-const FALLBACK_TAG = "v0.21.3-sync.51";
+const FALLBACK_TAG = "v0.21.3-sync.52";
 const FALLBACK_ARM64_URL = `${RELEASES_URL}/download/${FALLBACK_TAG}/mihon-sync-${FALLBACK_TAG}-arm64-v8a.apk`;
 const FALLBACK_UNIVERSAL_URL = `${RELEASES_URL}/download/${FALLBACK_TAG}/mihon-sync-${FALLBACK_TAG}-universal.apk`;
 const FALLBACK_NOGMS_ARM64_URL = `${RELEASES_URL}/download/${FALLBACK_TAG}/mihon-sync-${FALLBACK_TAG}-nogms_arm64-v8a.apk`;
