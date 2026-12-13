@@ -7,6 +7,10 @@ export interface WorkSummary {
   ratingCount: number;
   commentCount: number;
   userRating?: number | null;
+  coverUrl?: string;
+  author?: string;
+  tags?: string[];
+  isPreview?: boolean;
 }
 
 export interface ReviewRecord {
@@ -30,6 +34,7 @@ export interface CommentRecord {
 interface CommunityDetailProps {
   selected: WorkSummary | null;
   token: string;
+  isPreviewMode: boolean;
   stars: number;
   setStars: (n: number) => void;
   reviewText: string;
@@ -55,6 +60,7 @@ interface CommunityDetailProps {
     reviewPlaceholder: string;
     saveRating: string;
     signInPrompt: string;
+    previewReadOnly: string;
     reviewsHeading: string;
     discussionsHeading: string;
     chapterFilterPlaceholder: string;
@@ -69,6 +75,7 @@ interface CommunityDetailProps {
 export function CommunityDetail({
   selected,
   token,
+  isPreviewMode,
   stars,
   setStars,
   reviewText,
@@ -89,19 +96,45 @@ export function CommunityDetail({
   onCommentSubmit,
   labels,
 }: CommunityDetailProps) {
+  const readOnly = isPreviewMode || Boolean(selected?.isPreview);
+
   return (
-    <section className="panel">
-      <h2>{selected ? selected.canonicalTitle : labels.worksHeading}</h2>
+    <section className="panel detail-panel">
       {selected ? (
         <>
-          <p className="meta">
-            ID: <code>{selected.workId}</code> · ★ {selected.averageRating.toFixed(1)} (
-            {selected.ratingCount})
-          </p>
+          <div className="detail-hero">
+            {selected.coverUrl && (
+              <img
+                className="detail-cover"
+                src={selected.coverUrl}
+                alt={selected.canonicalTitle}
+                loading="lazy"
+              />
+            )}
+            <div className="detail-hero-info">
+              <h2>{selected.canonicalTitle}</h2>
+              {selected.author && <p className="meta">{selected.author}</p>}
+              <p className="meta">
+                ★ <strong>{selected.averageRating.toFixed(1)}</strong> ({selected.ratingCount}) ·{" "}
+                <code>{selected.workId}</code>
+              </p>
+              {selected.tags && selected.tags.length > 0 && (
+                <div className="tag-row">
+                  {selected.tags.map((tag) => (
+                    <span key={tag} className="pill">
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
 
           <div className="divider" />
           <h3>{labels.rateHeading}</h3>
-          {token ? (
+          {readOnly ? (
+            <p className="muted">{labels.previewReadOnly}</p>
+          ) : token ? (
             <form className="stack" onSubmit={onRateSubmit}>
               <div className="star-row">
                 {[1, 2, 3, 4, 5].map((n) => (
@@ -140,7 +173,7 @@ export function CommunityDetail({
                   <li key={`${r.authorHandle}-${i}`} className="comment-card">
                     <div className="comment-head">
                       <strong>{r.authorHandle}</strong>
-                      <span className="pill">{"★".repeat(r.stars)}</span>
+                      <span className="pill gold-pill">{"★".repeat(r.stars)}</span>
                     </div>
                     <p>{r.review}</p>
                   </li>
@@ -150,7 +183,7 @@ export function CommunityDetail({
           )}
 
           <div className="divider" />
-          <div className="section-head">
+          <div className="section-head wrap-head">
             <h3>{labels.discussionsHeading}</h3>
             <input
               className="input-sm"
@@ -161,7 +194,7 @@ export function CommunityDetail({
             />
           </div>
 
-          {token && (
+          {!readOnly && token && (
             <form className="stack" onSubmit={onCommentSubmit}>
               <textarea
                 className="input"
@@ -210,7 +243,11 @@ export function CommunityDetail({
                       )}
                     </div>
                     {isHidden ? (
-                      <button className="spoiler-btn" onClick={() => onReveal(c.id)}>
+                      <button
+                        type="button"
+                        className="spoiler-btn"
+                        onClick={() => onReveal(c.id)}
+                      >
                         {labels.spoilerBtn}
                       </button>
                     ) : (

@@ -13,8 +13,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Fail-open change detection (inspired by pingdotgg/t3code):
-  # editing apps/landing does not run Rust cargo test or apps/web build.
   changes:
     name: Detect affected packages
     runs-on: ubuntu-latest
@@ -22,7 +20,6 @@ jobs:
     outputs:
       run_api: ${{ steps.detect.outputs.run_api }}
       run_web: ${{ steps.detect.outputs.run_web }}
-      run_landing: ${{ steps.detect.outputs.run_landing }}
 
     steps:
       - uses: actions/checkout@v4
@@ -36,19 +33,16 @@ jobs:
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "run_api=true" >> "$GITHUB_OUTPUT"
             echo "run_web=true" >> "$GITHUB_OUTPUT"
-            echo "run_landing=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           CHANGED="$(git diff --name-only HEAD^1 HEAD || true)"
-          if [ -z "$CHANGED" ] || printf '%s\n' "$CHANGED" | grep -qE '^(\.github/workflows/ci\.yml|docker-compose\.yml)'; then
+          if [ -z "$CHANGED" ] || printf '%s\n' "$CHANGED" | grep -qE '^(\.github/workflows/ci\.yml|docker-compose\.yml|scripts/build-site\.sh)'; then
             echo "run_api=true" >> "$GITHUB_OUTPUT"
             echo "run_web=true" >> "$GITHUB_OUTPUT"
-            echo "run_landing=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           printf '%s\n' "$CHANGED" | grep -qE '^(services/api|deploy)/' && echo "run_api=true" >> "$GITHUB_OUTPUT" || echo "run_api=false" >> "$GITHUB_OUTPUT"
           printf '%s\n' "$CHANGED" | grep -q '^apps/web/' && echo "run_web=true" >> "$GITHUB_OUTPUT" || echo "run_web=false" >> "$GITHUB_OUTPUT"
-          printf '%s\n' "$CHANGED" | grep -q '^apps/landing/' && echo "run_landing=true" >> "$GITHUB_OUTPUT" || echo "run_landing=false" >> "$GITHUB_OUTPUT"
 
   api:
     name: Rust API (fmt, clippy & Postgres tests)
@@ -102,7 +96,7 @@ jobs:
         run: docker compose -f deploy/compose.yaml up -d --build --wait api
 
   web:
-    name: Web App (test, build & typecheck)
+    name: Unified Hub Web App (test, build & typecheck)
     needs: changes
     if: needs.changes.outputs.run_web == 'true'
     runs-on: ubuntu-latest
@@ -121,22 +115,9 @@ jobs:
       - run: npm test
       - run: npm run build
 
-  landing:
-    name: Landing Page (JS syntax & local assets check)
-    needs: changes
-    if: needs.changes.outputs.run_landing == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - run: node apps/landing/scripts/check.mjs
-
   ci:
     name: CI
-    needs: [changes, api, web, landing]
+    needs: [changes, api, web]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -144,9 +125,9 @@ jobs:
       - name: Verify required jobs
         shell: bash
         run: |
-          for res in "${{ needs.changes.result }}" "${{ needs.api.result }}" "${{ needs.web.result }}" "${{ needs.landing.result }}"; do
+          for res in "${{ needs.changes.result }}" "${{ needs.api.result }}" "${{ needs.web.result }}"; do
             if [ "$res" != "success" ] && [ "$res" != "skipped" ]; then
-              echo "::error::CI failed (changes=${{ needs.changes.result }}, api=${{ needs.api.result }}, web=${{ needs.web.result }}, landing=${{ needs.landing.result }})"
+              echo "::error::CI failed (changes=${{ needs.changes.result }}, api=${{ needs.api.result }}, web=${{ needs.web.result }})"
               exit 1
             fi
           done

@@ -1,0 +1,273 @@
+import { useState } from "react";
+import type { Lang } from "../lib/i18n";
+import {
+  formatBytes,
+  MIHON_SYNC_REPO,
+  MSYNC_REPO,
+  OBTAINIUM_PRESET_URL,
+  pickApkVariants,
+  type ReleaseFeed,
+  WEB_READER_URL,
+} from "../lib/releases";
+
+interface DownloadPageProps {
+  lang: Lang;
+  channel: "stable" | "nightly";
+  onChannelChange: (c: "stable" | "nightly") => void;
+  feed: ReleaseFeed;
+  onNavigateDocs: () => void;
+}
+
+export function DownloadPage({
+  lang,
+  channel,
+  onChannelChange,
+  feed,
+  onNavigateDocs,
+}: DownloadPageProps) {
+  const [copied, setCopied] = useState(false);
+  const variants = pickApkVariants(feed);
+  const isId = lang === "id";
+
+  async function copyObtainiumUrl() {
+    try {
+      await navigator.clipboard.writeText(OBTAINIUM_PRESET_URL);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  }
+
+  return (
+    <div className="page-stack">
+      <section className="panel highlight-panel">
+        <div className="section-head wrap-head">
+          <div>
+            <p className="kicker">ANDROID · DESKTOP · WEB READER PWA</p>
+            <h2>
+              {isId
+                ? `Unduh Mihon Sync ${feed.tag_name}`
+                : `Download Mihon Sync ${feed.tag_name}`}
+            </h2>
+            <p className="muted">
+              {isId
+                ? "Package ID id.glcode.mihonsync — terpasang berdampingan aman dengan Mihon resmi (app.mihon). Android 8.0 (API 26)+."
+                : "Package ID id.glcode.mihonsync — installs side-by-side safely alongside official Mihon (app.mihon). Android 8.0 (API 26)+."}
+            </p>
+          </div>
+          <div className="chip-group" role="tablist" aria-label="Release channel">
+            <button
+              type="button"
+              className={channel === "stable" ? "chip active" : "chip"}
+              onClick={() => onChannelChange("stable")}
+            >
+              Stable
+            </button>
+            <button
+              type="button"
+              className={channel === "nightly" ? "chip active" : "chip"}
+              onClick={() => onChannelChange("nightly")}
+            >
+              Nightly
+            </button>
+          </div>
+        </div>
+
+        <div className="download-grid">
+          <article className="dl-card featured">
+            <span className="badge accent">{isId ? "DIREKOMENDASIKAN" : "RECOMMENDED"}</span>
+            <h3>Android Standard (arm64-v8a)</h3>
+            <p className="muted">
+              {isId
+                ? "Untuk hampir semua HP & tablet Android modern (64-bit). Kompatibel 100% ekstensi APK Mihon, Crashlytics opsional (bisa dimatikan di Pengaturan)."
+                : "For almost all modern 64-bit Android phones & tablets. Full Mihon APK extension compatibility with optional toggleable crash reporting."}
+            </p>
+            <div className="dl-actions">
+              <a className="btn-primary" href={variants.arm64.browser_download_url}>
+                {isId ? "Unduh arm64-v8a APK" : "Download arm64-v8a APK"}
+                {variants.arm64.size ? ` (${formatBytes(variants.arm64.size)})` : ""}
+              </a>
+              <a className="btn-ghost" href={variants.universal.browser_download_url}>
+                Universal APK
+              </a>
+              <a className="btn-ghost" href={variants.armeabi.browser_download_url}>
+                armeabi-v7a
+              </a>
+            </div>
+          </article>
+
+          <article className="dl-card">
+            <span className="badge teal">ZERO TELEMETRY · FOSS</span>
+            <h3>Android Clean (arm64-v8a)</h3>
+            <p className="muted">
+              {isId
+                ? "Nol Firebase & nol telemetri, tetap mendukung Android WebView dan plugin portabel BYOR non-APK."
+                : "Zero Firebase and zero telemetry while keeping Android WebView and portable non-APK BYOR plugins."}
+            </p>
+            <div className="dl-actions">
+              <a className="btn-secondary" href={variants.cleanArm64.browser_download_url}>
+                {isId ? "Unduh Clean APK" : "Download Clean APK"}
+              </a>
+            </div>
+          </article>
+
+          <article className="dl-card">
+            <span className="badge gold">DE-GOOGLED · HARMONYOS</span>
+            <h3>Android No-GMS (arm64-v8a)</h3>
+            <p className="muted">
+              {isId
+                ? "Tanpa Google Play Services & tanpa Firebase — cocok untuk GrapheneOS, LineageOS tanpa GApps, dan perangkat Huawei."
+                : "Zero Google Play Services & zero Firebase — built for GrapheneOS, LineageOS without GApps, and Huawei devices."}
+            </p>
+            <div className="dl-actions">
+              <a className="btn-secondary" href={variants.nogmsArm64.browser_download_url}>
+                {isId ? "Unduh No-GMS APK" : "Download No-GMS APK"}
+              </a>
+            </div>
+          </article>
+        </div>
+
+        <div className="dl-footer-links">
+          <a
+            className="btn-ghost"
+            href={`https://github.com/${MIHON_SYNC_REPO}/releases`}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {isId ? "Semua Rilis di GitHub ↗" : "All GitHub Releases ↗"}
+          </a>
+          <button type="button" className="btn-ghost" onClick={onNavigateDocs}>
+            {isId ? "Panduan Install 5 Langkah →" : "5-Step Install Guide →"}
+          </button>
+        </div>
+      </section>
+
+      <section className="cards-3">
+        <article className="panel">
+          <p className="kicker">AUTO-UPDATE ANDROID</p>
+          <h3>Obtainium 1-Click Preset</h3>
+          <p className="muted">
+            {isId
+              ? "Impor preset JSON resmi ke aplikasi Obtainium untuk update otomatis APK bertanda tangan langsung dari GitHub Releases."
+              : "Import our official JSON preset into Obtainium for automatic signed APK updates straight from GitHub Releases."}
+          </p>
+          <code className="code-block">{OBTAINIUM_PRESET_URL}</code>
+          <div className="dl-actions">
+            <button type="button" className="btn-primary" onClick={() => void copyObtainiumUrl()}>
+              {copied
+                ? isId
+                  ? "Tersalin!"
+                  : "Copied!"
+                : isId
+                  ? "Salin URL Preset"
+                  : "Copy Preset URL"}
+            </button>
+            <a className="btn-ghost" href="/obtainium.json" target="_blank" rel="noopener noreferrer">
+              obtainium.json ↗
+            </a>
+          </div>
+        </article>
+
+        <article className="panel">
+          <p className="kicker">IOS · IPADOS · BROWSER</p>
+          <h3>MSync Web Reader (PWA)</h3>
+          <p className="muted">
+            {isId
+              ? "Aplikasi pembaca local-first berbasis Rust WASM dengan BYOR plugins, CBZ, dan sinkronisasi 2 arah GLC Drive / WebDAV / S3. Di iOS: buka di Safari → Share → Add to Home Screen."
+              : "Local-first Rust WASM manga reader with BYOR plugins, CBZ support, and 2-way GLC Drive / WebDAV / S3 sync. On iOS: open in Safari → Share → Add to Home Screen."}
+          </p>
+          <code className="code-block">https://msync-app.glcode.id/</code>
+          <div className="dl-actions">
+            <a
+              className="btn-primary"
+              href={WEB_READER_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {isId ? "Buka Web Reader ↗" : "Launch Web Reader ↗"}
+            </a>
+          </div>
+        </article>
+
+        <article className="panel">
+          <p className="kicker">LINUX · MACOS · WINDOWS</p>
+          <h3>MSync Desktop (Tauri v2)</h3>
+          <p className="muted">
+            {isId
+              ? "Klien desktop native bebas CORS untuk BYOR plugins, Suwayomi, Komga, WebDAV, dan S3 — berbagi pustaka & progres halaman yang sama dengan HP Android."
+              : "CORS-free native desktop client for BYOR plugins, Suwayomi, Komga, WebDAV, and S3 — sharing the exact same library & page progress with Android."}
+          </p>
+          <div className="dl-actions">
+            <a
+              className="btn-secondary"
+              href={`https://github.com/${MSYNC_REPO}/releases/latest`}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {isId ? "Unduh MSync Desktop ↗" : "Download MSync Desktop ↗"}
+            </a>
+          </div>
+        </article>
+      </section>
+
+      <section className="panel">
+        <h3>{isId ? "Transparansi Varian APK & Privasi" : "APK Variants & Privacy Transparency"}</h3>
+        <div className="table-wrap">
+          <table className="info-table">
+            <thead>
+              <tr>
+                <th>{isId ? "Varian" : "Variant"}</th>
+                <th>Google / Firebase</th>
+                <th>{isId ? "Cocok Untuk" : "Best For"}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>
+                  <code>standard</code>
+                </td>
+                <td>
+                  {isId
+                    ? "Crashlytics opsional (dapat dimatikan di Pengaturan)"
+                    : "Optional Crashlytics (toggleable in Settings)"}
+                </td>
+                <td>
+                  {isId
+                    ? "Mayoritas pengguna Android + 100% ekstensi Mihon"
+                    : "Most Android users + 100% Mihon extensions"}
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <code>clean</code>
+                </td>
+                <td>
+                  <strong>{isId ? "Nol Firebase / nol telemetri" : "Zero Firebase / zero telemetry"}</strong>
+                </td>
+                <td>
+                  {isId
+                    ? "Pengguna FOSS yang mengutamakan privasi penuh"
+                    : "Privacy-first FOSS users wanting telemetry-free builds"}
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <code>nogms</code>
+                </td>
+                <td>
+                  <strong>{isId ? "Nol GMS & nol Firebase" : "Zero GMS & zero Firebase"}</strong>
+                </td>
+                <td>
+                  {isId
+                    ? "GrapheneOS, LineageOS tanpa GApps, HarmonyOS / Huawei"
+                    : "GrapheneOS, LineageOS without GApps, HarmonyOS / Huawei"}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,58 @@
+export type PageRoute = "community" | "download" | "docs" | "faq" | "changelogs";
+
+export interface ParsedRoute {
+  page: PageRoute;
+  workId: string | null;
+  hash: string;
+}
+
+/**
+ * Maps browser pathname + hash to unified Hub routes, preserving compatibility
+ * with legacy `.html` paths and in-app Mihon Sync deep-link anchors
+ * (`#guide`, `#migrate`, `#privacy`, `#faq`).
+ */
+export function parseRoute(pathname: string, hash = ""): ParsedRoute {
+  const cleanHash = hash.replace(/^#/, "").trim().toLowerCase();
+  const normalized = pathname.replace(/\/+$/, "") || "/";
+
+  if (normalized === "/download" || normalized === "/download.html") {
+    return { page: "download", workId: null, hash: cleanHash };
+  }
+  if (normalized === "/docs" || normalized === "/docs.html") {
+    return { page: "docs", workId: null, hash: cleanHash };
+  }
+  if (normalized === "/faq" || normalized === "/faq.html") {
+    return { page: "faq", workId: null, hash: cleanHash };
+  }
+  if (normalized === "/changelogs" || normalized === "/changelogs.html") {
+    return { page: "changelogs", workId: null, hash: cleanHash };
+  }
+
+  const workMatch = normalized.match(/^\/work\/([^/]+)$/);
+  if (workMatch) {
+    return {
+      page: "community",
+      workId: decodeURIComponent(workMatch[1]),
+      hash: cleanHash,
+    };
+  }
+
+  // In-app Android links from older Mihon Sync builds point to `/#guide`, `/#migrate`, `/#faq`, `/#privacy`
+  if (normalized === "/") {
+    if (cleanHash === "faq") {
+      return { page: "faq", workId: null, hash: cleanHash };
+    }
+    if (cleanHash === "guide" || cleanHash === "migrate" || cleanHash === "privacy" || cleanHash === "getting-started") {
+      return { page: "docs", workId: null, hash: cleanHash };
+    }
+  }
+
+  return { page: "community", workId: null, hash: cleanHash };
+}
+
+export function routeToPath(page: PageRoute, workId?: string | null): string {
+  if (page === "community") {
+    return workId ? `/work/${encodeURIComponent(workId)}` : "/";
+  }
+  return `/${page}`;
+}

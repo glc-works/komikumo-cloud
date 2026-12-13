@@ -1,0 +1,6 @@
+/app https://msync-app.glcode.id/ 301
+/app/ https://msync-app.glcode.id/ 301
+/app/* https://msync-app.glcode.id/:splat 301
+/en / 302
+/en/ / 302
+/en/* /:splat 302

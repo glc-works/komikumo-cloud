@@ -1,0 +1,55 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseRoute, routeToPath } from "../src/lib/routing.ts";
+import { FALLBACK_STABLE_FEED, pickApkVariants } from "../src/lib/releases.ts";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.resolve(__dirname, "..", "public");
+
+test("parseRoute maps root, subpages, legacy .html URLs, work deep links, and in-app anchors", () => {
+  assert.deepEqual(parseRoute("/"), { page: "community", workId: null, hash: "" });
+  assert.deepEqual(parseRoute("/work/msw_123"), {
+    page: "community",
+    workId: "msw_123",
+    hash: "",
+  });
+  assert.deepEqual(parseRoute("/download"), { page: "download", workId: null, hash: "" });
+  assert.deepEqual(parseRoute("/download.html"), { page: "download", workId: null, hash: "" });
+  assert.deepEqual(parseRoute("/docs.html", "#migrate"), {
+    page: "docs",
+    workId: null,
+    hash: "migrate",
+  });
+  assert.deepEqual(parseRoute("/", "#faq"), { page: "faq", workId: null, hash: "faq" });
+  assert.deepEqual(parseRoute("/", "#guide"), { page: "docs", workId: null, hash: "guide" });
+  assert.deepEqual(parseRoute("/", "#privacy"), { page: "docs", workId: null, hash: "privacy" });
+  assert.equal(routeToPath("community", "msw_abc"), "/work/msw_abc");
+  assert.equal(routeToPath("download"), "/download");
+});
+
+test("pickApkVariants separates standard, clean, and nogms APKs cleanly", () => {
+  const variants = pickApkVariants(FALLBACK_STABLE_FEED);
+  assert.match(variants.arm64.name, /-arm64-v8a\.apk$/);
+  assert.ok(!variants.arm64.name.includes("clean_"));
+  assert.ok(!variants.arm64.name.includes("nogms_"));
+  assert.match(variants.cleanArm64.name, /clean_arm64-v8a\.apk$/);
+  assert.match(variants.nogmsArm64.name, /nogms_arm64-v8a\.apk$/);
+});
+
+test("public contract files exist and contain valid JSON for App Links & Obtainium", () => {
+  const assetLinks = JSON.parse(
+    fs.readFileSync(path.join(PUBLIC_DIR, ".well-known", "assetlinks.json"), "utf8"),
+  );
+  assert.ok(Array.isArray(assetLinks) && assetLinks.length > 0);
+  assert.equal(assetLinks[0].target.package_name, "id.glcode.mihonsync");
+
+  const obtainium = JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, "obtainium.json"), "utf8"));
+  assert.equal(obtainium.id, "id.glcode.mihonsync");
+
+  assert.ok(fs.existsSync(path.join(PUBLIC_DIR, "oauth", "callback", "index.html")));
+  assert.ok(fs.existsSync(path.join(PUBLIC_DIR, "_headers")));
+  assert.ok(fs.existsSync(path.join(PUBLIC_DIR, "_redirects")));
+});

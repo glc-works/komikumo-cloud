@@ -14,7 +14,22 @@ import {
   type WorkSummary,
 } from "./components/CommunityDetail";
 import { LibraryTab } from "./components/LibraryTab";
+import { DownloadPage } from "./components/DownloadPage";
+import { DocsPage } from "./components/DocsPage";
+import { FaqPage } from "./components/FaqPage";
+import { ChangelogsPage } from "./components/ChangelogsPage";
 import { parseSnapshotBytes, type SyncLibraryEntry } from "./lib/snapshot";
+import { parseRoute, routeToPath, type PageRoute } from "./lib/routing";
+import {
+  FALLBACK_STABLE_FEED,
+  fetchReleaseFeed,
+  MIHON_SYNC_REPO,
+  pickApkVariants,
+  type ReleaseFeed,
+  WEB_READER_URL,
+} from "./lib/releases";
+import { SHOWCASE_COMMENTS, SHOWCASE_REVIEWS, SHOWCASE_WORKS } from "./lib/showcase";
+import { I18N, type Lang } from "./lib/i18n";
 
 interface CatalogStats {
   workCount: number;
@@ -23,96 +38,53 @@ interface CatalogStats {
   storageBackend: string;
 }
 
+type ThemeMode = "light" | "dark";
+
 const API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, "") ||
   "http://localhost:8080";
 
-const I18N = {
-  id: {
-    subtitle: "Katalog kanonik otomatis, rating bintang, & diskusi per chapter — tanpa hosting chapter.",
-    tabCommunity: "Komunitas & Diskusi",
-    tabLibrary: "Pustaka & Statistik Sync",
-    signIn: "Masuk Akun GLC",
-    signOut: "Keluar",
-    signedIn: "Sesi aktif",
-    devTokenPlaceholder: "Dev bearer token (lokal)…",
-    applyToken: "Pakai Token",
-    searchPlaceholder: "Cari judul manga kanonik…",
-    addTitle: "+ Resolve Judul",
-    worksHeading: "Judul Komunitas",
-    sortRating: "Rating Tertinggi",
-    sortDiscussed: "Paling Ramai",
-    emptyWorks:
-      "Belum ada judul. Judul otomatis muncul saat pembaca Mihon Sync mengaktifkan msync-cloud atau klik '+ Resolve Judul'.",
-    rateHeading: "Rating & Ulasanmu",
-    reviewPlaceholder: "Tulis ulasan singkat ala Steam (opsional)…",
-    saveRating: "Simpan Rating",
-    reviewsHeading: "Ulasan Pembaca",
-    discussionsHeading: "Diskusi & Komentar Chapter",
-    chapterFilterPlaceholder: "Filter ch. (mis. 45)",
-    commentPlaceholder: "Tulis komentarmu untuk manga atau chapter ini…",
-    chapterNumPlaceholder: "No. Chapter (opsional)",
-    spoilerLabel: "Tandai Spoiler",
-    postComment: "Kirim Komentar",
-    spoilerBtn: "Spoiler — ketuk untuk buka",
-    signInPrompt: "Masuk dengan Akun GLC (atau pasang dev token) untuk memberi rating & komentar.",
-    libraryIntro:
-      "Muat berkas snapshot Sync v1 (.jsonl.gz / .jsonl / .json) dari Mihon Sync atau MSync secara 100% lokal di browser (tidak diunggah) untuk melihat statistik baca dan membuka diskusi komunitas.",
-    pickSnapshot: "Pilih Snapshot Sync (.jsonl.gz / .json)",
-    discussBtn: "Buka di Komunitas",
-    nsfwBlocked: "Private Vault / NSFW tidak dikirim ke katalog publik",
-    statWorks: "Judul",
-    statRatings: "Rating",
-    statComments: "Komentar",
-  },
-  en: {
-    subtitle:
-      "Self-building canonical catalog, star ratings & chapter discussions — zero chapter hosting.",
-    tabCommunity: "Community & Discussions",
-    tabLibrary: "Library & Sync Stats",
-    signIn: "Sign in with GLC",
-    signOut: "Sign out",
-    signedIn: "Signed in",
-    devTokenPlaceholder: "Local dev bearer token…",
-    applyToken: "Use Token",
-    searchPlaceholder: "Search canonical manga titles…",
-    addTitle: "+ Resolve Title",
-    worksHeading: "Canonical Works",
-    sortRating: "Top Rated",
-    sortDiscussed: "Most Discussed",
-    emptyWorks:
-      "No works yet. Titles appear automatically as Mihon Sync readers opt into msync-cloud or via '+ Resolve Title'.",
-    rateHeading: "Your Rating & Review",
-    reviewPlaceholder: "Write a short Steam-style review (optional)…",
-    saveRating: "Save Rating",
-    reviewsHeading: "Reader Reviews",
-    discussionsHeading: "Chapter Discussions",
-    chapterFilterPlaceholder: "Filter ch. (e.g. 45)",
-    commentPlaceholder: "Share your thoughts on this title or chapter…",
-    chapterNumPlaceholder: "Chapter # (optional)",
-    spoilerLabel: "Mark as Spoiler",
-    postComment: "Post Comment",
-    spoilerBtn: "Spoiler — click to reveal",
-    signInPrompt: "Sign in with GLC Account (or set a local dev token) to rate and comment.",
-    libraryIntro:
-      "Load a Sync v1 snapshot (.jsonl.gz / .jsonl / .json) from Mihon Sync or MSync locally in your browser (never uploaded) to view reading stats and jump straight into community discussions.",
-    pickSnapshot: "Load Sync Snapshot (.jsonl.gz / .json)",
-    discussBtn: "Open in Community",
-    nsfwBlocked: "Private Vault / NSFW entries are never submitted publicly",
-    statWorks: "Works",
-    statRatings: "Ratings",
-    statComments: "Comments",
-  },
-} as const;
+function readInitialLang(): Lang {
+  try {
+    const saved = localStorage.getItem("msync_hub_lang");
+    if (saved === "id" || saved === "en") return saved;
+  } catch {
+    // ignore storage restrictions
+  }
+  return "id";
+}
 
-type Lang = keyof typeof I18N;
+function readInitialTheme(): ThemeMode {
+  try {
+    const saved = localStorage.getItem("msync_hub_theme");
+    if (saved === "light" || saved === "dark") return saved;
+  } catch {
+    // ignore storage restrictions
+  }
+  if (typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches) {
+    return "dark";
+  }
+  return "light";
+}
 
 export function App() {
-  const [lang, setLang] = useState<Lang>("id");
+  const initialRoute = useMemo(
+    () => parseRoute(window.location.pathname, window.location.hash),
+    [],
+  );
+
+  const [page, setPage] = useState<PageRoute>(initialRoute.page);
+  const [routeWorkId, setRouteWorkId] = useState<string | null>(initialRoute.workId);
+  const [lang, setLang] = useState<Lang>(readInitialLang);
+  const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
+  const [heroCollapsed, setHeroCollapsed] = useState(false);
+
   const [tab, setTab] = useState<"community" | "library">("community");
   const [token, setToken] = useState<string>(() => getStoredToken());
   const [devTokenInput, setDevTokenInput] = useState("");
   const [stats, setStats] = useState<CatalogStats | null>(null);
+  const [apiOffline, setApiOffline] = useState(false);
+
   const [query, setQuery] = useState("");
   const [sortBy, setSortBy] = useState<"rating" | "comments">("rating");
   const [works, setWorks] = useState<WorkSummary[]>([]);
@@ -136,7 +108,61 @@ export function App() {
 
   const [libraryEntries, setLibraryEntries] = useState<SyncLibraryEntry[]>([]);
 
+  const [releaseChannel, setReleaseChannel] = useState<"stable" | "nightly">("stable");
+  const [releaseFeed, setReleaseFeed] = useState<ReleaseFeed>(FALLBACK_STABLE_FEED);
+
   const t = I18N[lang];
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    document.documentElement.setAttribute("lang", lang);
+    try {
+      localStorage.setItem("msync_hub_theme", theme);
+      localStorage.setItem("msync_hub_lang", lang);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme, lang]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const parsed = parseRoute(window.location.pathname, window.location.hash);
+      setPage(parsed.page);
+      setRouteWorkId(parsed.workId);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  useEffect(() => {
+    if (initialRoute.hash) {
+      const el = document.getElementById(initialRoute.hash);
+      if (el) el.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [page, initialRoute.hash]);
+
+  function navigate(nextPage: PageRoute, nextWorkId: string | null = null) {
+    const nextPath = routeToPath(nextPage, nextWorkId);
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, "", nextPath);
+    }
+    setPage(nextPage);
+    setRouteWorkId(nextWorkId);
+    if (nextPage !== "community") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }
+
+  // Load live GitHub release feed (falls back cleanly to FALLBACK_STABLE_FEED)
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchReleaseFeed(releaseChannel, controller.signal)
+      .then((feed) => setReleaseFeed(feed))
+      .catch(() => {
+        if (releaseChannel === "stable") setReleaseFeed(FALLBACK_STABLE_FEED);
+      });
+    return () => controller.abort();
+  }, [releaseChannel]);
 
   const authHeaders = useMemo<Record<string, string>>(() => {
     const h: Record<string, string> = {};
@@ -171,11 +197,12 @@ export function App() {
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((data: { works: WorkSummary[] }) => {
         setWorks(data.works);
+        setApiOffline(false);
         setError(null);
       })
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
-        setError("API offline — start services/api to browse live canonical catalog.");
+        setApiOffline(true);
       });
   };
 
@@ -196,7 +223,60 @@ export function App() {
     };
   }, [query, token]);
 
+  const isPreviewMode = apiOffline || (works.length === 0 && !query.trim());
+
+  const visibleWorks = useMemo<WorkSummary[]>(() => {
+    if (!isPreviewMode) return works;
+    const q = query.trim().toLowerCase();
+    if (!q) return SHOWCASE_WORKS;
+    return SHOWCASE_WORKS.filter(
+      (w) =>
+        w.canonicalTitle.toLowerCase().includes(q) ||
+        w.author.toLowerCase().includes(q) ||
+        w.tags.some((tag) => tag.toLowerCase().includes(q)),
+    );
+  }, [isPreviewMode, works, query]);
+
+  const sortedWorks = useMemo(() => {
+    const copy = [...visibleWorks];
+    if (sortBy === "comments") {
+      copy.sort((a, b) => b.commentCount - a.commentCount || b.averageRating - a.averageRating);
+    } else {
+      copy.sort((a, b) => b.averageRating - a.averageRating || b.ratingCount - a.ratingCount);
+    }
+    return copy;
+  }, [visibleWorks, sortBy]);
+
+  // Keep selected work in sync with deep link (/work/:workId) or default to top item
+  useEffect(() => {
+    if (sortedWorks.length === 0) {
+      setSelected(null);
+      return;
+    }
+    if (routeWorkId) {
+      const found = sortedWorks.find((w) => w.workId === routeWorkId);
+      if (found) {
+        setSelected(found);
+        return;
+      }
+    }
+    if (!selected || !sortedWorks.some((w) => w.workId === selected.workId)) {
+      setSelected(sortedWorks[0]);
+    }
+  }, [sortedWorks, routeWorkId]);
+
   const loadWorkDetails = (work: WorkSummary, chFilter = chapterFilter, signal?: AbortSignal) => {
+    if (work.isPreview || apiOffline) {
+      const sampleReviews = SHOWCASE_REVIEWS[work.workId] || [];
+      const sampleComments = (SHOWCASE_COMMENTS[work.workId] || []).filter((c) => {
+        if (!chFilter.trim()) return true;
+        return String(c.chapterNumber ?? "") === chFilter.trim();
+      });
+      setReviews(sampleReviews);
+      setComments(sampleComments);
+      return;
+    }
+
     const safeId = encodeURIComponent(work.workId);
     const chParam = chFilter.trim() ? `?chapter=${encodeURIComponent(chFilter.trim())}` : "";
     fetch(`${API_BASE}/v1/works/${safeId}/comments${chParam}`, { signal })
@@ -228,17 +308,7 @@ export function App() {
     const controller = new AbortController();
     loadWorkDetails(selected, chapterFilter, controller.signal);
     return () => controller.abort();
-  }, [selected, chapterFilter]);
-
-  const sortedWorks = useMemo(() => {
-    const copy = [...works];
-    if (sortBy === "comments") {
-      copy.sort((a, b) => b.commentCount - a.commentCount || b.averageRating - a.averageRating);
-    } else {
-      copy.sort((a, b) => b.averageRating - a.averageRating || b.ratingCount - a.ratingCount);
-    }
-    return copy;
-  }, [works, sortBy]);
+  }, [selected, chapterFilter, apiOffline]);
 
   async function handleResolveWork(title: string, author?: string) {
     const clean = title.trim();
@@ -273,7 +343,7 @@ export function App() {
 
   async function handleRateSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!selected || !token) return;
+    if (!selected || !token || selected.isPreview) return;
     try {
       const safeId = encodeURIComponent(selected.workId);
       const res = await fetch(`${API_BASE}/v1/works/${safeId}/rating`, {
@@ -299,7 +369,7 @@ export function App() {
 
   async function handleCommentSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!selected || !token || !commentBody.trim()) return;
+    if (!selected || !token || !commentBody.trim() || selected.isPreview) return;
     const parsedCh = commentChapter.trim() ? Number(commentChapter.trim()) : null;
     try {
       const safeId = encodeURIComponent(selected.workId);
@@ -341,206 +411,426 @@ export function App() {
     [libraryEntries],
   );
 
-  return (
-    <div className="shell">
-      <header className="header">
-        <div>
-          <div className="brand-row">
-            <h1>MSync Cloud</h1>
-            {stats && (
-              <span className="pill">
-                {stats.workCount} {t.statWorks} · {stats.ratingCount} {t.statRatings} ·{" "}
-                {stats.commentCount} {t.statComments}
-              </span>
-            )}
-          </div>
-          <p className="subtitle">{t.subtitle}</p>
-        </div>
+  const primaryApk = useMemo(() => pickApkVariants(releaseFeed).arm64, [releaseFeed]);
 
-        <div className="header-actions">
-          <button
-            className="btn-ghost"
-            onClick={() => setLang((prev) => (prev === "id" ? "en" : "id"))}
+  return (
+    <div className="site-root">
+      <header className="site-header">
+        <div className="header-inner">
+          <a
+            href="/"
+            className="brand"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate("community", null);
+            }}
           >
-            {lang.toUpperCase()}
-          </button>
-          {token ? (
+            <img src="/favicon.svg" alt="" className="brand-icon" />
+            <div>
+              <div className="brand-title">Mihon Sync</div>
+              <div className="brand-sub">{t.brandSub}</div>
+            </div>
+          </a>
+
+          <nav className="main-nav" aria-label="Primary Navigation">
+            {(
+              [
+                ["community", t.navCommunity],
+                ["download", t.navDownload],
+                ["docs", t.navDocs],
+                ["faq", t.navFaq],
+                ["changelogs", t.navChangelogs],
+              ] as const
+            ).map(([key, label]) => (
+              <a
+                key={key}
+                href={routeToPath(key)}
+                className={page === key ? "nav-link active" : "nav-link"}
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigate(key);
+                }}
+              >
+                {label}
+              </a>
+            ))}
+            <a
+              className="nav-link reader-pill"
+              href={WEB_READER_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {t.navWebReader}
+            </a>
+          </nav>
+
+          <div className="header-actions">
             <button
-              className="btn-ghost"
-              onClick={() => {
-                clearSession();
-                setToken("");
-              }}
+              type="button"
+              className="btn-ghost btn-sm"
+              onClick={() => setLang((prev) => (prev === "id" ? "en" : "id"))}
+              title="Switch language"
             >
-              {t.signedIn} · {t.signOut}
+              {lang.toUpperCase()}
             </button>
-          ) : isOidcConfigured() ? (
-            <button className="btn-primary" onClick={() => void startOidcLogin()}>
-              {t.signIn}
-            </button>
-          ) : (
-            <form
-              className="inline-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                setStoredToken(devTokenInput);
-                setToken(devTokenInput.trim());
-                setDevTokenInput("");
-              }}
+            <button
+              type="button"
+              className="btn-ghost btn-sm"
+              onClick={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
+              aria-label="Toggle theme"
             >
-              <input
-                className="input-sm"
-                type="password"
-                value={devTokenInput}
-                onChange={(e) => setDevTokenInput(e.target.value)}
-                placeholder={t.devTokenPlaceholder}
-              />
-              <button className="btn-primary" type="submit">
-                {t.applyToken}
+              {theme === "light" ? "☾" : "☀"}
+            </button>
+            {token ? (
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                onClick={() => {
+                  clearSession();
+                  setToken("");
+                }}
+              >
+                {t.signedIn} · {t.signOut}
               </button>
-            </form>
-          )}
+            ) : isOidcConfigured() ? (
+              <button
+                type="button"
+                className="btn-primary btn-sm"
+                onClick={() => void startOidcLogin()}
+              >
+                {t.signIn}
+              </button>
+            ) : null}
+          </div>
         </div>
       </header>
 
-      <nav className="tabs">
-        <button
-          className={tab === "community" ? "tab active" : "tab"}
-          onClick={() => setTab("community")}
-        >
-          {t.tabCommunity}
-        </button>
-        <button
-          className={tab === "library" ? "tab active" : "tab"}
-          onClick={() => setTab("library")}
-        >
-          {t.tabLibrary} ({libraryEntries.length})
-        </button>
-      </nav>
+      <div className="shell">
+        {page === "community" && (
+          <>
+            <section className={heroCollapsed ? "hero-banner compact" : "hero-banner"}>
+              <div className="hero-top-row">
+                <p className="kicker">{t.heroKicker}</p>
+                <button
+                  type="button"
+                  className="link-inline"
+                  onClick={() => setHeroCollapsed((c) => !c)}
+                >
+                  {heroCollapsed ? t.heroToggleShow : t.heroToggleHide}
+                </button>
+              </div>
 
-      {error && <div className="notice">{error}</div>}
-      {statusMsg && <div className="notice success">{statusMsg}</div>}
+              {!heroCollapsed ? (
+                <div className="hero-grid">
+                  <div>
+                    <h1>{t.heroTitle}</h1>
+                    <p className="hero-lead">{t.heroLead}</p>
+                    <div className="hero-actions">
+                      <a className="btn-primary btn-lg" href={primaryApk.browser_download_url}>
+                        {t.ctaDownloadApk} ({releaseFeed.tag_name})
+                      </a>
+                      <a
+                        className="btn-secondary btn-lg"
+                        href={WEB_READER_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {t.ctaWebReader}
+                      </a>
+                      <button
+                        type="button"
+                        className="btn-ghost btn-lg"
+                        onClick={() => navigate("download")}
+                      >
+                        {t.ctaAllBuilds}
+                      </button>
+                    </div>
+                    <div className="trust-strip">
+                      <span>{t.trustZeroServer}</span>
+                      <span>{t.trustDelta}</span>
+                      <span>{t.trustMihonExt}</span>
+                      <span>{t.trustVault}</span>
+                      <span>{t.trustNoChapters}</span>
+                    </div>
+                  </div>
 
-      {tab === "community" ? (
-        <>
-          <div className="toolbar">
-            <input
-              className="search"
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={t.searchPlaceholder}
-            />
-            <div className="toolbar-right">
-              <button
-                className={sortBy === "rating" ? "chip active" : "chip"}
-                onClick={() => setSortBy("rating")}
-              >
-                {t.sortRating}
-              </button>
-              <button
-                className={sortBy === "comments" ? "chip active" : "chip"}
-                onClick={() => setSortBy("comments")}
-              >
-                {t.sortDiscussed}
-              </button>
-              <button className="btn-primary" onClick={() => setShowResolve((s) => !s)}>
-                {t.addTitle}
-              </button>
-            </div>
-          </div>
-
-          {showResolve && (
-            <form
-              className="panel resolve-box"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void handleResolveWork(resolveTitle, resolveAuthor);
-              }}
-            >
-              <input
-                className="input"
-                value={resolveTitle}
-                onChange={(e) => setResolveTitle(e.target.value)}
-                placeholder="Canonical title (e.g. Solo Leveling)"
-                required
-              />
-              <input
-                className="input"
-                value={resolveAuthor}
-                onChange={(e) => setResolveAuthor(e.target.value)}
-                placeholder="Author (optional)"
-              />
-              <button className="btn-primary" type="submit">
-                Resolve
-              </button>
-            </form>
-          )}
-
-          <main className="grid">
-            <section className="panel">
-              <h2>
-                {t.worksHeading} ({sortedWorks.length})
-              </h2>
-              {sortedWorks.length === 0 ? (
-                <p className="muted">{t.emptyWorks}</p>
+                  <div className="hero-visual">
+                    <img
+                      src="/assets/msync-flagship.webp"
+                      alt="Mihon Sync & MSync Desktop/Web Reader preview"
+                      className="hero-shot"
+                    />
+                  </div>
+                </div>
               ) : (
-                <ul className="work-list">
-                  {sortedWorks.map((w) => (
-                    <li
-                      key={w.workId}
-                      className={selected?.workId === w.workId ? "work-item active" : "work-item"}
-                      onClick={() => setSelected(w)}
+                <div className="hero-compact-bar">
+                  <strong>Mihon Sync {releaseFeed.tag_name}</strong>
+                  <div className="hero-actions">
+                    <a className="btn-primary btn-sm" href={primaryApk.browser_download_url}>
+                      {t.ctaDownloadApk}
+                    </a>
+                    <a
+                      className="btn-secondary btn-sm"
+                      href={WEB_READER_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
                     >
-                      <strong>{w.canonicalTitle}</strong>
-                      <span className="meta">
-                        ★ {w.averageRating.toFixed(1)} ({w.ratingCount}) · {w.commentCount}{" "}
-                        {t.statComments.toLowerCase()}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+                      {t.ctaWebReader}
+                    </a>
+                  </div>
+                </div>
               )}
             </section>
 
-            <CommunityDetail
-              selected={selected}
-              token={token}
-              stars={stars}
-              setStars={setStars}
-              reviewText={reviewText}
-              setReviewText={setReviewText}
-              reviews={reviews}
-              comments={comments}
-              chapterFilter={chapterFilter}
-              setChapterFilter={setChapterFilter}
-              commentBody={commentBody}
-              setCommentBody={setCommentBody}
-              commentChapter={commentChapter}
-              setCommentChapter={setCommentChapter}
-              commentSpoiler={commentSpoiler}
-              setCommentSpoiler={setCommentSpoiler}
-              revealed={revealed}
-              onReveal={(id) => setRevealed((prev) => ({ ...prev, [id]: true }))}
-              onRateSubmit={(e) => void handleRateSubmit(e)}
-              onCommentSubmit={(e) => void handleCommentSubmit(e)}
-              labels={t}
-            />
-          </main>
-        </>
-      ) : (
-        <LibraryTab
-          title={t.tabLibrary}
-          intro={t.libraryIntro}
-          pickSnapshotLabel={t.pickSnapshot}
-          discussLabel={t.discussBtn}
-          nsfwBlockedLabel={t.nsfwBlocked}
-          entries={libraryEntries}
-          totalReadChapters={totalReadChapters}
-          onSelectFile={(file) => void handleSnapshotFile(file)}
-          onResolveWork={(title, author) => void handleResolveWork(title, author)}
-        />
-      )}
+            <div className="hub-bar">
+              <div className="tabs">
+                <button
+                  type="button"
+                  className={tab === "community" ? "tab active" : "tab"}
+                  onClick={() => setTab("community")}
+                >
+                  {t.tabCommunity}
+                </button>
+                <button
+                  type="button"
+                  className={tab === "library" ? "tab active" : "tab"}
+                  onClick={() => setTab("library")}
+                >
+                  {t.tabLibrary} ({libraryEntries.length})
+                </button>
+              </div>
+
+              <div className="hub-status">
+                <span className={isPreviewMode ? "badge gold" : "badge teal"}>
+                  {isPreviewMode ? t.previewBadge : t.liveBadge}
+                </span>
+                {stats && (
+                  <span className="pill">
+                    {stats.workCount} {t.statWorks} · {stats.ratingCount} {t.statRatings} ·{" "}
+                    {stats.commentCount} {t.statComments}
+                  </span>
+                )}
+                {!token && !isOidcConfigured() && !isPreviewMode && (
+                  <form
+                    className="inline-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      setStoredToken(devTokenInput);
+                      setToken(devTokenInput.trim());
+                      setDevTokenInput("");
+                    }}
+                  >
+                    <input
+                      className="input-sm"
+                      type="password"
+                      value={devTokenInput}
+                      onChange={(e) => setDevTokenInput(e.target.value)}
+                      placeholder={t.devTokenPlaceholder}
+                    />
+                    <button className="btn-primary btn-sm" type="submit">
+                      {t.applyToken}
+                    </button>
+                  </form>
+                )}
+              </div>
+            </div>
+
+            {isPreviewMode && <div className="notice">{t.previewBanner}</div>}
+            {error && <div className="notice">{error}</div>}
+            {statusMsg && <div className="notice success">{statusMsg}</div>}
+
+            {tab === "community" ? (
+              <>
+                <div className="toolbar">
+                  <input
+                    className="search"
+                    type="search"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder={t.searchPlaceholder}
+                  />
+                  <div className="toolbar-right">
+                    <button
+                      type="button"
+                      className={sortBy === "rating" ? "chip active" : "chip"}
+                      onClick={() => setSortBy("rating")}
+                    >
+                      {t.sortRating}
+                    </button>
+                    <button
+                      type="button"
+                      className={sortBy === "comments" ? "chip active" : "chip"}
+                      onClick={() => setSortBy("comments")}
+                    >
+                      {t.sortDiscussed}
+                    </button>
+                    {!isPreviewMode && (
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        onClick={() => setShowResolve((s) => !s)}
+                      >
+                        {t.addTitle}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {showResolve && !isPreviewMode && (
+                  <form
+                    className="panel resolve-box"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void handleResolveWork(resolveTitle, resolveAuthor);
+                    }}
+                  >
+                    <input
+                      className="input"
+                      value={resolveTitle}
+                      onChange={(e) => setResolveTitle(e.target.value)}
+                      placeholder="Canonical title (e.g. Solo Leveling)"
+                      required
+                    />
+                    <input
+                      className="input"
+                      value={resolveAuthor}
+                      onChange={(e) => setResolveAuthor(e.target.value)}
+                      placeholder="Author (optional)"
+                    />
+                    <button className="btn-primary" type="submit">
+                      Resolve
+                    </button>
+                  </form>
+                )}
+
+                <main className="grid">
+                  <section className="panel">
+                    <h2>
+                      {t.worksHeading} ({sortedWorks.length})
+                    </h2>
+                    {sortedWorks.length === 0 ? (
+                      <p className="muted">{t.emptyWorks}</p>
+                    ) : (
+                      <ul className="work-list">
+                        {sortedWorks.map((w) => (
+                          <li
+                            key={w.workId}
+                            className={
+                              selected?.workId === w.workId ? "work-item active" : "work-item"
+                            }
+                            onClick={() => {
+                              setSelected(w);
+                              navigate("community", w.workId);
+                            }}
+                          >
+                            <div className="work-row">
+                              {w.coverUrl && (
+                                <img
+                                  className="work-thumb"
+                                  src={w.coverUrl}
+                                  alt=""
+                                  loading="lazy"
+                                />
+                              )}
+                              <div className="work-info">
+                                <strong>{w.canonicalTitle}</strong>
+                                {w.author && <span className="meta">{w.author}</span>}
+                                <span className="meta">
+                                  ★ {w.averageRating.toFixed(1)} ({w.ratingCount}) ·{" "}
+                                  {w.commentCount} {t.statComments.toLowerCase()}
+                                </span>
+                              </div>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+
+                  <CommunityDetail
+                    selected={selected}
+                    token={token}
+                    isPreviewMode={isPreviewMode}
+                    stars={stars}
+                    setStars={setStars}
+                    reviewText={reviewText}
+                    setReviewText={setReviewText}
+                    reviews={reviews}
+                    comments={comments}
+                    chapterFilter={chapterFilter}
+                    setChapterFilter={setChapterFilter}
+                    commentBody={commentBody}
+                    setCommentBody={setCommentBody}
+                    commentChapter={commentChapter}
+                    setCommentChapter={setCommentChapter}
+                    commentSpoiler={commentSpoiler}
+                    setCommentSpoiler={setCommentSpoiler}
+                    revealed={revealed}
+                    onReveal={(id) => setRevealed((prev) => ({ ...prev, [id]: true }))}
+                    onRateSubmit={(e) => void handleRateSubmit(e)}
+                    onCommentSubmit={(e) => void handleCommentSubmit(e)}
+                    labels={t}
+                  />
+                </main>
+              </>
+            ) : (
+              <LibraryTab
+                title={t.tabLibrary}
+                intro={t.libraryIntro}
+                pickSnapshotLabel={t.pickSnapshot}
+                discussLabel={t.discussBtn}
+                nsfwBlockedLabel={t.nsfwBlocked}
+                entries={libraryEntries}
+                totalReadChapters={totalReadChapters}
+                onSelectFile={(file) => void handleSnapshotFile(file)}
+                onResolveWork={(title, author) => void handleResolveWork(title, author)}
+              />
+            )}
+          </>
+        )}
+
+        {page === "download" && (
+          <DownloadPage
+            lang={lang}
+            channel={releaseChannel}
+            onChannelChange={setReleaseChannel}
+            feed={releaseFeed}
+            onNavigateDocs={() => navigate("docs")}
+          />
+        )}
+
+        {page === "docs" && (
+          <DocsPage lang={lang} onNavigateDownload={() => navigate("download")} />
+        )}
+
+        {page === "faq" && <FaqPage lang={lang} />}
+
+        {page === "changelogs" && <ChangelogsPage lang={lang} feed={releaseFeed} />}
+      </div>
+
+      <footer className="site-footer">
+        <div className="footer-inner">
+          <p className="muted">{t.footerFork}</p>
+          <div className="footer-links">
+            <a href={WEB_READER_URL} target="_blank" rel="noopener noreferrer">
+              {t.footerReader} ↗
+            </a>
+            <a
+              href={`https://github.com/${MIHON_SYNC_REPO}`}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              GitHub (mihon-sync) ↗
+            </a>
+            <a href="/obtainium.json" target="_blank" rel="noopener noreferrer">
+              obtainium.json
+            </a>
+            <a href="/.well-known/assetlinks.json" target="_blank" rel="noopener noreferrer">
+              assetlinks.json
+            </a>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 }
