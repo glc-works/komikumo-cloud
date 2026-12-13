@@ -1,0 +1,21 @@
+deploy/deploy.sh
+  s_c1b1249feb7bdb::t_b2cd7ce5423642 20-21,23,25-26
+deploy/test-deploy.sh
+  s_c1b1249feb7bdb::t_3548ccc488a9fd 12-13,23-31
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "fa8c82dace6aacf1a1972b6cfe9dc7f081be7a27",
+  "prompts": {},
+  "sessions": {
+    "s_c1b1249feb7bdb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_c1b1249feb7bdb",
+        "model": "unknown"
+      },
+      "human_author": "Cid <308343041+convergenceID@users.noreply.github.com>"
+    }
+  }
+}
