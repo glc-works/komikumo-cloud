@@ -17,12 +17,11 @@ prev=$(git rev-parse HEAD)
 
 compose() { docker compose -p sh-msync -f deploy/compose.yaml --env-file ../.env "$@"; }
 healthy() { for _ in $(seq "${MSYNC_TRIES:-30}"); do curl -fsS -m 5 "$health" | grep -q '"status":"ok"' && return 0; sleep 2; done; return 1; }
-release() {
-  git checkout -q --force --detach "$1" && compose pull -q --ignore-buildable &&
-    compose up -d --build --remove-orphans --wait --wait-timeout 300 && healthy
-}
+checkout() { git checkout -q --force --detach "$1"; }
+release() { compose up -d --build --remove-orphans --wait --wait-timeout 300 && healthy; }
 
-if release "$sha"; then echo "deployed $sha"; exit 0; fi
+if checkout "$sha" && compose pull -q --ignore-buildable && release; then echo "deployed $sha"; exit 0; fi
 echo "deploy of $sha failed, rolling back to $prev"
-if release "$prev"; then echo "rolled back to $prev"; else echo "ROLLBACK FAILED, check the host"; fi
+# no pull here: the previous images are on the host, and a registry outage must not block the rollback
+if checkout "$prev" && release; then echo "rolled back to $prev"; else echo "ROLLBACK FAILED, check the host"; fi
 exit 1

@@ -9,7 +9,8 @@ g "$t/origin" commit -q --allow-empty -m good; good=$(g "$t/origin" rev-parse HE
 g "$t/origin" commit -q --allow-empty -m bad; bad=$(g "$t/origin" rev-parse HEAD)
 git clone -q "$t/origin" "$t/app/repo"; g "$t/app/repo" checkout -q "$good"
 mkdir "$t/bin"
-printf '#!/bin/sh\nexit 0\n' > "$t/bin/docker"
+# `compose pull` fails while $t/nopull exists
+printf '#!/bin/sh\ncase "$*" in *" pull "*) [ ! -e "%s" ] || exit 1;; esac\n' "$t/nopull" > "$t/bin/docker"
 printf '#!/bin/sh\nexit 0\n' > "$t/bin/flock"
 # healthy unless the checkout is the bad commit
 printf '#!/bin/sh\n[ "$(git rev-parse HEAD)" = "%s" ] && exit 22\necho "{\\"status\\":\\"ok\\"}"\n' "$bad" > "$t/bin/curl"
@@ -19,6 +20,13 @@ run() { PATH="$t/bin:$PATH" MSYNC_APP_DIR="$t/app" MSYNC_TRIES=1 bash "$here/dep
 out=$(run "$bad") && { echo "a bad release must fail"; exit 1; }
 [[ $out == *"rolled back to $good"* && $(g "$t/app/repo" rev-parse HEAD) == "$good" ]]
 [[ $(run "$good") == "deployed $good" ]]
-! run "main; id" >/dev/null
-! run "$(printf '0%.0s' {1..40})" >/dev/null 2>&1
+# a registry outage fails the release but not the rollback
+touch "$t/nopull"
+out=$(run "$good") && { echo "a failed pull must fail the release"; exit 1; }
+[[ $out == *"rolled back to $good"* ]]
+rm "$t/nopull"
+# `!` would not stop the script under set -e, so fail explicitly
+refused() { if run "$1" >/dev/null 2>&1; then echo "must be refused: $1"; exit 1; fi; }
+refused "main; id"
+refused "$(printf '0%.0s' {1..40})"
 echo ok
