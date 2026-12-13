@@ -93,7 +93,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/works/{work_id}", get(get_work))
         .route("/v1/works/{work_id}/rating", put(rate_work))
         .route("/v1/works/{work_id}/reviews", get(list_reviews))
-        .route("/v1/works/{work_id}/chapters/counts", get(list_chapter_counts))
+        .route(
+            "/v1/works/{work_id}/chapters/counts",
+            get(list_chapter_counts),
+        )
         .route(
             "/v1/works/{work_id}/comments",
             get(list_comments).post(post_comment),
@@ -267,11 +270,10 @@ async fn post_comment(
         .authenticate(&headers)
         .await
         .ok_or(StatusCode::UNAUTHORIZED)?;
-    if !state.rate_limiter.allow(
-        &actor.sub,
-        COMMENT_RATE_MAX_PER_WINDOW,
-        COMMENT_RATE_WINDOW,
-    ) {
+    if !state
+        .rate_limiter
+        .allow(&actor.sub, COMMENT_RATE_MAX_PER_WINDOW, COMMENT_RATE_WINDOW)
+    {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
     state
@@ -639,10 +641,9 @@ mod tests {
             )
             .await
             .unwrap();
-        let counts: ChapterCountsResponse = serde_json::from_slice(
-            &counts_resp.into_body().collect().await.unwrap().to_bytes(),
-        )
-        .unwrap();
+        let counts: ChapterCountsResponse =
+            serde_json::from_slice(&counts_resp.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
         assert_eq!(counts.counts.len(), 2);
         assert_eq!(counts.counts[0].chapter_number, 12.0);
         assert_eq!(counts.counts[0].count, 2);
@@ -656,7 +657,10 @@ mod tests {
                 .oneshot(
                     Request::builder()
                         .method("POST")
-                        .uri(format!("/v1/works/{}/comments/{}/vote", work.work_id, c1.id))
+                        .uri(format!(
+                            "/v1/works/{}/comments/{}/vote",
+                            work.work_id, c1.id
+                        ))
                         .header("authorization", format!("Bearer {tok}"))
                         .body(Body::empty())
                         .unwrap(),
@@ -696,17 +700,19 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method("POST")
-                    .uri(format!("/v1/works/{}/comments/{}/vote", work.work_id, c1.id))
+                    .uri(format!(
+                        "/v1/works/{}/comments/{}/vote",
+                        work.work_id, c1.id
+                    ))
                     .header("authorization", "Bearer user_beta_token_222")
                     .body(Body::empty())
                     .unwrap(),
             )
             .await
             .unwrap();
-        let unlike: CommentVoteResponse = serde_json::from_slice(
-            &unlike_resp.into_body().collect().await.unwrap().to_bytes(),
-        )
-        .unwrap();
+        let unlike: CommentVoteResponse =
+            serde_json::from_slice(&unlike_resp.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
         assert!(!unlike.liked);
         assert_eq!(unlike.like_count, 1);
 
@@ -765,10 +771,9 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(rep_resp.status(), StatusCode::OK);
-            let rep: ReportCommentResponse = serde_json::from_slice(
-                &rep_resp.into_body().collect().await.unwrap().to_bytes(),
-            )
-            .unwrap();
+            let rep: ReportCommentResponse =
+                serde_json::from_slice(&rep_resp.into_body().collect().await.unwrap().to_bytes())
+                    .unwrap();
             assert_eq!(rep.hidden, idx == 2);
         }
 
@@ -784,10 +789,9 @@ mod tests {
             )
             .await
             .unwrap();
-        let after_list: CommentsResponse = serde_json::from_slice(
-            &ch12_after.into_body().collect().await.unwrap().to_bytes(),
-        )
-        .unwrap();
+        let after_list: CommentsResponse =
+            serde_json::from_slice(&ch12_after.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
         assert!(after_list.comments.is_empty());
 
         // Rate limiter blocks the 6th comment within 60s from the same account with 429

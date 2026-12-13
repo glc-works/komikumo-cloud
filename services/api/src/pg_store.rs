@@ -603,14 +603,13 @@ impl PgCatalogStore {
             return Ok(None);
         }
 
-        let removed = sqlx::query(
-            "DELETE FROM comment_votes WHERE comment_id = $1 AND user_sub = $2",
-        )
-        .bind(comment_id)
-        .bind(user_sub)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
+        let removed =
+            sqlx::query("DELETE FROM comment_votes WHERE comment_id = $1 AND user_sub = $2")
+                .bind(comment_id)
+                .bind(user_sub)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
 
         let liked = if removed > 0 {
             false
@@ -888,7 +887,12 @@ mod pg_tests {
             .expect("work exists");
 
         let filtered = store
-            .list_comments(&w1.work_id, Some(45.5), CommentSort::New, Some("user-sub-1"))
+            .list_comments(
+                &w1.work_id,
+                Some(45.5),
+                CommentSort::New,
+                Some("user-sub-1"),
+            )
             .await
             .expect("list comments")
             .expect("work exists");

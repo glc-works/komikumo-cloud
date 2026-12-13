@@ -222,7 +222,10 @@ impl AuthVerifier {
             return None;
         }
         let claim_handle = data.claims.preferred_username.or(data.claims.name);
-        let handle = if claim_handle.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+        let handle = if claim_handle
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+        {
             sanitize_handle(claim_handle, &sub)
         } else {
             self.resolve_userinfo_handle(token, &sub).await
