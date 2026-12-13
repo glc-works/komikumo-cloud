@@ -2,7 +2,7 @@ export const MIHON_SYNC_REPO = "glc-works/mihon-sync";
 export const MSYNC_REPO = "glc-works/msync";
 export const WEB_READER_URL = "https://msync-app.glcode.id/";
 export const OBTAINIUM_PRESET_URL = "https://msync.glcode.id/obtainium.json";
-export const FALLBACK_TAG = "v0.21.3-sync.53";
+export const FALLBACK_TAG = "v0.21.3-sync.54";
 
 export interface ReleaseAsset {
   name: string;
@@ -48,12 +48,12 @@ export const FALLBACK_STABLE_FEED: ReleaseFeed = {
   channel: "stable",
   tag_name: FALLBACK_TAG,
   name: `Mihon Sync ${FALLBACK_TAG}`,
-  published_at: "2026-12-13T00:00:00Z",
+  published_at: "2026-12-13T18:35:00Z",
   html_url: `https://github.com/${MIHON_SYNC_REPO}/releases/tag/${FALLBACK_TAG}`,
   body: [
+    "- Cross-device installed Portable Plugin sync with SHA-256 verified auto-install & NSFW vault isolation (full parity with MSync Web PWA)",
     "- Verified Android App Links (msync.glcode.id/oauth/callback) & folder-scoped drive.app OAuth",
     "- In-reader Chapter Comments, Social v2 & zero-PII telemetry toggle",
-    "- MaterialKolor Expressive cover theme & 1-tap auto-scroll quick start",
     "- 1-tap Free GLC ID signup (500 MB Drive/Mail) & FOSS Clean / No-GMS builds",
   ].join("\n"),
   assets: [
@@ -66,6 +66,14 @@ export const FALLBACK_STABLE_FEED: ReleaseFeed = {
   recent_releases: [
     {
       tag_name: FALLBACK_TAG,
+      published_at: "2026-12-13T18:35:00Z",
+      body: [
+        "- Cross-device installed Portable Plugin sync (`portableInstalledPlugins`) with SHA-256 verified auto-install, repo anchoring, and LWW uninstall tombstones",
+        "- Scoped GLC Drive WebDAV prefix sync parity with MSync Web PWA",
+      ].join("\n"),
+    },
+    {
+      tag_name: "v0.21.3-sync.53",
       published_at: "2026-12-13T00:00:00Z",
       body: [
         "- Verified Android App Links (`msync.glcode.id/oauth/callback`) backed by Digital Asset Links",
@@ -79,14 +87,6 @@ export const FALLBACK_STABLE_FEED: ReleaseFeed = {
       body: [
         "- In-reader Chapter Comments & Social v2 integration",
         "- Zero-PII opt-in Umami analytics & IzzyOnDroid reproducible FOSS build prep",
-      ].join("\n"),
-    },
-    {
-      tag_name: "v0.21.3-sync.51",
-      published_at: "2026-12-11T00:00:00Z",
-      body: [
-        "- MaterialKolor Expressive dynamic cover theme in reader & details",
-        "- 1-tap auto-scroll quick start for vertical webtoon reading",
       ].join("\n"),
     },
   ],
