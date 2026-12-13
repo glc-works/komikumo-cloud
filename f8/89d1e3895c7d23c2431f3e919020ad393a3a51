@@ -1,0 +1,23 @@
+.github/workflows/deploy-msync.yml
+  s_640e31a90504ab::t_cc15ba49946b58 1-46
+deploy/deploy.sh
+  s_640e31a90504ab::t_182fb06d003f00 1-28
+deploy/test-deploy.sh
+  s_640e31a90504ab::t_7a15ee0fc8f3e7 1-24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f889d1e3895c7d23c2431f3e919020ad393a3a51",
+  "prompts": {},
+  "sessions": {
+    "s_640e31a90504ab": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_640e31a90504ab",
+        "model": "unknown"
+      },
+      "human_author": "Cid <308343041+convergenceID@users.noreply.github.com>"
+    }
+  }
+}
