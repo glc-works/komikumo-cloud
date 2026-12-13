@@ -173,7 +173,12 @@ export function App() {
   useEffect(() => {
     completeOidcCallbackIfPresent()
       .then((newToken) => {
-        if (newToken) setToken(newToken);
+        if (newToken) {
+          setToken(newToken);
+          const restored = parseRoute(window.location.pathname, window.location.hash);
+          setPage(restored.page);
+          setRouteWorkId(restored.workId);
+        }
       })
       .catch((err: unknown) => {
         setError(err instanceof Error ? err.message : "OIDC callback failed");

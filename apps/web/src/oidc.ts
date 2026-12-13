@@ -58,6 +58,12 @@ async function sha256Base64Url(input: string): Promise<string> {
   return base64UrlEncode(new Uint8Array(digest));
 }
 
+const STORAGE_RETURN_PATH_KEY = "msync_cloud_oidc_return_path";
+
+function canonicalRedirectUri(): string {
+  return `${window.location.origin}/`;
+}
+
 export async function startOidcLogin(): Promise<void> {
   if (!OIDC_AUTHORITY || !OIDC_CLIENT_ID) {
     throw new Error("GLC OIDC is not configured for this deployment.");
@@ -67,8 +73,12 @@ export async function startOidcLogin(): Promise<void> {
   const state = randomBase64Url(24);
   sessionStorage.setItem(STORAGE_VERIFIER_KEY, verifier);
   sessionStorage.setItem(STORAGE_STATE_KEY, state);
+  sessionStorage.setItem(
+    STORAGE_RETURN_PATH_KEY,
+    `${window.location.pathname}${window.location.hash}`,
+  );
 
-  const redirectUri = `${window.location.origin}${window.location.pathname}`;
+  const redirectUri = canonicalRedirectUri();
   const params = new URLSearchParams({
     response_type: "code",
     client_id: OIDC_CLIENT_ID,
@@ -90,16 +100,18 @@ export async function completeOidcCallbackIfPresent(): Promise<string | null> {
   }
   const expectedState = sessionStorage.getItem(STORAGE_STATE_KEY);
   const verifier = sessionStorage.getItem(STORAGE_VERIFIER_KEY);
+  const returnPath = sessionStorage.getItem(STORAGE_RETURN_PATH_KEY);
   if (!verifier || !expectedState || state !== expectedState) {
     sessionStorage.removeItem(STORAGE_VERIFIER_KEY);
     sessionStorage.removeItem(STORAGE_STATE_KEY);
+    sessionStorage.removeItem(STORAGE_RETURN_PATH_KEY);
     url.searchParams.delete("code");
     url.searchParams.delete("state");
     window.history.replaceState({}, document.title, url.toString());
     throw new Error("OIDC state mismatch — please try signing in again.");
   }
 
-  const redirectUri = `${window.location.origin}${window.location.pathname}`;
+  const redirectUri = canonicalRedirectUri();
   const body = new URLSearchParams({
     grant_type: "authorization_code",
     client_id: OIDC_CLIENT_ID,
@@ -122,8 +134,13 @@ export async function completeOidcCallbackIfPresent(): Promise<string | null> {
   }
   sessionStorage.removeItem(STORAGE_VERIFIER_KEY);
   sessionStorage.removeItem(STORAGE_STATE_KEY);
+  sessionStorage.removeItem(STORAGE_RETURN_PATH_KEY);
   url.searchParams.delete("code");
   url.searchParams.delete("state");
-  window.history.replaceState({}, document.title, url.toString());
+  const safeReturn =
+    returnPath && returnPath.startsWith("/") && !returnPath.startsWith("//")
+      ? returnPath
+      : url.pathname;
+  window.history.replaceState({}, document.title, safeReturn);
   return token || null;
 }
