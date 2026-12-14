@@ -228,10 +228,10 @@ export function App() {
     };
   }, [query, token]);
 
-  const isPreviewMode = apiOffline || (works.length === 0 && !query.trim());
+  const showingShowcase = apiOffline || (works.length === 0 && !query.trim());
 
   const visibleWorks = useMemo<WorkSummary[]>(() => {
-    if (!isPreviewMode) return works;
+    if (!showingShowcase) return works;
     const q = query.trim().toLowerCase();
     if (!q) return SHOWCASE_WORKS;
     return SHOWCASE_WORKS.filter(
@@ -240,7 +240,7 @@ export function App() {
         w.author.toLowerCase().includes(q) ||
         w.tags.some((tag) => tag.toLowerCase().includes(q)),
     );
-  }, [isPreviewMode, works, query]);
+  }, [showingShowcase, works, query]);
 
   const sortedWorks = useMemo(() => {
     const copy = [...visibleWorks];
@@ -606,8 +606,8 @@ export function App() {
               </div>
 
               <div className="hub-status">
-                <span className={isPreviewMode ? "badge gold" : "badge teal"}>
-                  {isPreviewMode ? t.previewBadge : t.liveBadge}
+                <span className={apiOffline ? "badge gold" : "badge teal"}>
+                  {apiOffline ? t.previewBadge : t.liveBadge}
                 </span>
                 {stats && (
                   <span className="pill">
@@ -615,7 +615,7 @@ export function App() {
                     {stats.commentCount} {t.statComments}
                   </span>
                 )}
-                {!token && !isOidcConfigured() && !isPreviewMode && (
+                {!token && !isOidcConfigured() && !apiOffline && (
                   <form
                     className="inline-form"
                     onSubmit={(e) => {
@@ -640,7 +640,8 @@ export function App() {
               </div>
             </div>
 
-            {isPreviewMode && <div className="notice">{t.previewBanner}</div>}
+            {apiOffline && <div className="notice">{t.previewBanner}</div>}
+            {!apiOffline && showingShowcase && <div className="notice">{t.liveEmptyBanner}</div>}
             {error && <div className="notice">{error}</div>}
             {statusMsg && <div className="notice success">{statusMsg}</div>}
 
@@ -669,7 +670,7 @@ export function App() {
                     >
                       {t.sortDiscussed}
                     </button>
-                    {!isPreviewMode && (
+                    {!apiOffline && (
                       <button
                         type="button"
                         className="btn-primary"
@@ -681,7 +682,7 @@ export function App() {
                   </div>
                 </div>
 
-                {showResolve && !isPreviewMode && (
+                {showResolve && !apiOffline && (
                   <form
                     className="panel resolve-box"
                     onSubmit={(e) => {
@@ -755,7 +756,7 @@ export function App() {
                   <CommunityDetail
                     selected={selected}
                     token={token}
-                    isPreviewMode={isPreviewMode}
+                    isPreviewMode={apiOffline}
                     stars={stars}
                     setStars={setStars}
                     reviewText={reviewText}
@@ -774,6 +775,7 @@ export function App() {
                     onReveal={(id) => setRevealed((prev) => ({ ...prev, [id]: true }))}
                     onRateSubmit={(e) => void handleRateSubmit(e)}
                     onCommentSubmit={(e) => void handleCommentSubmit(e)}
+                    onPromotePreview={(title, author) => void handleResolveWork(title, author)}
                     labels={t}
                   />
                 </main>

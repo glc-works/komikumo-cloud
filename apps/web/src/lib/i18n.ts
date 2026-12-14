@@ -49,6 +49,9 @@ export const I18N = {
     signInPrompt: "Masuk dengan Akun GLC untuk memberi rating & komentar.",
     previewBanner:
       "Menampilkan Katalog Pratinjau — endpoint live msync-api.glcode.id belum aktif/terjangkau. Unduh APK, Web Reader, dan analisis snapshot lokal tetap berjalan penuh.",
+    liveEmptyBanner:
+      "Live API terhubung (msync-api.glcode.id) — katalog masih baru dan kosong. Menampilkan contoh judul; klik '+ Resolve Judul' untuk menambahkan judul live pertama!",
+    addToLiveCatalog: "+ Tambahkan Judul Ini ke Katalog Live",
     previewReadOnly: "Mode pratinjau: rating & komentar baru aktif begitu msync-api.glcode.id online.",
     liveBadge: "Live API",
     previewBadge: "Pratinjau Katalog",
@@ -114,6 +117,9 @@ export const I18N = {
     signInPrompt: "Sign in with GLC Account to rate and comment.",
     previewBanner:
       "Showing Catalog Preview — live msync-api.glcode.id is not reachable yet. APK downloads, Web Reader, and local snapshot analysis work in full.",
+    liveEmptyBanner:
+      "Live API connected (msync-api.glcode.id) — the community catalog is freshly initialized. Showing sample works; click '+ Resolve Title' to add the first live work!",
+    addToLiveCatalog: "+ Add This Title to Live Catalog",
     previewReadOnly: "Preview mode: ratings and comments activate once msync-api.glcode.id is online.",
     liveBadge: "Live API",
     previewBadge: "Catalog Preview",

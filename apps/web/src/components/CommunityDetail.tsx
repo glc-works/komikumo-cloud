@@ -53,6 +53,7 @@ interface CommunityDetailProps {
   onReveal: (id: string) => void;
   onRateSubmit: (e: React.FormEvent) => void;
   onCommentSubmit: (e: React.FormEvent) => void;
+  onPromotePreview?: (title: string, author?: string) => void;
   labels: {
     worksHeading: string;
     emptyWorks: string;
@@ -61,6 +62,7 @@ interface CommunityDetailProps {
     saveRating: string;
     signInPrompt: string;
     previewReadOnly: string;
+    addToLiveCatalog: string;
     reviewsHeading: string;
     discussionsHeading: string;
     chapterFilterPlaceholder: string;
@@ -94,6 +96,7 @@ export function CommunityDetail({
   onReveal,
   onRateSubmit,
   onCommentSubmit,
+  onPromotePreview,
   labels,
 }: CommunityDetailProps) {
   const readOnly = isPreviewMode || Boolean(selected?.isPreview);
@@ -133,7 +136,19 @@ export function CommunityDetail({
           <div className="divider" />
           <h3>{labels.rateHeading}</h3>
           {readOnly ? (
-            <p className="muted">{labels.previewReadOnly}</p>
+            <div className="stack">
+              {!isPreviewMode && selected.isPreview && onPromotePreview ? (
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => onPromotePreview(selected.canonicalTitle, selected.author)}
+                >
+                  {labels.addToLiveCatalog}
+                </button>
+              ) : (
+                <p className="muted">{labels.previewReadOnly}</p>
+              )}
+            </div>
           ) : token ? (
             <form className="stack" onSubmit={onRateSubmit}>
               <div className="star-row">
