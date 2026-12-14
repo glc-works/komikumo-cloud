@@ -3,6 +3,9 @@ import type { Lang } from "../lib/i18n";
 import {
   formatBytes,
   MIHON_SYNC_REPO,
+  MSYNC_ANDROID_EXPERIMENTAL_APK_URL,
+  MSYNC_ANDROID_EXPERIMENTAL_RELEASE_URL,
+  MSYNC_ANDROID_EXPERIMENTAL_TAG,
   MSYNC_REPO,
   OBTAINIUM_PRESET_URL,
   pickApkVariants,
@@ -123,6 +126,31 @@ export function DownloadPage({
             <div className="dl-actions">
               <a className="btn-secondary" href={variants.nogmsArm64.browser_download_url}>
                 {isId ? "Unduh No-GMS APK" : "Download No-GMS APK"}
+              </a>
+            </div>
+          </article>
+
+          <article className="dl-card">
+            <span className="badge accent">
+              {isId ? "EKSPERIMENTAL · UI BARU" : "EXPERIMENTAL · NEW UI"}
+            </span>
+            <h3>MSync Android ({MSYNC_ANDROID_EXPERIMENTAL_TAG})</h3>
+            <p className="muted">
+              {isId
+                ? "Versi eksperimental ber-UI baru ala Webtoon/Apple Books (sama dengan Web & Desktop, bilingual ID/EN, bebas CORS, plugin portabel non-APK). Package ID id.glcode.msync — aman dipasang berdampingan dengan Mihon Sync."
+                : "Experimental standalone edition with our new casual Webtoon/Apple Books UI (shared with Web & Desktop, bilingual ID/EN, CORS-free native HTTP, portable non-APK plugins). Package ID id.glcode.msync — installs side-by-side safely with Mihon Sync."}
+            </p>
+            <div className="dl-actions">
+              <a className="btn-primary" href={MSYNC_ANDROID_EXPERIMENTAL_APK_URL}>
+                {isId ? "Unduh MSync Experimental APK" : "Download MSync Experimental APK"}
+              </a>
+              <a
+                className="btn-ghost"
+                href={MSYNC_ANDROID_EXPERIMENTAL_RELEASE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {isId ? "Catatan Rilis ↗" : "Release Notes ↗"}
               </a>
             </div>
           </article>
@@ -262,6 +290,19 @@ export function DownloadPage({
                   {isId
                     ? "GrapheneOS, LineageOS tanpa GApps, HarmonyOS / Huawei"
                     : "GrapheneOS, LineageOS without GApps, HarmonyOS / Huawei"}
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <code>msync-experimental</code>
+                </td>
+                <td>
+                  <strong>{isId ? "Nol GMS & nol Firebase · hanya 2 izin" : "Zero GMS & zero Firebase · 2 permissions only"}</strong>
+                </td>
+                <td>
+                  {isId
+                    ? "Pengguna kasual yang ingin UI baru ala Webtoon/Web + plugin portabel (berdampingan dengan Mihon Sync)"
+                    : "Casual readers wanting the new Webtoon/Web UI + portable plugins (installs side-by-side with Mihon Sync)"}
                 </td>
               </tr>
             </tbody>
