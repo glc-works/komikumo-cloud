@@ -2,16 +2,23 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use crate::models::{
-    CatalogStatsResponse, ChapterCommentCount, CommentRecord, CommentSort, CommentVoteResponse,
-    PostCommentRequest, RateRequest, ReportCommentResponse, ReviewRecord, WorkResolveRequest,
+    CatalogStatsResponse, ChapterCommentCount, ChapterMetadataInput, CommentRecord, CommentSort,
+    CommentVoteResponse, PostCommentRequest, RateRequest, ReportCommentResponse, ReviewRecord,
+    SyncChaptersResponse, UpdateWorkMetadataRequest, WorkChapterMetadata, WorkResolveRequest,
     WorkSummary,
 };
 use crate::normalize::normalize_text;
-use crate::store::{DeleteCommentOutcome, AUTO_HIDE_REPORT_THRESHOLD, MAX_COMMENT_CHARS};
+use crate::store::{
+    sanitize_author, sanitize_chapter_number, sanitize_chapter_title, sanitize_cover_url,
+    sanitize_published_at, sanitize_release_year, sanitize_status, sanitize_synopsis,
+    sanitize_tags, DeleteCommentOutcome, AUTO_HIDE_REPORT_THRESHOLD, MAX_CHAPTER_SYNC_BATCH,
+    MAX_COMMENT_CHARS,
+};
 
 const MIGRATION_0001: &str = include_str!("../migrations/0001_initial_catalog_social.sql");
 const MIGRATION_0002: &str = include_str!("../migrations/0002_social_votes_moderation.sql");
 const MIGRATION_0003: &str = include_str!("../migrations/0003_creators_publishing.sql");
+const MIGRATION_0004: &str = include_str!("../migrations/0004_work_metadata_chapters.sql");
 
 #[derive(Clone)]
 pub struct PgCatalogStore {
@@ -24,6 +31,7 @@ impl PgCatalogStore {
         sqlx::raw_sql(MIGRATION_0001).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0002).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0003).execute(&pool).await?;
+        sqlx::raw_sql(MIGRATION_0004).execute(&pool).await?;
         Ok(Self { pool })
     }
 
@@ -68,6 +76,12 @@ impl PgCatalogStore {
             .map(normalize_text)
             .filter(|s| !s.is_empty());
         let incoming = req.fingerprint.external_ids.clone().unwrap_or_default();
+        let clean_author = sanitize_author(req.author.as_deref());
+        let clean_synopsis = sanitize_synopsis(req.synopsis.as_deref());
+        let clean_status = sanitize_status(req.status.as_deref());
+        let clean_year = sanitize_release_year(req.release_year);
+        let clean_cover = sanitize_cover_url(req.cover_url.as_deref());
+        let clean_tags = sanitize_tags(req.fingerprint.canonical_tags.as_deref());
 
         let mut tx = self.pool.begin().await?;
 
@@ -141,7 +155,16 @@ impl PgCatalogStore {
                     kitsu_id = COALESCE(kitsu_id, $4),
                     mangadex_id = COALESCE(mangadex_id, $5),
                     mangaupdates_id = COALESCE(mangaupdates_id, $6),
-                    updated_at_ms = $7
+                    author = COALESCE(author, $7),
+                    synopsis = COALESCE(synopsis, $8),
+                    status = COALESCE(status, $9),
+                    release_year = COALESCE(release_year, $10),
+                    cover_url = COALESCE(cover_url, $11),
+                    canonical_tags = CASE
+                        WHEN cardinality(canonical_tags) = 0 AND cardinality($12::TEXT[]) > 0 THEN $12
+                        ELSE canonical_tags
+                    END,
+                    updated_at_ms = $13
                 WHERE work_id = $1
                 "#,
             )
@@ -151,6 +174,12 @@ impl PgCatalogStore {
             .bind(incoming.kitsu)
             .bind(incoming.mangadex.as_deref())
             .bind(incoming.mangaupdates.as_deref())
+            .bind(clean_author.as_deref())
+            .bind(clean_synopsis.as_deref())
+            .bind(clean_status.as_deref())
+            .bind(clean_year)
+            .bind(clean_cover.as_deref())
+            .bind(&clean_tags)
             .bind(now)
             .execute(&mut *tx)
             .await?;
@@ -172,27 +201,32 @@ impl PgCatalogStore {
             existing_id
         } else {
             let new_id = format!("wrk_{}", Uuid::new_v4().simple());
-            let tags: Vec<String> = req.fingerprint.canonical_tags.clone().unwrap_or_default();
             sqlx::query(
                 r#"
                 INSERT INTO canonical_works (
                     work_id, canonical_title, normalized_title, normalized_author,
+                    author, synopsis, status, release_year, cover_url,
                     mal_id, anilist_id, kitsu_id, mangadex_id, mangaupdates_id,
                     canonical_tags, created_at_ms, updated_at_ms
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16)
                 "#,
             )
             .bind(&new_id)
             .bind(req.title.trim())
             .bind(&norm_title)
             .bind(norm_author.as_deref())
+            .bind(clean_author.as_deref())
+            .bind(clean_synopsis.as_deref())
+            .bind(clean_status.as_deref())
+            .bind(clean_year)
+            .bind(clean_cover.as_deref())
             .bind(incoming.mal)
             .bind(incoming.anilist)
             .bind(incoming.kitsu)
             .bind(incoming.mangadex.as_deref())
             .bind(incoming.mangaupdates.as_deref())
-            .bind(&tags)
+            .bind(&clean_tags)
             .bind(now)
             .execute(&mut *tx)
             .await?;
@@ -215,10 +249,18 @@ impl PgCatalogStore {
                 SELECT
                     w.work_id,
                     w.canonical_title,
+                    w.author,
+                    w.synopsis,
+                    w.status,
+                    w.release_year,
+                    w.cover_url,
+                    w.canonical_tags,
                     COALESCE(ROUND(AVG(r.stars)::numeric, 1)::float8, 0.0) AS average_rating,
                     COUNT(DISTINCT r.user_sub)::bigint AS rating_count,
                     (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) AS comment_count,
-                    (SELECT r2.stars FROM work_ratings r2 WHERE r2.work_id = w.work_id AND r2.user_sub = $2) AS user_rating
+                    (SELECT r2.stars FROM work_ratings r2 WHERE r2.work_id = w.work_id AND r2.user_sub = $2) AS user_rating,
+                    (SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id) AS chapter_count,
+                    (SELECT MAX(wc.chapter_number) FROM work_chapters wc WHERE wc.work_id = w.work_id) AS latest_chapter
                 FROM canonical_works w
                 LEFT JOIN work_ratings r ON r.work_id = w.work_id
                 WHERE w.normalized_title LIKE '%' || $1 || '%'
@@ -227,7 +269,7 @@ impl PgCatalogStore {
                        SELECT 1 FROM work_aliases a
                        WHERE a.work_id = w.work_id AND a.normalized_alias LIKE '%' || $1 || '%'
                    )
-                GROUP BY w.work_id, w.canonical_title
+                GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags
                 ORDER BY similarity(w.normalized_title, $1) DESC, rating_count DESC
                 LIMIT 50
                 "#,
@@ -242,13 +284,21 @@ impl PgCatalogStore {
                 SELECT
                     w.work_id,
                     w.canonical_title,
+                    w.author,
+                    w.synopsis,
+                    w.status,
+                    w.release_year,
+                    w.cover_url,
+                    w.canonical_tags,
                     COALESCE(ROUND(AVG(r.stars)::numeric, 1)::float8, 0.0) AS average_rating,
                     COUNT(DISTINCT r.user_sub)::bigint AS rating_count,
                     (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) AS comment_count,
-                    (SELECT r2.stars FROM work_ratings r2 WHERE r2.work_id = w.work_id AND r2.user_sub = $1) AS user_rating
+                    (SELECT r2.stars FROM work_ratings r2 WHERE r2.work_id = w.work_id AND r2.user_sub = $1) AS user_rating,
+                    (SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id) AS chapter_count,
+                    (SELECT MAX(wc.chapter_number) FROM work_chapters wc WHERE wc.work_id = w.work_id) AS latest_chapter
                 FROM canonical_works w
                 LEFT JOIN work_ratings r ON r.work_id = w.work_id
-                GROUP BY w.work_id, w.canonical_title
+                GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags
                 ORDER BY rating_count DESC, w.updated_at_ms DESC
                 LIMIT 50
                 "#,
@@ -271,14 +321,22 @@ impl PgCatalogStore {
             SELECT
                 w.work_id,
                 w.canonical_title,
+                w.author,
+                w.synopsis,
+                w.status,
+                w.release_year,
+                w.cover_url,
+                w.canonical_tags,
                 COALESCE(ROUND(AVG(r.stars)::numeric, 1)::float8, 0.0) AS average_rating,
                 COUNT(DISTINCT r.user_sub)::bigint AS rating_count,
                 (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) AS comment_count,
-                (SELECT r2.stars FROM work_ratings r2 WHERE r2.work_id = w.work_id AND r2.user_sub = $2) AS user_rating
+                (SELECT r2.stars FROM work_ratings r2 WHERE r2.work_id = w.work_id AND r2.user_sub = $2) AS user_rating,
+                (SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id) AS chapter_count,
+                (SELECT MAX(wc.chapter_number) FROM work_chapters wc WHERE wc.work_id = w.work_id) AS latest_chapter
             FROM canonical_works w
             LEFT JOIN work_ratings r ON r.work_id = w.work_id
             WHERE w.work_id = $1
-            GROUP BY w.work_id, w.canonical_title
+            GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags
             "#,
         )
         .bind(work_id)
@@ -746,6 +804,204 @@ impl PgCatalogStore {
         }))
     }
 
+    pub async fn list_work_chapters(
+        &self,
+        work_id: &str,
+    ) -> Result<Option<Vec<WorkChapterMetadata>>, sqlx::Error> {
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM canonical_works WHERE work_id = $1)")
+                .bind(work_id)
+                .fetch_one(&self.pool)
+                .await?;
+        if !exists {
+            return Ok(None);
+        }
+
+        let rows = sqlx::query(
+            r#"
+            WITH indexed_chapters AS (
+                SELECT chapter_number, volume_number, chapter_title, published_at_ms
+                FROM work_chapters
+                WHERE work_id = $1
+            ),
+            comment_counts AS (
+                SELECT
+                    ROUND(chapter_number::numeric, 3)::float8 AS chapter_number,
+                    COUNT(*)::bigint AS comment_count
+                FROM work_comments
+                WHERE work_id = $1
+                  AND chapter_number IS NOT NULL
+                  AND deleted_at_ms IS NULL
+                  AND hidden_at_ms IS NULL
+                GROUP BY ROUND(chapter_number::numeric, 3)
+            )
+            SELECT
+                COALESCE(wc.chapter_number, cc.chapter_number) AS chapter_number,
+                wc.volume_number,
+                COALESCE(wc.chapter_title, '') AS chapter_title,
+                wc.published_at_ms,
+                COALESCE(cc.comment_count, 0)::bigint AS comment_count
+            FROM indexed_chapters wc
+            FULL OUTER JOIN comment_counts cc
+                ON ABS(wc.chapter_number - cc.chapter_number) < 0.0005
+            ORDER BY COALESCE(wc.chapter_number, cc.chapter_number) DESC
+            LIMIT 2000
+            "#,
+        )
+        .bind(work_id)
+        .fetch_all(&self.pool)
+        .await?;
+
+        let chapters = rows
+            .into_iter()
+            .map(|r| {
+                let count: i64 = r.get("comment_count");
+                WorkChapterMetadata {
+                    chapter_number: r.get("chapter_number"),
+                    volume_number: r.get("volume_number"),
+                    chapter_title: r.get("chapter_title"),
+                    published_at_ms: r.get("published_at_ms"),
+                    comment_count: count.max(0) as usize,
+                }
+            })
+            .collect();
+        Ok(Some(chapters))
+    }
+
+    pub async fn sync_work_chapters(
+        &self,
+        work_id: &str,
+        chapters: Vec<ChapterMetadataInput>,
+    ) -> Result<Option<SyncChaptersResponse>, sqlx::Error> {
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM canonical_works WHERE work_id = $1)")
+                .bind(work_id)
+                .fetch_one(&self.pool)
+                .await?;
+        if !exists {
+            return Ok(None);
+        }
+
+        let now = now_ms();
+        let mut tx = self.pool.begin().await?;
+        let mut synced_count = 0usize;
+
+        for item in chapters.into_iter().take(MAX_CHAPTER_SYNC_BATCH) {
+            let Some(ch_num) = sanitize_chapter_number(item.chapter_number) else {
+                continue;
+            };
+            let vol = item.volume_number.and_then(sanitize_chapter_number);
+            let title = sanitize_chapter_title(item.chapter_title.as_deref());
+            let published = sanitize_published_at(item.published_at_ms);
+
+            sqlx::query(
+                r#"
+                INSERT INTO work_chapters (
+                    work_id, chapter_number, volume_number, chapter_title, published_at_ms, updated_at_ms
+                )
+                VALUES ($1, $2, $3, $4, $5, $6)
+                ON CONFLICT (work_id, chapter_number)
+                DO UPDATE SET
+                    volume_number = COALESCE(work_chapters.volume_number, EXCLUDED.volume_number),
+                    chapter_title = CASE
+                        WHEN EXCLUDED.chapter_title <> '' AND (work_chapters.chapter_title = '' OR length(EXCLUDED.chapter_title) > length(work_chapters.chapter_title))
+                            THEN EXCLUDED.chapter_title
+                        ELSE work_chapters.chapter_title
+                    END,
+                    published_at_ms = COALESCE(work_chapters.published_at_ms, EXCLUDED.published_at_ms),
+                    updated_at_ms = EXCLUDED.updated_at_ms
+                "#,
+            )
+            .bind(work_id)
+            .bind(ch_num)
+            .bind(vol)
+            .bind(&title)
+            .bind(published)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+            synced_count += 1;
+        }
+
+        if synced_count > 0 {
+            sqlx::query("UPDATE canonical_works SET updated_at_ms = $2 WHERE work_id = $1")
+                .bind(work_id)
+                .bind(now)
+                .execute(&mut *tx)
+                .await?;
+        }
+
+        let total_chapters: i64 =
+            sqlx::query_scalar("SELECT COUNT(*)::bigint FROM work_chapters WHERE work_id = $1")
+                .bind(work_id)
+                .fetch_one(&mut *tx)
+                .await?;
+
+        tx.commit().await?;
+        Ok(Some(SyncChaptersResponse {
+            work_id: work_id.to_string(),
+            synced_count,
+            total_chapters: total_chapters.max(0) as usize,
+        }))
+    }
+
+    pub async fn update_work_metadata(
+        &self,
+        work_id: &str,
+        req: UpdateWorkMetadataRequest,
+        viewer_sub: Option<&str>,
+    ) -> Result<Option<WorkSummary>, sqlx::Error> {
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM canonical_works WHERE work_id = $1)")
+                .bind(work_id)
+                .fetch_one(&self.pool)
+                .await?;
+        if !exists {
+            return Ok(None);
+        }
+
+        let author = sanitize_author(req.author.as_deref());
+        let norm_author = author
+            .as_deref()
+            .map(normalize_text)
+            .filter(|s| !s.is_empty());
+        let synopsis = sanitize_synopsis(req.synopsis.as_deref());
+        let status = sanitize_status(req.status.as_deref());
+        let year = sanitize_release_year(req.release_year);
+        let tags: Option<Vec<String>> = req
+            .tags
+            .as_deref()
+            .map(|t| sanitize_tags(Some(t)))
+            .filter(|v| !v.is_empty());
+        let now = now_ms();
+
+        sqlx::query(
+            r#"
+            UPDATE canonical_works
+            SET author = COALESCE($2, author),
+                normalized_author = COALESCE($3, normalized_author),
+                synopsis = COALESCE($4, synopsis),
+                status = COALESCE($5, status),
+                release_year = COALESCE($6, release_year),
+                canonical_tags = COALESCE($7, canonical_tags),
+                updated_at_ms = $8
+            WHERE work_id = $1
+            "#,
+        )
+        .bind(work_id)
+        .bind(author.as_deref())
+        .bind(norm_author.as_deref())
+        .bind(synopsis.as_deref())
+        .bind(status.as_deref())
+        .bind(year)
+        .bind(tags.as_deref())
+        .bind(now)
+        .execute(&self.pool)
+        .await?;
+
+        self.get_work(work_id, viewer_sub).await
+    }
+
     pub async fn stats(&self) -> Result<CatalogStatsResponse, sqlx::Error> {
         let work_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM canonical_works")
             .fetch_one(&self.pool)
@@ -771,6 +1027,7 @@ fn row_to_summary(row: sqlx::postgres::PgRow) -> WorkSummary {
     let rating_count: i64 = row.get("rating_count");
     let comment_count: i64 = row.get("comment_count");
     let user_rating: Option<i16> = row.get("user_rating");
+    let chapter_count: i64 = row.get("chapter_count");
     WorkSummary {
         work_id: row.get("work_id"),
         canonical_title: row.get("canonical_title"),
@@ -778,6 +1035,14 @@ fn row_to_summary(row: sqlx::postgres::PgRow) -> WorkSummary {
         rating_count: rating_count.max(0) as usize,
         comment_count: comment_count.max(0) as usize,
         user_rating: user_rating.map(|s| s.clamp(1, 5) as u8),
+        author: row.get("author"),
+        synopsis: row.get("synopsis"),
+        status: row.get("status"),
+        release_year: row.get("release_year"),
+        cover_url: row.get("cover_url"),
+        tags: row.get("canonical_tags"),
+        chapter_count: chapter_count.max(0) as usize,
+        latest_chapter: row.get("latest_chapter"),
     }
 }
 
@@ -824,6 +1089,10 @@ mod pg_tests {
                         }),
                         canonical_tags: Some(vec!["action".into()]),
                     },
+                    synopsis: Some("An E-rank hunter awakens a hidden system.".into()),
+                    status: Some("completed".into()),
+                    release_year: Some(2018),
+                    cover_url: None,
                 },
                 None,
             )
@@ -845,12 +1114,18 @@ mod pg_tests {
                         }),
                         canonical_tags: None,
                     },
+                    synopsis: None,
+                    status: None,
+                    release_year: None,
+                    cover_url: None,
                 },
                 None,
             )
             .await
             .expect("resolve w2");
         assert_eq!(w1.work_id, w2.work_id);
+        assert_eq!(w2.status.as_deref(), Some("completed"));
+        assert_eq!(w2.release_year, Some(2018));
 
         // Rating must persist and return real author_handle
         let rated = store
@@ -892,6 +1167,40 @@ mod pg_tests {
             .expect("comment")
             .expect("work exists");
 
+        // Sync chapter metadata and verify joined comment counts
+        let synced = store
+            .sync_work_chapters(
+                &w1.work_id,
+                vec![
+                    ChapterMetadataInput {
+                        chapter_number: 1.0,
+                        volume_number: Some(1.0),
+                        chapter_title: Some("The Weakest Hunter".into()),
+                        published_at_ms: Some(1520121600000),
+                    },
+                    ChapterMetadataInput {
+                        chapter_number: 45.5,
+                        volume_number: Some(4.0),
+                        chapter_title: Some("Job Change: Shadow Monarch".into()),
+                        published_at_ms: Some(1546300800000),
+                    },
+                ],
+            )
+            .await
+            .expect("sync chapters")
+            .expect("work exists");
+        assert_eq!(synced.total_chapters, 2);
+
+        let chapters = store
+            .list_work_chapters(&w1.work_id)
+            .await
+            .expect("list chapters")
+            .expect("work exists");
+        assert_eq!(chapters.len(), 2);
+        assert_eq!(chapters[0].chapter_number, 45.5);
+        assert_eq!(chapters[0].chapter_title, "Job Change: Shadow Monarch");
+        assert_eq!(chapters[0].comment_count, 1);
+
         let filtered = store
             .list_comments(
                 &w1.work_id,
@@ -918,7 +1227,9 @@ mod pg_tests {
             .list_works(Some("Solo Leveling"), Some("user-sub-1"))
             .await
             .expect("list works");
-        assert!(listed.iter().any(|w| w.work_id == w1.work_id));
+        assert!(listed
+            .iter()
+            .any(|w| w.work_id == w1.work_id && w.chapter_count == 2));
 
         // Verify Creators Postgres schema & queries against real Postgres
         let creators = crate::creators::CreatorBackend::postgres(store.pool());

@@ -25,6 +25,14 @@ pub struct WorkResolveRequest {
     pub title: String,
     pub author: Option<String>,
     pub fingerprint: CanonicalWorkFingerprint,
+    #[serde(default)]
+    pub synopsis: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub release_year: Option<i16>,
+    #[serde(default)]
+    pub cover_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -36,12 +44,88 @@ pub struct WorkSummary {
     pub rating_count: usize,
     pub comment_count: usize,
     pub user_rating: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub synopsis: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_year: Option<i16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub chapter_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_chapter: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkListResponse {
     pub works: Vec<WorkSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkChapterMetadata {
+    pub chapter_number: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_number: Option<f64>,
+    pub chapter_title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published_at_ms: Option<i64>,
+    #[serde(default)]
+    pub comment_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkChaptersResponse {
+    pub chapters: Vec<WorkChapterMetadata>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChapterMetadataInput {
+    pub chapter_number: f64,
+    #[serde(default)]
+    pub volume_number: Option<f64>,
+    #[serde(default)]
+    pub chapter_title: Option<String>,
+    #[serde(default)]
+    pub published_at_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncChaptersRequest {
+    pub chapters: Vec<ChapterMetadataInput>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncChaptersResponse {
+    pub work_id: String,
+    pub synced_count: usize,
+    pub total_chapters: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateWorkMetadataRequest {
+    #[serde(default)]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub synopsis: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub release_year: Option<i16>,
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

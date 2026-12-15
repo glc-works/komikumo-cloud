@@ -24,9 +24,10 @@ use crate::creators::{
 };
 use crate::media::{detect_image_mime, MediaError, MediaStore, MAX_MEDIA_BYTES};
 use crate::models::{
-    CanonicalWorkFingerprint, CatalogStatsResponse, ChapterCountsResponse, CommentRecord,
-    CommentSort, CommentVoteResponse, CommentsResponse, PostCommentRequest, RateRequest,
-    ReportCommentRequest, ReportCommentResponse, ReviewsResponse, WorkListResponse,
+    CanonicalWorkFingerprint, CatalogStatsResponse, ChapterCountsResponse, ChapterMetadataInput,
+    CommentRecord, CommentSort, CommentVoteResponse, CommentsResponse, PostCommentRequest,
+    RateRequest, ReportCommentRequest, ReportCommentResponse, ReviewsResponse, SyncChaptersRequest,
+    SyncChaptersResponse, UpdateWorkMetadataRequest, WorkChaptersResponse, WorkListResponse,
     WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::normalize_text;
@@ -36,6 +37,8 @@ const COMMENT_RATE_WINDOW: Duration = Duration::from_secs(60);
 const COMMENT_RATE_MAX_PER_WINDOW: usize = 5;
 const MEDIA_RATE_WINDOW: Duration = Duration::from_secs(300);
 const MEDIA_RATE_MAX_PER_WINDOW: usize = 120;
+const CHAPTER_SYNC_RATE_WINDOW: Duration = Duration::from_secs(60);
+const CHAPTER_SYNC_RATE_MAX_PER_WINDOW: usize = 60;
 
 #[derive(Clone, Default)]
 pub struct WriteRateLimiter {
@@ -122,8 +125,14 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/works", get(list_works))
         .route("/v1/works/resolve", post(resolve_work))
         .route("/v1/works/{work_id}", get(get_work))
+        .route("/v1/works/{work_id}/metadata", put(update_work_metadata))
         .route("/v1/works/{work_id}/rating", put(rate_work))
         .route("/v1/works/{work_id}/reviews", get(list_reviews))
+        .route("/v1/works/{work_id}/chapters", get(list_work_chapters))
+        .route(
+            "/v1/works/{work_id}/chapters/sync",
+            post(sync_work_chapters),
+        )
         .route(
             "/v1/works/{work_id}/chapters/counts",
             get(list_chapter_counts),
@@ -281,6 +290,75 @@ async fn list_reviews(
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .map(|reviews| Json(ReviewsResponse { reviews }))
+        .ok_or(StatusCode::NOT_FOUND)
+}
+
+async fn update_work_metadata(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(work_id): Path<String>,
+    Json(req): Json<UpdateWorkMetadataRequest>,
+) -> Result<Json<WorkSummary>, StatusCode> {
+    let actor = state
+        .auth
+        .authenticate(&headers)
+        .await
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    state
+        .store
+        .update_work_metadata(&work_id, req, Some(&actor.sub))
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "update_work_metadata failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?
+        .map(Json)
+        .ok_or(StatusCode::NOT_FOUND)
+}
+
+async fn list_work_chapters(
+    State(state): State<AppState>,
+    Path(work_id): Path<String>,
+) -> Result<Json<WorkChaptersResponse>, StatusCode> {
+    state
+        .store
+        .list_work_chapters(&work_id)
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "list_work_chapters failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?
+        .map(|chapters| Json(WorkChaptersResponse { chapters }))
+        .ok_or(StatusCode::NOT_FOUND)
+}
+
+async fn sync_work_chapters(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(work_id): Path<String>,
+    Json(req): Json<SyncChaptersRequest>,
+) -> Result<Json<SyncChaptersResponse>, StatusCode> {
+    let actor = state.auth.authenticate(&headers).await;
+    let bucket = actor
+        .as_ref()
+        .map(|a| format!("chsync:{}", a.sub))
+        .unwrap_or_else(|| format!("chsync:pub:{work_id}"));
+    if !state.rate_limiter.allow(
+        &bucket,
+        CHAPTER_SYNC_RATE_MAX_PER_WINDOW,
+        CHAPTER_SYNC_RATE_WINDOW,
+    ) {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    state
+        .store
+        .sync_work_chapters(&work_id, req.chapters)
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "sync_work_chapters failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?
+        .map(Json)
         .ok_or(StatusCode::NOT_FOUND)
 }
 
@@ -459,6 +537,11 @@ async fn create_creator_series(
     if norm_title.is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
+    let cover_url = req
+        .cover_asset_id
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(media_url_for);
     let work = state
         .store
         .resolve_or_create(
@@ -471,6 +554,10 @@ async fn create_creator_series(
                     external_ids: None,
                     canonical_tags: Some(req.tags.clone()),
                 },
+                synopsis: Some(req.synopsis.clone()),
+                status: Some(req.status.clone()),
+                release_year: None,
+                cover_url,
             },
             Some(&actor.sub),
         )
@@ -552,6 +639,28 @@ async fn create_creator_chapter(
         .create_chapter(&series_id, &actor.sub, req)
         .await
         .map_err(map_creator_err)?;
+
+    if ch.visibility == "published" {
+        if let Ok(detail) = state
+            .creators
+            .get_series_detail(&series_id, Some(&actor.sub))
+            .await
+        {
+            let _ = state
+                .store
+                .sync_work_chapters(
+                    &detail.series.work_id,
+                    vec![ChapterMetadataInput {
+                        chapter_number: ch.chapter_number,
+                        volume_number: None,
+                        chapter_title: Some(ch.title.clone()),
+                        published_at_ms: Some(ch.created_at_ms),
+                    }],
+                )
+                .await;
+        }
+    }
+
     Ok((StatusCode::CREATED, Json(ch)))
 }
 
@@ -1396,5 +1505,154 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(after_takedown.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn chapter_index_and_work_metadata_flow() {
+        let app = build_router(test_state(OidcConfig::dev_only()));
+
+        // Resolve work with metadata
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/works/resolve")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "title": "Sakamoto Days",
+                            "author": "Yuto Suzuki",
+                            "synopsis": "A legendary hitman retires to run a convenience store.",
+                            "status": "ongoing",
+                            "releaseYear": 2020,
+                            "fingerprint": {
+                                "normalizedTitle": "sakamoto days",
+                                "normalizedAuthor": "yuto suzuki",
+                                "canonicalTags": ["Action", "Comedy"]
+                            }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let work: WorkSummary =
+            serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(work.author.as_deref(), Some("Yuto Suzuki"));
+        assert_eq!(work.status.as_deref(), Some("ongoing"));
+        assert_eq!(work.release_year, Some(2020));
+        assert_eq!(work.tags, vec!["Action", "Comedy"]);
+
+        // Sync chapter metadata
+        let sync_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/works/{}/chapters/sync", work.work_id))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "chapters": [
+                                { "chapterNumber": 1, "volumeNumber": 1, "chapterTitle": "The Legendary Hitman", "publishedAtMs": 1605916800000i64 },
+                                { "chapterNumber": 204, "volumeNumber": 21, "chapterTitle": "Order's Move", "publishedAtMs": 1742000000000i64 }
+                            ]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sync_res.status(), StatusCode::OK);
+        let synced: SyncChaptersResponse =
+            serde_json::from_slice(&sync_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(synced.synced_count, 2);
+        assert_eq!(synced.total_chapters, 2);
+
+        // Post comment on chapter 204
+        let cmt_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/works/{}/comments", work.work_id))
+                    .header("content-type", "application/json")
+                    .header("authorization", "Bearer chapter_tester_12345")
+                    .body(Body::from(
+                        r#"{"body":"Insane choreography!","chapterNumber":204,"isSpoiler":false}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cmt_res.status(), StatusCode::CREATED);
+
+        // List chapters should be descending and include joined comment count
+        let ch_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/v1/works/{}/chapters", work.work_id))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ch_res.status(), StatusCode::OK);
+        let ch_list: WorkChaptersResponse =
+            serde_json::from_slice(&ch_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(ch_list.chapters.len(), 2);
+        assert_eq!(ch_list.chapters[0].chapter_number, 204.0);
+        assert_eq!(ch_list.chapters[0].chapter_title, "Order's Move");
+        assert_eq!(ch_list.chapters[0].comment_count, 1);
+        assert_eq!(ch_list.chapters[1].chapter_number, 1.0);
+        assert_eq!(ch_list.chapters[1].comment_count, 0);
+
+        // Unauthenticated metadata update must be rejected
+        let unauth_meta = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/v1/works/{}/metadata", work.work_id))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"status":"completed"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unauth_meta.status(), StatusCode::UNAUTHORIZED);
+
+        // Authenticated metadata update succeeds and returns updated summary with chapter stats
+        let auth_meta = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/v1/works/{}/metadata", work.work_id))
+                    .header("content-type", "application/json")
+                    .header("authorization", "Bearer chapter_tester_12345")
+                    .body(Body::from(
+                        r#"{"status":"hiatus","synopsis":"Updated synopsis."}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(auth_meta.status(), StatusCode::OK);
+        let updated: WorkSummary =
+            serde_json::from_slice(&auth_meta.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(updated.status.as_deref(), Some("hiatus"));
+        assert_eq!(updated.synopsis.as_deref(), Some("Updated synopsis."));
+        assert_eq!(updated.chapter_count, 2);
+        assert_eq!(updated.latest_chapter, Some(204.0));
     }
 }

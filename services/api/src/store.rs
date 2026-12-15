@@ -5,8 +5,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 use crate::models::{
-    CatalogStatsResponse, ChapterCommentCount, CommentRecord, CommentSort, CommentVoteResponse,
-    PostCommentRequest, RateRequest, ReportCommentResponse, ReviewRecord, WireExternalIds,
+    CatalogStatsResponse, ChapterCommentCount, ChapterMetadataInput, CommentRecord, CommentSort,
+    CommentVoteResponse, PostCommentRequest, RateRequest, ReportCommentResponse, ReviewRecord,
+    SyncChaptersResponse, UpdateWorkMetadataRequest, WireExternalIds, WorkChapterMetadata,
     WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::{normalize_text, trigram_similarity};
@@ -14,6 +15,89 @@ use crate::pg_store::PgCatalogStore;
 
 pub const AUTO_HIDE_REPORT_THRESHOLD: usize = 3;
 pub const MAX_COMMENT_CHARS: usize = 1000;
+pub const MAX_CHAPTER_SYNC_BATCH: usize = 1000;
+
+pub(crate) fn sanitize_author(raw: Option<&str>) -> Option<String> {
+    raw.map(|s| s.trim().chars().take(160).collect::<String>())
+        .filter(|s| !s.is_empty())
+}
+
+pub(crate) fn sanitize_synopsis(raw: Option<&str>) -> Option<String> {
+    raw.map(|s| s.trim().chars().take(2000).collect::<String>())
+        .filter(|s| !s.is_empty())
+}
+
+pub(crate) fn sanitize_status(raw: Option<&str>) -> Option<String> {
+    let norm = raw?.trim().to_ascii_lowercase();
+    match norm.as_str() {
+        "ongoing" | "publishing" | "releasing" => Some("ongoing".to_string()),
+        "completed" | "finished" | "complete" => Some("completed".to_string()),
+        "hiatus" | "on hiatus" => Some("hiatus".to_string()),
+        "cancelled" | "canceled" | "dropped" => Some("cancelled".to_string()),
+        _ => None,
+    }
+}
+
+pub(crate) fn sanitize_release_year(raw: Option<i16>) -> Option<i16> {
+    raw.filter(|&y| (1900..=2100).contains(&y))
+}
+
+pub(crate) fn sanitize_cover_url(raw: Option<&str>) -> Option<String> {
+    let s = raw?.trim();
+    if s.is_empty() || s.len() > 500 || s.chars().any(char::is_whitespace) {
+        return None;
+    }
+    if s.starts_with("https://")
+        || s.starts_with("/assets/")
+        || s.starts_with("/v1/creators/media/")
+    {
+        Some(s.to_string())
+    } else {
+        None
+    }
+}
+
+pub(crate) fn sanitize_tags(raw: Option<&[String]>) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    if let Some(items) = raw {
+        for tag in items {
+            let clean: String = tag.trim().chars().take(40).collect();
+            if clean.is_empty() {
+                continue;
+            }
+            let key = clean.to_ascii_lowercase();
+            if seen.insert(key) {
+                out.push(clean);
+            }
+            if out.len() >= 16 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn sanitize_chapter_number(n: f64) -> Option<f64> {
+    if !n.is_finite() || n < 0.0 || n > 100_000.0 {
+        return None;
+    }
+    Some((n * 1000.0).round() / 1000.0)
+}
+
+pub(crate) fn chapter_key(n: f64) -> i64 {
+    (n * 1000.0).round() as i64
+}
+
+pub(crate) fn sanitize_chapter_title(raw: Option<&str>) -> String {
+    raw.map(|s| s.trim().chars().take(240).collect::<String>())
+        .unwrap_or_default()
+}
+
+pub(crate) fn sanitize_published_at(raw: Option<i64>) -> Option<i64> {
+    // Allow reasonable unix epoch timestamps in ms (1970..=2200)
+    raw.filter(|&ms| ms > 0 && ms < 7_258_118_400_000)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeleteCommentOutcome {
@@ -28,6 +112,14 @@ struct RatingEntry {
     stars: u8,
     review: Option<String>,
     updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone)]
+struct StoredChapter {
+    chapter_number: f64,
+    volume_number: Option<f64>,
+    chapter_title: String,
+    published_at_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -73,8 +165,15 @@ struct WorkRecord {
     canonical_title: String,
     normalized_title: String,
     normalized_author: Option<String>,
+    author: Option<String>,
+    synopsis: Option<String>,
+    status: Option<String>,
+    release_year: Option<i16>,
+    cover_url: Option<String>,
+    tags: Vec<String>,
     external_ids: WireExternalIds,
     aliases: Vec<String>,
+    chapters: HashMap<i64, StoredChapter>,
     ratings: HashMap<String, RatingEntry>,
     comments: Vec<StoredComment>,
 }
@@ -114,6 +213,12 @@ impl CatalogStore {
             .map(normalize_text)
             .filter(|s| !s.is_empty());
         let incoming_ids = req.fingerprint.external_ids.clone().unwrap_or_default();
+        let clean_author = sanitize_author(req.author.as_deref());
+        let clean_synopsis = sanitize_synopsis(req.synopsis.as_deref());
+        let clean_status = sanitize_status(req.status.as_deref());
+        let clean_year = sanitize_release_year(req.release_year);
+        let clean_cover = sanitize_cover_url(req.cover_url.as_deref());
+        let clean_tags = sanitize_tags(req.fingerprint.canonical_tags.as_deref());
 
         let mut guard = self.works.write().expect("catalog lock");
 
@@ -146,6 +251,24 @@ impl CatalogStore {
         if let Some(work_id) = matched_id {
             let record = guard.get_mut(&work_id).expect("matched work exists");
             merge_external_ids(&mut record.external_ids, &incoming_ids);
+            if record.author.is_none() {
+                record.author = clean_author;
+            }
+            if record.synopsis.is_none() {
+                record.synopsis = clean_synopsis;
+            }
+            if record.status.is_none() {
+                record.status = clean_status;
+            }
+            if record.release_year.is_none() {
+                record.release_year = clean_year;
+            }
+            if record.cover_url.is_none() {
+                record.cover_url = clean_cover;
+            }
+            if record.tags.is_empty() && !clean_tags.is_empty() {
+                record.tags = clean_tags;
+            }
             if !norm_title.is_empty()
                 && record.normalized_title != norm_title
                 && !record.aliases.contains(&norm_title)
@@ -161,8 +284,15 @@ impl CatalogStore {
             canonical_title: req.title.trim().to_string(),
             normalized_title: norm_title,
             normalized_author: norm_author,
+            author: clean_author,
+            synopsis: clean_synopsis,
+            status: clean_status,
+            release_year: clean_year,
+            cover_url: clean_cover,
+            tags: clean_tags,
             external_ids: incoming_ids,
             aliases: Vec::new(),
+            chapters: HashMap::new(),
             ratings: HashMap::new(),
             comments: Vec::new(),
         };
@@ -420,6 +550,134 @@ impl CatalogStore {
         })
     }
 
+    pub fn list_work_chapters(&self, work_id: &str) -> Option<Vec<WorkChapterMetadata>> {
+        let guard = self.works.read().expect("catalog lock");
+        let record = guard.get(work_id)?;
+
+        let mut comment_counts: HashMap<i64, (f64, usize)> = HashMap::new();
+        for c in record.comments.iter().filter(|c| c.is_visible()) {
+            if let Some(ch_num) = c.chapter_number.and_then(sanitize_chapter_number) {
+                let entry = comment_counts
+                    .entry(chapter_key(ch_num))
+                    .or_insert((ch_num, 0));
+                entry.1 += 1;
+            }
+        }
+
+        let mut merged: HashMap<i64, WorkChapterMetadata> = HashMap::new();
+        for (&k, ch) in &record.chapters {
+            let count = comment_counts.get(&k).map(|(_, c)| *c).unwrap_or(0);
+            merged.insert(
+                k,
+                WorkChapterMetadata {
+                    chapter_number: ch.chapter_number,
+                    volume_number: ch.volume_number,
+                    chapter_title: ch.chapter_title.clone(),
+                    published_at_ms: ch.published_at_ms,
+                    comment_count: count,
+                },
+            );
+        }
+        for (k, (ch_num, count)) in comment_counts {
+            merged.entry(k).or_insert(WorkChapterMetadata {
+                chapter_number: ch_num,
+                volume_number: None,
+                chapter_title: String::new(),
+                published_at_ms: None,
+                comment_count: count,
+            });
+        }
+
+        let mut list: Vec<WorkChapterMetadata> = merged.into_values().collect();
+        list.sort_by(|a, b| {
+            b.chapter_number
+                .partial_cmp(&a.chapter_number)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        Some(list)
+    }
+
+    pub fn sync_work_chapters(
+        &self,
+        work_id: &str,
+        chapters: Vec<ChapterMetadataInput>,
+    ) -> Option<SyncChaptersResponse> {
+        let mut guard = self.works.write().expect("catalog lock");
+        let record = guard.get_mut(work_id)?;
+        let mut synced_count = 0usize;
+
+        for item in chapters.into_iter().take(MAX_CHAPTER_SYNC_BATCH) {
+            let Some(ch_num) = sanitize_chapter_number(item.chapter_number) else {
+                continue;
+            };
+            let vol = item.volume_number.and_then(sanitize_chapter_number);
+            let title = sanitize_chapter_title(item.chapter_title.as_deref());
+            let published = sanitize_published_at(item.published_at_ms);
+            let key = chapter_key(ch_num);
+
+            record
+                .chapters
+                .entry(key)
+                .and_modify(|existing| {
+                    if !title.is_empty()
+                        && (existing.chapter_title.is_empty()
+                            || title.len() > existing.chapter_title.len())
+                    {
+                        existing.chapter_title = title.clone();
+                    }
+                    if existing.volume_number.is_none() {
+                        existing.volume_number = vol;
+                    }
+                    if existing.published_at_ms.is_none() {
+                        existing.published_at_ms = published;
+                    }
+                })
+                .or_insert(StoredChapter {
+                    chapter_number: ch_num,
+                    volume_number: vol,
+                    chapter_title: title,
+                    published_at_ms: published,
+                });
+            synced_count += 1;
+        }
+
+        Some(SyncChaptersResponse {
+            work_id: record.work_id.clone(),
+            synced_count,
+            total_chapters: record.chapters.len(),
+        })
+    }
+
+    pub fn update_work_metadata(
+        &self,
+        work_id: &str,
+        req: UpdateWorkMetadataRequest,
+        viewer_sub: Option<&str>,
+    ) -> Option<WorkSummary> {
+        let mut guard = self.works.write().expect("catalog lock");
+        let record = guard.get_mut(work_id)?;
+        if let Some(author) = sanitize_author(req.author.as_deref()) {
+            record.normalized_author = Some(normalize_text(&author)).filter(|s| !s.is_empty());
+            record.author = Some(author);
+        }
+        if let Some(synopsis) = sanitize_synopsis(req.synopsis.as_deref()) {
+            record.synopsis = Some(synopsis);
+        }
+        if let Some(status) = sanitize_status(req.status.as_deref()) {
+            record.status = Some(status);
+        }
+        if let Some(year) = sanitize_release_year(req.release_year) {
+            record.release_year = Some(year);
+        }
+        if let Some(tags) = req.tags {
+            let clean = sanitize_tags(Some(&tags));
+            if !clean.is_empty() {
+                record.tags = clean;
+            }
+        }
+        Some(summarize(record, viewer_sub))
+    }
+
     pub fn stats(&self) -> CatalogStatsResponse {
         let guard = self.works.read().expect("catalog lock");
         let work_count = guard.len();
@@ -481,6 +739,39 @@ impl CatalogBackend {
         match self {
             Self::Memory(s) => Ok(s.get_work(work_id, viewer_sub)),
             Self::Postgres(pg) => pg.get_work(work_id, viewer_sub).await,
+        }
+    }
+
+    pub async fn update_work_metadata(
+        &self,
+        work_id: &str,
+        req: UpdateWorkMetadataRequest,
+        viewer_sub: Option<&str>,
+    ) -> Result<Option<WorkSummary>, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.update_work_metadata(work_id, req, viewer_sub)),
+            Self::Postgres(pg) => pg.update_work_metadata(work_id, req, viewer_sub).await,
+        }
+    }
+
+    pub async fn list_work_chapters(
+        &self,
+        work_id: &str,
+    ) -> Result<Option<Vec<WorkChapterMetadata>>, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.list_work_chapters(work_id)),
+            Self::Postgres(pg) => pg.list_work_chapters(work_id).await,
+        }
+    }
+
+    pub async fn sync_work_chapters(
+        &self,
+        work_id: &str,
+        chapters: Vec<ChapterMetadataInput>,
+    ) -> Result<Option<SyncChaptersResponse>, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.sync_work_chapters(work_id, chapters)),
+            Self::Postgres(pg) => pg.sync_work_chapters(work_id, chapters).await,
         }
     }
 
@@ -627,6 +918,14 @@ fn summarize(record: &WorkRecord, viewer_sub: Option<&str>) -> WorkSummary {
     };
     let user_rating = viewer_sub.and_then(|sub| record.ratings.get(sub).map(|r| r.stars));
     let comment_count = record.comments.iter().filter(|c| c.is_visible()).count();
+    let chapter_count = record.chapters.len();
+    let latest_chapter = record
+        .chapters
+        .values()
+        .map(|c| c.chapter_number)
+        .fold(None, |acc: Option<f64>, n| {
+            Some(acc.map_or(n, |cur| cur.max(n)))
+        });
     WorkSummary {
         work_id: record.work_id.clone(),
         canonical_title: record.canonical_title.clone(),
@@ -634,6 +933,14 @@ fn summarize(record: &WorkRecord, viewer_sub: Option<&str>) -> WorkSummary {
         rating_count,
         comment_count,
         user_rating,
+        author: record.author.clone(),
+        synopsis: record.synopsis.clone(),
+        status: record.status.clone(),
+        release_year: record.release_year,
+        cover_url: record.cover_url.clone(),
+        tags: record.tags.clone(),
+        chapter_count,
+        latest_chapter,
     }
 }
 

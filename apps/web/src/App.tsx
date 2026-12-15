@@ -9,8 +9,11 @@ import {
 } from "./oidc";
 import {
   CommunityDetail,
+  type AddChapterInput,
   type CommentRecord,
+  type MetadataPatchInput,
   type ReviewRecord,
+  type WorkChapterMetadata,
   type WorkSummary,
 } from "./components/CommunityDetail";
 import { LibraryTab } from "./components/LibraryTab";
@@ -30,7 +33,12 @@ import {
   type ReleaseFeed,
   WEB_READER_URL,
 } from "./lib/releases";
-import { SHOWCASE_COMMENTS, SHOWCASE_REVIEWS, SHOWCASE_WORKS } from "./lib/showcase";
+import {
+  SHOWCASE_CHAPTERS,
+  SHOWCASE_COMMENTS,
+  SHOWCASE_REVIEWS,
+  SHOWCASE_WORKS,
+} from "./lib/showcase";
 import { I18N, type Lang } from "./lib/i18n";
 
 interface CatalogStats {
@@ -91,6 +99,7 @@ export function App() {
   const [selected, setSelected] = useState<WorkSummary | null>(null);
   const [reviews, setReviews] = useState<ReviewRecord[]>([]);
   const [comments, setComments] = useState<CommentRecord[]>([]);
+  const [chapters, setChapters] = useState<WorkChapterMetadata[]>([]);
   const [chapterFilter, setChapterFilter] = useState("");
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
@@ -284,8 +293,10 @@ export function App() {
         if (!chFilter.trim()) return true;
         return String(c.chapterNumber ?? "") === chFilter.trim();
       });
+      const sampleChapters = SHOWCASE_CHAPTERS[work.workId] || [];
       setReviews(sampleReviews);
       setComments(sampleComments);
+      setChapters(sampleChapters);
       return;
     }
 
@@ -306,12 +317,23 @@ export function App() {
         if (err instanceof DOMException && err.name === "AbortError") return;
         setReviews([]);
       });
+
+    fetch(`${API_BASE}/v1/works/${safeId}/chapters`, { signal })
+      .then((r) => (r.ok ? r.json() : { chapters: [] }))
+      .then((data: { chapters: WorkChapterMetadata[] }) =>
+        setChapters(Array.isArray(data.chapters) ? data.chapters : []),
+      )
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setChapters([]);
+      });
   };
 
   useEffect(() => {
     if (!selected) {
       setComments([]);
       setReviews([]);
+      setChapters([]);
       return;
     }
     if (selected.userRating) {
@@ -322,7 +344,18 @@ export function App() {
     return () => controller.abort();
   }, [selected, chapterFilter, apiOffline]);
 
-  async function handleResolveWork(title: string, author?: string) {
+  async function handleResolveWork(
+    title: string,
+    author?: string | null,
+    extra?: {
+      synopsis?: string | null;
+      status?: string | null;
+      releaseYear?: number | null;
+      coverUrl?: string | null;
+      tags?: string[];
+      seedChapters?: WorkChapterMetadata[];
+    },
+  ) {
     const clean = title.trim();
     if (!clean) return;
     try {
@@ -332,14 +365,41 @@ export function App() {
         body: JSON.stringify({
           title: clean,
           author: author?.trim() || null,
+          synopsis: extra?.synopsis?.trim() || null,
+          status: extra?.status || null,
+          releaseYear: extra?.releaseYear ?? null,
+          coverUrl: extra?.coverUrl || null,
           fingerprint: {
             normalizedTitle: clean.toLowerCase(),
             normalizedAuthor: author?.trim().toLowerCase() || null,
+            canonicalTags: extra?.tags && extra.tags.length > 0 ? extra.tags : null,
           },
         }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const work = (await res.json()) as WorkSummary;
+      let work = (await res.json()) as WorkSummary;
+
+      if (extra?.seedChapters && extra.seedChapters.length > 0) {
+        await fetch(`${API_BASE}/v1/works/${encodeURIComponent(work.workId)}/chapters/sync`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...authHeaders },
+          body: JSON.stringify({
+            chapters: extra.seedChapters.map((c) => ({
+              chapterNumber: c.chapterNumber,
+              volumeNumber: c.volumeNumber ?? null,
+              chapterTitle: c.chapterTitle,
+              publishedAtMs: c.publishedAtMs ?? null,
+            })),
+          }),
+        }).catch(() => {});
+        const refreshed = await fetch(`${API_BASE}/v1/works/${encodeURIComponent(work.workId)}`, {
+          headers: authHeaders,
+        });
+        if (refreshed.ok) {
+          work = (await refreshed.json()) as WorkSummary;
+        }
+      }
+
       setSelected(work);
       setTab("community");
       setShowResolve(false);
@@ -350,6 +410,56 @@ export function App() {
       refreshStats();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to resolve title");
+    }
+  }
+
+  async function handleAddChapter(input: AddChapterInput): Promise<boolean> {
+    if (!selected || selected.isPreview || apiOffline) return false;
+    try {
+      const safeId = encodeURIComponent(selected.workId);
+      const res = await fetch(`${API_BASE}/v1/works/${safeId}/chapters/sync`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders },
+        body: JSON.stringify({
+          chapters: [
+            {
+              chapterNumber: input.chapterNumber,
+              volumeNumber: input.volumeNumber ?? null,
+              chapterTitle: input.chapterTitle,
+              publishedAtMs: Date.now(),
+            },
+          ],
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setStatusMsg(`Saved Ch. ${input.chapterNumber}`);
+      await refreshWorks(query);
+      loadWorkDetails(selected, chapterFilter);
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save chapter");
+      return false;
+    }
+  }
+
+  async function handleUpdateMetadata(patch: MetadataPatchInput): Promise<boolean> {
+    if (!selected || !token || selected.isPreview || apiOffline) return false;
+    try {
+      const safeId = encodeURIComponent(selected.workId);
+      const res = await fetch(`${API_BASE}/v1/works/${safeId}/metadata`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", ...authHeaders },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const updated = (await res.json()) as WorkSummary;
+      setSelected(updated);
+      setStatusMsg("Metadata updated");
+      await refreshWorks(query);
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update metadata");
+      return false;
     }
   }
 
@@ -809,6 +919,7 @@ export function App() {
                             }
                             onClick={() => {
                               setSelected(w);
+                              setChapterFilter("");
                               navigate("community", w.workId);
                             }}
                           >
@@ -816,7 +927,11 @@ export function App() {
                               {w.coverUrl && (
                                 <img
                                   className="work-thumb"
-                                  src={w.coverUrl}
+                                  src={
+                                    w.coverUrl.startsWith("/v1/")
+                                      ? `${API_BASE}${w.coverUrl}`
+                                      : w.coverUrl
+                                  }
                                   alt=""
                                   loading="lazy"
                                 />
@@ -825,7 +940,13 @@ export function App() {
                                 <strong>{w.canonicalTitle}</strong>
                                 {w.author && <span className="meta">{w.author}</span>}
                                 <span className="meta">
-                                  ★ {w.averageRating.toFixed(1)} ({w.ratingCount}) ·{" "}
+                                  ★ {w.averageRating.toFixed(1)} ({w.ratingCount})
+                                  {w.latestChapter != null
+                                    ? ` · Ch. ${w.latestChapter}`
+                                    : w.chapterCount
+                                      ? ` · ${w.chapterCount} ch`
+                                      : ""}
+                                  {" · "}
                                   {w.commentCount} {t.statComments.toLowerCase()}
                                 </span>
                               </div>
@@ -840,6 +961,9 @@ export function App() {
                     selected={selected}
                     token={token}
                     isPreviewMode={apiOffline}
+                    webReaderUrl={WEB_READER_URL}
+                    apiBase={API_BASE}
+                    chapters={chapters}
                     stars={stars}
                     setStars={setStars}
                     reviewText={reviewText}
@@ -858,7 +982,18 @@ export function App() {
                     onReveal={(id) => setRevealed((prev) => ({ ...prev, [id]: true }))}
                     onRateSubmit={(e) => void handleRateSubmit(e)}
                     onCommentSubmit={(e) => void handleCommentSubmit(e)}
-                    onPromotePreview={(title, author) => void handleResolveWork(title, author)}
+                    onAddChapter={handleAddChapter}
+                    onUpdateMetadata={handleUpdateMetadata}
+                    onPromotePreview={(work) =>
+                      void handleResolveWork(work.canonicalTitle, work.author, {
+                        synopsis: work.synopsis,
+                        status: work.status,
+                        releaseYear: work.releaseYear,
+                        coverUrl: work.coverUrl,
+                        tags: work.tags,
+                        seedChapters: SHOWCASE_CHAPTERS[work.workId] || [],
+                      })
+                    }
                     labels={t}
                   />
                 </main>
