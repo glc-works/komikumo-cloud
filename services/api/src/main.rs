@@ -1,4 +1,6 @@
 mod auth;
+mod creators;
+mod media;
 mod models;
 mod normalize;
 mod pg_store;
@@ -11,6 +13,8 @@ use std::sync::Arc;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use crate::auth::{AuthVerifier, OidcConfig};
+use crate::creators::CreatorBackend;
+use crate::media::MediaStore;
 use crate::pg_store::PgCatalogStore;
 use crate::routes::{build_router, AppState, WriteRateLimiter};
 use crate::store::CatalogBackend;
@@ -31,7 +35,7 @@ async fn main() {
         .unwrap_or(8080);
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
 
-    let backend = match std::env::var("DATABASE_URL")
+    let (backend, creators) = match std::env::var("DATABASE_URL")
         .ok()
         .filter(|s| !s.trim().is_empty())
     {
@@ -40,13 +44,16 @@ async fn main() {
             let pg = PgCatalogStore::connect(&url)
                 .await
                 .expect("connect PostgreSQL and run migrations");
-            CatalogBackend::postgres(pg)
+            let pool = pg.pool();
+            (CatalogBackend::postgres(pg), CreatorBackend::postgres(pool))
         }
         None => {
             tracing::warn!("DATABASE_URL not set; running with ephemeral in-memory catalog store");
-            CatalogBackend::memory()
+            (CatalogBackend::memory(), CreatorBackend::memory())
         }
     };
+
+    let media = MediaStore::from_env().expect("initialize creator media store");
 
     let oidc_cfg = OidcConfig::from_env();
     tracing::info!(
@@ -58,6 +65,8 @@ async fn main() {
 
     let state = AppState {
         store: Arc::new(backend),
+        creators: Arc::new(creators),
+        media: Arc::new(media),
         auth: AuthVerifier::new(oidc_cfg),
         rate_limiter: WriteRateLimiter::default(),
     };

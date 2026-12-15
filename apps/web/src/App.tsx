@@ -19,6 +19,7 @@ import { DocsPage } from "./components/DocsPage";
 import { FaqPage } from "./components/FaqPage";
 import { ChangelogsPage } from "./components/ChangelogsPage";
 import { PluginBuilderPage } from "./components/PluginBuilderPage";
+import { CreatorsPage } from "./components/CreatorsPage";
 import { parseSnapshotBytes, type SyncLibraryEntry } from "./lib/snapshot";
 import { parseRoute, routeToPath, type PageRoute } from "./lib/routing";
 import {
@@ -76,6 +77,7 @@ export function App() {
 
   const [page, setPage] = useState<PageRoute>(initialRoute.page);
   const [routeWorkId, setRouteWorkId] = useState<string | null>(initialRoute.workId);
+  const [creatorSlug, setCreatorSlug] = useState<string | null>(initialRoute.creatorSlug ?? null);
   const [lang, setLang] = useState<Lang>(readInitialLang);
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
   const [heroCollapsed, setHeroCollapsed] = useState(false);
@@ -130,6 +132,7 @@ export function App() {
       const parsed = parseRoute(window.location.pathname, window.location.hash);
       setPage(parsed.page);
       setRouteWorkId(parsed.workId);
+      setCreatorSlug(parsed.creatorSlug ?? null);
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
@@ -142,13 +145,18 @@ export function App() {
     }
   }, [page, initialRoute.hash]);
 
-  function navigate(nextPage: PageRoute, nextWorkId: string | null = null) {
-    const nextPath = routeToPath(nextPage, nextWorkId);
+  function navigate(
+    nextPage: PageRoute,
+    nextWorkId: string | null = null,
+    nextCreatorSlug: string | null = null,
+  ) {
+    const nextPath = routeToPath(nextPage, nextWorkId, nextCreatorSlug);
     if (window.location.pathname !== nextPath) {
       window.history.pushState({}, "", nextPath);
     }
     setPage(nextPage);
     setRouteWorkId(nextWorkId);
+    setCreatorSlug(nextCreatorSlug);
     if (nextPage !== "community") {
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
@@ -179,6 +187,7 @@ export function App() {
           const restored = parseRoute(window.location.pathname, window.location.hash);
           setPage(restored.page);
           setRouteWorkId(restored.workId);
+          setCreatorSlug(restored.creatorSlug ?? null);
         }
       })
       .catch((err: unknown) => {
@@ -442,6 +451,7 @@ export function App() {
             {(
               [
                 ["community", t.navCommunity],
+                ["creators", t.navCreators],
                 ["download", t.navDownload],
                 ["plugin-builder", t.navPluginBuilder],
                 ["docs", t.navDocs],
@@ -805,6 +815,17 @@ export function App() {
             onChannelChange={setReleaseChannel}
             feed={releaseFeed}
             onNavigateDocs={() => navigate("docs")}
+          />
+        )}
+
+        {page === "creators" && (
+          <CreatorsPage
+            lang={lang}
+            apiBase={API_BASE}
+            token={token}
+            creatorSlug={creatorSlug}
+            onSelectSlug={(slug) => navigate("creators", null, slug)}
+            onSignIn={() => void startOidcLogin()}
           />
         )}
 

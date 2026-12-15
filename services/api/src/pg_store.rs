@@ -11,6 +11,7 @@ use crate::store::{DeleteCommentOutcome, AUTO_HIDE_REPORT_THRESHOLD, MAX_COMMENT
 
 const MIGRATION_0001: &str = include_str!("../migrations/0001_initial_catalog_social.sql");
 const MIGRATION_0002: &str = include_str!("../migrations/0002_social_votes_moderation.sql");
+const MIGRATION_0003: &str = include_str!("../migrations/0003_creators_publishing.sql");
 
 #[derive(Clone)]
 pub struct PgCatalogStore {
@@ -22,7 +23,12 @@ impl PgCatalogStore {
         let pool = PgPool::connect(database_url).await?;
         sqlx::raw_sql(MIGRATION_0001).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0002).execute(&pool).await?;
+        sqlx::raw_sql(MIGRATION_0003).execute(&pool).await?;
         Ok(Self { pool })
+    }
+
+    pub fn pool(&self) -> PgPool {
+        self.pool.clone()
     }
 
     pub async fn resolve_or_create(
@@ -913,5 +919,64 @@ mod pg_tests {
             .await
             .expect("list works");
         assert!(listed.iter().any(|w| w.work_id == w1.work_id));
+
+        // Verify Creators Postgres schema & queries against real Postgres
+        let creators = crate::creators::CreatorBackend::postgres(store.pool());
+        let asset_id = format!("ast_{}", Uuid::new_v4().simple());
+        creators
+            .record_media(&asset_id, "creator-sub-1", "image/png", 1024)
+            .await
+            .expect("record media");
+        let series = creators
+            .create_series(
+                w1.work_id.clone(),
+                "creator-sub-1",
+                "galih_creator",
+                crate::creators::CreateSeriesRequest {
+                    title: "Pendekar Langit PG".into(),
+                    synopsis: "Original indie series".into(),
+                    lang: "id".into(),
+                    status: "ongoing".into(),
+                    tags: vec!["action".into()],
+                    cover_asset_id: Some(asset_id.clone()),
+                    is_nsfw: false,
+                    original_work_attested: true,
+                    visibility: "published".into(),
+                },
+            )
+            .await
+            .expect("create creator series");
+        let ch = creators
+            .create_chapter(
+                &series.series_id,
+                "creator-sub-1",
+                crate::creators::CreateChapterRequest {
+                    chapter_number: 1.0,
+                    title: "Bab 1".into(),
+                    page_asset_ids: vec![asset_id.clone()],
+                    original_work_attested: true,
+                    visibility: "published".into(),
+                },
+            )
+            .await
+            .expect("create chapter");
+        let pages = creators
+            .get_chapter_pages(&ch.chapter_id, None)
+            .await
+            .expect("get pages");
+        assert_eq!(pages.page_urls.len(), 1);
+        let detail = creators
+            .get_series_detail(&series.slug, None)
+            .await
+            .expect("get detail by slug");
+        assert_eq!(detail.chapters.len(), 1);
+        assert_eq!(detail.series.read_count, 1);
+        let listed_creators = creators
+            .list_series(Some("Pendekar"), Some("id"), false, "latest", false, None)
+            .await
+            .expect("list creator series");
+        assert!(listed_creators
+            .iter()
+            .any(|s| s.series_id == series.series_id));
     }
 }

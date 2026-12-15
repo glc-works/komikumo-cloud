@@ -2,6 +2,7 @@ export const I18N = {
   id: {
     brandSub: "Community Hub & Zero-Server Sync",
     navCommunity: "Komunitas",
+    navCreators: "Kreator",
     navDownload: "Unduh",
     navPluginBuilder: "Plugin Builder",
     navDocs: "Panduan",
@@ -71,6 +72,7 @@ export const I18N = {
   en: {
     brandSub: "Community Hub & Zero-Server Sync",
     navCommunity: "Community",
+    navCreators: "Creators",
     navDownload: "Download",
     navPluginBuilder: "Plugin Builder",
     navDocs: "Docs",

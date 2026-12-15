@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { parseRoute, routeToPath } from "../src/lib/routing.ts";
 import { FALLBACK_STABLE_FEED, pickApkVariants } from "../src/lib/releases.ts";
 import { buildPluginBundle, buildRepoCliCommand, PLUGIN_TEMPLATES } from "../src/lib/pluginTemplates.ts";
+import { sortFilesNaturally } from "../src/lib/creatorUpload.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "..", "public");
@@ -15,6 +16,18 @@ test("parseRoute maps root, subpages, legacy .html URLs, work deep links, and in
   assert.deepEqual(parseRoute("/work/msw_123"), {
     page: "community",
     workId: "msw_123",
+    hash: "",
+  });
+  assert.deepEqual(parseRoute("/creators"), {
+    page: "creators",
+    workId: null,
+    creatorSlug: null,
+    hash: "",
+  });
+  assert.deepEqual(parseRoute("/creators/pendekar-langit-12ab"), {
+    page: "creators",
+    workId: null,
+    creatorSlug: "pendekar-langit-12ab",
     hash: "",
   });
   assert.deepEqual(parseRoute("/download"), { page: "download", workId: null, hash: "" });
@@ -32,6 +45,14 @@ test("parseRoute maps root, subpages, legacy .html URLs, work deep links, and in
   assert.equal(routeToPath("community", "msw_abc"), "/work/msw_abc");
   assert.equal(routeToPath("download"), "/download");
   assert.equal(routeToPath("plugin-builder"), "/plugin-builder");
+  assert.equal(routeToPath("creators"), "/creators");
+  assert.equal(routeToPath("creators", null, "pendekar-langit-12ab"), "/creators/pendekar-langit-12ab");
+
+  const sorted = sortFilesNaturally([{ name: "10.png" }, { name: "2.png" }, { name: "1.png" }]);
+  assert.deepEqual(
+    sorted.map((f) => f.name),
+    ["1.png", "2.png", "10.png"],
+  );
 });
 
 test("pluginTemplates generates valid .msync-src.json bundles for all 9 CMS families + custom and enforces HTTPS", () => {

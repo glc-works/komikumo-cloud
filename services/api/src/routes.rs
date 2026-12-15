@@ -3,26 +3,39 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::{
-    extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode},
+    body::Bytes,
+    extract::{DefaultBodyLimit, Path, Query, State},
+    http::{header, HeaderMap, StatusCode},
+    response::IntoResponse,
     routing::{delete, get, post, put},
     Json, Router,
 };
 use serde::Deserialize;
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::trace::TraceLayer;
+use uuid::Uuid;
 
 use crate::auth::AuthVerifier;
+use crate::creators::{
+    media_url_for, CreateChapterRequest, CreateSeriesRequest, CreatorBackend,
+    CreatorChapterPagesResponse, CreatorChapterSummary, CreatorError, CreatorSeriesDetailResponse,
+    CreatorSeriesListResponse, CreatorSeriesSummary, MediaUploadResponse, ReportSeriesRequest,
+    ReportSeriesResponse, UpdateSeriesRequest,
+};
+use crate::media::{detect_image_mime, MediaError, MediaStore, MAX_MEDIA_BYTES};
 use crate::models::{
-    CatalogStatsResponse, ChapterCountsResponse, CommentRecord, CommentSort, CommentVoteResponse,
-    CommentsResponse, PostCommentRequest, RateRequest, ReportCommentRequest, ReportCommentResponse,
-    ReviewsResponse, WorkListResponse, WorkResolveRequest, WorkSummary,
+    CanonicalWorkFingerprint, CatalogStatsResponse, ChapterCountsResponse, CommentRecord,
+    CommentSort, CommentVoteResponse, CommentsResponse, PostCommentRequest, RateRequest,
+    ReportCommentRequest, ReportCommentResponse, ReviewsResponse, WorkListResponse,
+    WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::normalize_text;
 use crate::store::{CatalogBackend, DeleteCommentOutcome};
 
 const COMMENT_RATE_WINDOW: Duration = Duration::from_secs(60);
 const COMMENT_RATE_MAX_PER_WINDOW: usize = 5;
+const MEDIA_RATE_WINDOW: Duration = Duration::from_secs(300);
+const MEDIA_RATE_MAX_PER_WINDOW: usize = 120;
 
 #[derive(Clone, Default)]
 pub struct WriteRateLimiter {
@@ -51,6 +64,8 @@ impl WriteRateLimiter {
 #[derive(Clone)]
 pub struct AppState {
     pub store: Arc<CatalogBackend>,
+    pub creators: Arc<CreatorBackend>,
+    pub media: Arc<MediaStore>,
     pub auth: AuthVerifier,
     pub rate_limiter: WriteRateLimiter,
 }
@@ -65,6 +80,17 @@ pub struct ListCommentsQuery {
     pub chapter: Option<f64>,
     #[serde(default)]
     pub sort: CommentSort,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ListCreatorSeriesQuery {
+    pub q: Option<String>,
+    pub lang: Option<String>,
+    #[serde(default)]
+    pub nsfw: bool,
+    pub sort: Option<String>,
+    #[serde(default)]
+    pub mine: bool,
 }
 
 // CORS_ALLOWED_ORIGIN is a comma-separated list; unset means any origin (local dev); deploy/compose.yaml sets it.
@@ -85,6 +111,10 @@ fn cors_layer(origins: Option<String>) -> CorsLayer {
 
 pub fn build_router(state: AppState) -> Router {
     let cors = cors_layer(std::env::var("CORS_ALLOWED_ORIGIN").ok());
+
+    let media_upload_route = Router::new()
+        .route("/v1/creators/media", post(upload_creator_media))
+        .layer(DefaultBodyLimit::max(MAX_MEDIA_BYTES + 4096));
 
     Router::new()
         .route("/health", get(health))
@@ -114,6 +144,34 @@ pub fn build_router(state: AppState) -> Router {
             "/v1/works/{work_id}/comments/{comment_id}/report",
             post(report_comment),
         )
+        .route(
+            "/v1/creators/series",
+            get(list_creator_series).post(create_creator_series),
+        )
+        .route(
+            "/v1/creators/series/{id_or_slug}",
+            get(get_creator_series)
+                .put(update_creator_series)
+                .delete(delete_creator_series),
+        )
+        .route(
+            "/v1/creators/series/{series_id}/chapters",
+            post(create_creator_chapter),
+        )
+        .route(
+            "/v1/creators/series/{series_id}/chapters/{chapter_id}",
+            delete(delete_creator_chapter),
+        )
+        .route(
+            "/v1/creators/series/{series_id}/report",
+            post(report_creator_series),
+        )
+        .route(
+            "/v1/creators/chapters/{chapter_id}/pages",
+            get(get_creator_chapter_pages),
+        )
+        .route("/v1/creators/media/{asset_id}", get(get_creator_media))
+        .merge(media_upload_route)
         .layer(TraceLayer::new_for_http())
         .layer(cors)
         .with_state(state)
@@ -128,7 +186,7 @@ async fn health(State(state): State<AppState>) -> Json<serde_json::Value> {
         "status": "ok",
         "service": "msync-cloud-api",
         "storage": backend,
-        "hostsChapters": false
+        "creatorsPublishing": true
     }))
 }
 
@@ -352,6 +410,277 @@ async fn report_comment(
         .ok_or(StatusCode::NOT_FOUND)
 }
 
+fn map_creator_err(err: CreatorError) -> StatusCode {
+    match err {
+        CreatorError::BadRequest(_) => StatusCode::BAD_REQUEST,
+        CreatorError::Forbidden => StatusCode::FORBIDDEN,
+        CreatorError::NotFound => StatusCode::NOT_FOUND,
+        CreatorError::Db => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+async fn list_creator_series(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ListCreatorSeriesQuery>,
+) -> Result<Json<CreatorSeriesListResponse>, StatusCode> {
+    let viewer = state.auth.authenticate(&headers).await;
+    if query.mine && viewer.is_none() {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let sort = query.sort.as_deref().unwrap_or("latest");
+    let series = state
+        .creators
+        .list_series(
+            query.q.as_deref(),
+            query.lang.as_deref(),
+            query.nsfw,
+            sort,
+            query.mine,
+            viewer.as_ref().map(|v| v.sub.as_str()),
+        )
+        .await
+        .map_err(map_creator_err)?;
+    Ok(Json(CreatorSeriesListResponse { series }))
+}
+
+async fn create_creator_series(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<CreateSeriesRequest>,
+) -> Result<(StatusCode, Json<CreatorSeriesSummary>), StatusCode> {
+    let actor = state
+        .auth
+        .authenticate(&headers)
+        .await
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+
+    let norm_title = normalize_text(&req.title);
+    if norm_title.is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let work = state
+        .store
+        .resolve_or_create(
+            WorkResolveRequest {
+                title: req.title.trim().to_string(),
+                author: Some(actor.handle.clone()),
+                fingerprint: CanonicalWorkFingerprint {
+                    normalized_title: norm_title,
+                    normalized_author: Some(normalize_text(&actor.handle)),
+                    external_ids: None,
+                    canonical_tags: Some(req.tags.clone()),
+                },
+            },
+            Some(&actor.sub),
+        )
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let summary = state
+        .creators
+        .create_series(work.work_id, &actor.sub, &actor.handle, req)
+        .await
+        .map_err(map_creator_err)?;
+    Ok((StatusCode::CREATED, Json(summary)))
+}
+
+async fn get_creator_series(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id_or_slug): Path<String>,
+) -> Result<Json<CreatorSeriesDetailResponse>, StatusCode> {
+    let viewer = state.auth.authenticate(&headers).await;
+    let detail = state
+        .creators
+        .get_series_detail(&id_or_slug, viewer.as_ref().map(|v| v.sub.as_str()))
+        .await
+        .map_err(map_creator_err)?;
+    Ok(Json(detail))
+}
+
+async fn update_creator_series(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(series_id): Path<String>,
+    Json(req): Json<UpdateSeriesRequest>,
+) -> Result<Json<CreatorSeriesSummary>, StatusCode> {
+    let actor = state
+        .auth
+        .authenticate(&headers)
+        .await
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let summary = state
+        .creators
+        .update_series(&series_id, &actor.sub, req)
+        .await
+        .map_err(map_creator_err)?;
+    Ok(Json(summary))
+}
+
+async fn delete_creator_series(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(series_id): Path<String>,
+) -> Result<StatusCode, StatusCode> {
+    let actor = state
+        .auth
+        .authenticate(&headers)
+        .await
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    state
+        .creators
+        .delete_series(&series_id, &actor.sub)
+        .await
+        .map_err(map_creator_err)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn create_creator_chapter(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(series_id): Path<String>,
+    Json(req): Json<CreateChapterRequest>,
+) -> Result<(StatusCode, Json<CreatorChapterSummary>), StatusCode> {
+    let actor = state
+        .auth
+        .authenticate(&headers)
+        .await
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let ch = state
+        .creators
+        .create_chapter(&series_id, &actor.sub, req)
+        .await
+        .map_err(map_creator_err)?;
+    Ok((StatusCode::CREATED, Json(ch)))
+}
+
+async fn delete_creator_chapter(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((series_id, chapter_id)): Path<(String, String)>,
+) -> Result<StatusCode, StatusCode> {
+    let actor = state
+        .auth
+        .authenticate(&headers)
+        .await
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    state
+        .creators
+        .delete_chapter(&series_id, &chapter_id, &actor.sub)
+        .await
+        .map_err(map_creator_err)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn get_creator_chapter_pages(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(chapter_id): Path<String>,
+) -> Result<Json<CreatorChapterPagesResponse>, StatusCode> {
+    let viewer = state.auth.authenticate(&headers).await;
+    let pages = state
+        .creators
+        .get_chapter_pages(&chapter_id, viewer.as_ref().map(|v| v.sub.as_str()))
+        .await
+        .map_err(map_creator_err)?;
+    Ok(Json(pages))
+}
+
+async fn upload_creator_media(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<(StatusCode, Json<MediaUploadResponse>), StatusCode> {
+    let actor = state
+        .auth
+        .authenticate(&headers)
+        .await
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !state.rate_limiter.allow(
+        &format!("media:{}", actor.sub),
+        MEDIA_RATE_MAX_PER_WINDOW,
+        MEDIA_RATE_WINDOW,
+    ) {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    if body.is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    if body.len() > MAX_MEDIA_BYTES {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    let mime = detect_image_mime(&body).ok_or(StatusCode::UNSUPPORTED_MEDIA_TYPE)?;
+    let asset_id = format!("ast_{}", Uuid::new_v4().simple());
+    let size_bytes = body.len();
+
+    state
+        .media
+        .put(&asset_id, mime, body.to_vec())
+        .await
+        .map_err(|err| match err {
+            MediaError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            MediaError::NotFound => StatusCode::NOT_FOUND,
+            MediaError::Io => StatusCode::INTERNAL_SERVER_ERROR,
+        })?;
+    state
+        .creators
+        .record_media(&asset_id, &actor.sub, mime, size_bytes as i64)
+        .await
+        .map_err(map_creator_err)?;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(MediaUploadResponse {
+            url: media_url_for(&asset_id),
+            asset_id,
+            content_type: mime.to_string(),
+            size_bytes,
+        }),
+    ))
+}
+
+async fn get_creator_media(
+    State(state): State<AppState>,
+    Path(asset_id): Path<String>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let (content_type, bytes) = state.media.get(&asset_id).await.map_err(|err| match err {
+        MediaError::NotFound => StatusCode::NOT_FOUND,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    })?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, content_type),
+            (
+                header::CACHE_CONTROL,
+                "public, max-age=31536000, immutable".to_string(),
+            ),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        ],
+        bytes,
+    ))
+}
+
+async fn report_creator_series(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(series_id): Path<String>,
+    body: Option<Json<ReportSeriesRequest>>,
+) -> Result<Json<ReportSeriesResponse>, StatusCode> {
+    let actor = state
+        .auth
+        .authenticate(&headers)
+        .await
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let reason = body.and_then(|Json(r)| r.reason);
+    let resp = state
+        .creators
+        .report_series(&series_id, &actor.sub, reason.as_deref())
+        .await
+        .map_err(map_creator_err)?;
+    Ok(Json(resp))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -360,6 +689,16 @@ mod tests {
     use axum::http::Request;
     use http_body_util::BodyExt;
     use tower::ServiceExt;
+
+    fn test_state(oidc: OidcConfig) -> AppState {
+        AppState {
+            store: Arc::new(CatalogBackend::memory()),
+            creators: Arc::new(CreatorBackend::memory()),
+            media: Arc::new(MediaStore::memory()),
+            auth: AuthVerifier::new(oidc),
+            rate_limiter: WriteRateLimiter::default(),
+        }
+    }
 
     #[tokio::test]
     async fn cors_allows_only_the_configured_origins() {
@@ -385,11 +724,7 @@ mod tests {
 
     #[tokio::test]
     async fn deduplicates_works_and_handles_ratings_reviews_stats_and_comments() {
-        let app = build_router(AppState {
-            store: Arc::new(CatalogBackend::memory()),
-            auth: AuthVerifier::new(OidcConfig::dev_only()),
-            rate_limiter: WriteRateLimiter::default(),
-        });
+        let app = build_router(test_state(OidcConfig::dev_only()));
 
         let resolve_1 = Request::builder()
             .method("POST")
@@ -533,11 +868,7 @@ mod tests {
             userinfo_url: None,
             allow_dev_bearer: false,
         };
-        let app = build_router(AppState {
-            store: Arc::new(CatalogBackend::memory()),
-            auth: AuthVerifier::new(strict_cfg),
-            rate_limiter: WriteRateLimiter::default(),
-        });
+        let app = build_router(test_state(strict_cfg));
         let req = Request::builder()
             .method("PUT")
             .uri("/v1/works/wrk_missing/rating")
@@ -553,11 +884,7 @@ mod tests {
 
     #[tokio::test]
     async fn social_v2_votes_top_sort_chapter_counts_delete_report_and_rate_limit() {
-        let app = build_router(AppState {
-            store: Arc::new(CatalogBackend::memory()),
-            auth: AuthVerifier::new(OidcConfig::dev_only()),
-            rate_limiter: WriteRateLimiter::default(),
-        });
+        let app = build_router(test_state(OidcConfig::dev_only()));
 
         let resolve_req = Request::builder()
             .method("POST")
@@ -816,5 +1143,258 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(blocked.status(), StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[tokio::test]
+    async fn creators_self_publishing_upload_publish_read_and_dmca_report_flow() {
+        let app = build_router(test_state(OidcConfig::dev_only()));
+        let png_bytes: Vec<u8> = vec![
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+        ];
+
+        // Non-image payload must be rejected with 415
+        let bad_media = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/creators/media")
+                    .header("authorization", "Bearer creator_alice_123456")
+                    .body(Body::from("<html>alert(1)</html>"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_media.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+        // Valid PNG upload succeeds and streams back with immutable Cache-Control
+        let up_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/creators/media")
+                    .header("authorization", "Bearer creator_alice_123456")
+                    .body(Body::from(png_bytes.clone()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(up_resp.status(), StatusCode::CREATED);
+        let uploaded: MediaUploadResponse =
+            serde_json::from_slice(&up_resp.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(uploaded.content_type, "image/png");
+
+        let fetch_media = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(&uploaded.url)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(fetch_media.status(), StatusCode::OK);
+        assert_eq!(
+            fetch_media.headers().get("content-type").unwrap(),
+            "image/png"
+        );
+        assert_eq!(
+            fetch_media
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .as_ref(),
+            png_bytes.as_slice()
+        );
+
+        // Creating a series without originalWorkAttested must fail with 400
+        let unattested = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/creators/series")
+                    .header("content-type", "application/json")
+                    .header("authorization", "Bearer creator_alice_123456")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "title": "Pendekar Langit",
+                            "originalWorkAttested": false
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unattested.status(), StatusCode::BAD_REQUEST);
+
+        // Attested series creation succeeds and links a canonical workId
+        let create_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/creators/series")
+                    .header("content-type", "application/json")
+                    .header("authorization", "Bearer creator_alice_123456")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "title": "Pendekar Langit",
+                            "synopsis": "Kisah orisinal komikus indie Indonesia.",
+                            "lang": "id",
+                            "tags": ["action", "fantasy"],
+                            "coverAssetId": uploaded.asset_id,
+                            "originalWorkAttested": true
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(create_resp.status(), StatusCode::CREATED);
+        let series: CreatorSeriesSummary =
+            serde_json::from_slice(&create_resp.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert!(series.slug.starts_with("pendekar-langit-"));
+        assert!(!series.work_id.is_empty());
+
+        // Publish chapter 1
+        let ch_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/creators/series/{}/chapters", series.series_id))
+                    .header("content-type", "application/json")
+                    .header("authorization", "Bearer creator_alice_123456")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "chapterNumber": 1.0,
+                            "title": "Bab 1: Awal Perjalanan",
+                            "pageAssetIds": [uploaded.asset_id],
+                            "originalWorkAttested": true
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ch_resp.status(), StatusCode::CREATED);
+        let ch: CreatorChapterSummary =
+            serde_json::from_slice(&ch_resp.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+
+        // Non-owner cannot publish chapters on Alice's series
+        let forbidden_ch = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/creators/series/{}/chapters", series.series_id))
+                    .header("content-type", "application/json")
+                    .header("authorization", "Bearer intruder_bob_123456")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "chapterNumber": 2.0,
+                            "title": "Hijack",
+                            "pageAssetIds": [uploaded.asset_id],
+                            "originalWorkAttested": true
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(
+            forbidden_ch.status() == StatusCode::FORBIDDEN
+                || forbidden_ch.status() == StatusCode::BAD_REQUEST
+        );
+
+        // Public reader fetches series by slug and reads chapter pages
+        let detail_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/v1/creators/series/{}", series.slug))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(detail_resp.status(), StatusCode::OK);
+        let detail: CreatorSeriesDetailResponse =
+            serde_json::from_slice(&detail_resp.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(detail.chapters.len(), 1);
+
+        let pages_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/v1/creators/chapters/{}/pages", ch.chapter_id))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(pages_resp.status(), StatusCode::OK);
+        let pages: CreatorChapterPagesResponse =
+            serde_json::from_slice(&pages_resp.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(pages.page_urls, vec![uploaded.url.clone()]);
+
+        // 3 distinct DMCA reports auto-hide the series from public readers
+        for (idx, tok) in [
+            "dmca_rep_one_111111",
+            "dmca_rep_two_222222",
+            "dmca_rep_three_333333",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let rep_resp = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(format!("/v1/creators/series/{}/report", series.series_id))
+                        .header("content-type", "application/json")
+                        .header("authorization", format!("Bearer {tok}"))
+                        .body(Body::from(r#"{"reason":"copyright infringement"}"#))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(rep_resp.status(), StatusCode::OK);
+            let rep: ReportSeriesResponse =
+                serde_json::from_slice(&rep_resp.into_body().collect().await.unwrap().to_bytes())
+                    .unwrap();
+            assert_eq!(rep.taken_down, idx == 2);
+        }
+
+        let after_takedown = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/v1/creators/series/{}", series.slug))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(after_takedown.status(), StatusCode::NOT_FOUND);
     }
 }

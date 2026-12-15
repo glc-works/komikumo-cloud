@@ -12,7 +12,9 @@ FROM debian:bookworm-slim AS runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --system --uid 10001 --create-home msync
+    && useradd --system --uid 10001 --create-home msync \
+    && mkdir -p /data/media \
+    && chown -R msync:msync /data/media
 
 WORKDIR /app
 COPY --from=builder /app/target/release/msync-cloud-api /usr/local/bin/msync-cloud-api

@@ -24,11 +24,14 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgres://msync:${POSTGRES_PASSWORD}@db:5432/msync
+      CREATOR_MEDIA_DIR: /data/media
       CORS_ALLOWED_ORIGIN: https://msync.glcode.id,https://msync-app.glcode.id
       GLC_OIDC_ISSUER: https://account.glcode.id
       GLC_OIDC_JWKS_URL: https://account.glcode.id/oauth/jwks
       GLC_OIDC_AUDIENCE: https://account.glcode.id/oauth/userinfo
       GLC_OIDC_USERINFO_URL: https://account.glcode.id/oauth/userinfo
+    volumes:
+      - creator_media:/data/media
     healthcheck:
       # The runtime image has no curl; bash's /dev/tcp is enough.
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"ok\"' <&3"]
@@ -47,3 +50,4 @@ services:
 
 volumes:
   pgdata:
+  creator_media:
