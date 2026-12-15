@@ -24,11 +24,12 @@ use crate::creators::{
 };
 use crate::media::{detect_image_mime, MediaError, MediaStore, MAX_MEDIA_BYTES};
 use crate::models::{
-    CanonicalWorkFingerprint, CatalogStatsResponse, ChapterCountsResponse, ChapterMetadataInput,
-    CommentRecord, CommentSort, CommentVoteResponse, CommentsResponse, EnrichWorkResponse,
-    PostCommentRequest, RateRequest, ReportCommentRequest, ReportCommentResponse, ReviewsResponse,
-    SyncChaptersRequest, SyncChaptersResponse, UpdateWorkMetadataRequest, WorkChaptersResponse,
-    WorkListResponse, WorkResolveRequest, WorkSummary,
+    BatchContributeRequest, BatchContributeResponse, CanonicalWorkFingerprint,
+    CatalogStatsResponse, ChapterCountsResponse, ChapterMetadataInput, CommentRecord, CommentSort,
+    CommentVoteResponse, CommentsResponse, EnrichWorkResponse, PostCommentRequest, RateRequest,
+    ReportCommentRequest, ReportCommentResponse, ReviewsResponse, SyncChaptersRequest,
+    SyncChaptersResponse, UpdateWorkMetadataRequest, WorkChaptersResponse, WorkListResponse,
+    WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::normalize_text;
 use crate::store::{CatalogBackend, DeleteCommentOutcome};
@@ -41,6 +42,31 @@ const CHAPTER_SYNC_RATE_WINDOW: Duration = Duration::from_secs(60);
 const CHAPTER_SYNC_RATE_MAX_PER_WINDOW: usize = 60;
 const ENRICH_RATE_WINDOW: Duration = Duration::from_secs(60);
 const ENRICH_RATE_MAX_PER_WINDOW: usize = 10;
+const BATCH_CONTRIBUTE_RATE_WINDOW: Duration = Duration::from_secs(60);
+const BATCH_CONTRIBUTE_RATE_MAX_PER_WINDOW: usize = 30;
+const BATCH_CONTRIBUTE_MAX_ITEMS: usize = 50;
+const BATCH_CONTRIBUTE_MAX_AUTO_ENRICH: usize = 3;
+const MAX_BATCH_CONTRIBUTE_BODY_BYTES: usize = 1_048_576;
+
+fn has_private_index_tag(tags: Option<&[String]>) -> bool {
+    let Some(tags) = tags else {
+        return false;
+    };
+    tags.iter().any(|t| {
+        matches!(
+            t.trim().to_ascii_lowercase().as_str(),
+            "nsfw"
+                | "hentai"
+                | "adult"
+                | "erotica"
+                | "18+"
+                | "r18"
+                | "smut"
+                | "pornographic"
+                | "doujinshi-18"
+        )
+    })
+}
 
 #[derive(Clone, Default)]
 pub struct WriteRateLimiter {
@@ -124,6 +150,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/creators/media", post(upload_creator_media))
         .layer(DefaultBodyLimit::max(MAX_MEDIA_BYTES + 4096));
 
+    let batch_contribute_route = Router::new()
+        .route("/v1/works/contribute-batch", post(contribute_works_batch))
+        .layer(DefaultBodyLimit::max(MAX_BATCH_CONTRIBUTE_BODY_BYTES));
+
     Router::new()
         .route("/health", get(health))
         .route("/v1/stats", get(get_stats))
@@ -191,6 +221,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/v1/creators/media/{asset_id}", get(get_creator_media))
         .merge(media_upload_route)
+        .merge(batch_contribute_route)
         .layer(TraceLayer::new_for_http())
         .layer(cors)
         .with_state(state)
@@ -265,6 +296,107 @@ async fn resolve_work(
     }
 
     Ok(Json(summary))
+}
+
+async fn contribute_works_batch(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<BatchContributeRequest>,
+) -> Result<Json<BatchContributeResponse>, StatusCode> {
+    if req.items.is_empty() {
+        return Ok(Json(BatchContributeResponse {
+            processed: 0,
+            skipped: 0,
+            chapters_synced: 0,
+            work_ids: Vec::new(),
+        }));
+    }
+    if req.items.len() > BATCH_CONTRIBUTE_MAX_ITEMS {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let actor = state.auth.authenticate(&headers).await;
+    let bucket = actor
+        .as_ref()
+        .map(|a| format!("batch:{}", a.sub))
+        .unwrap_or_else(|| "batch:pub".to_string());
+    if !state.rate_limiter.allow(
+        &bucket,
+        BATCH_CONTRIBUTE_RATE_MAX_PER_WINDOW,
+        BATCH_CONTRIBUTE_RATE_WINDOW,
+    ) {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    let viewer_sub = actor.as_ref().map(|v| v.sub.as_str());
+    let mut processed = 0usize;
+    let mut skipped = 0usize;
+    let mut chapters_synced = 0usize;
+    let mut work_ids = Vec::with_capacity(req.items.len());
+    let mut auto_enrich_spawned = 0usize;
+
+    for item in req.items {
+        if normalize_text(&item.title).is_empty()
+            || has_private_index_tag(item.fingerprint.canonical_tags.as_deref())
+        {
+            skipped += 1;
+            continue;
+        }
+
+        let resolve_req = WorkResolveRequest {
+            title: item.title,
+            author: item.author,
+            fingerprint: item.fingerprint,
+            synopsis: item.synopsis,
+            status: item.status,
+            release_year: item.release_year,
+            cover_url: item.cover_url,
+        };
+
+        let summary = state
+            .store
+            .resolve_or_create(resolve_req, viewer_sub)
+            .await
+            .map_err(|err| {
+                tracing::error!(error = %err, "contribute_works_batch resolve_or_create failed");
+                StatusCode::INTERNAL_SERVER_ERROR
+            })?;
+
+        if !item.chapters.is_empty() {
+            if let Ok(Some(ch_res)) = state
+                .store
+                .sync_work_chapters(&summary.work_id, item.chapters)
+                .await
+            {
+                chapters_synced += ch_res.synced_count;
+            }
+        }
+
+        if state.enable_auto_enrich
+            && auto_enrich_spawned < BATCH_CONTRIBUTE_MAX_AUTO_ENRICH
+            && (summary.synopsis.is_none() || summary.cover_url.is_none())
+        {
+            auto_enrich_spawned += 1;
+            let store = Arc::clone(&state.store);
+            let work_id = summary.work_id.clone();
+            let title = summary.canonical_title.clone();
+            tokio::spawn(async move {
+                if let Some(enrichment) = crate::anilist::fetch_anilist_metadata(&title).await {
+                    let _ = store.enrich_work_metadata(&work_id, enrichment, None).await;
+                }
+            });
+        }
+
+        processed += 1;
+        work_ids.push(summary.work_id);
+    }
+
+    Ok(Json(BatchContributeResponse {
+        processed,
+        skipped,
+        chapters_synced,
+        work_ids,
+    }))
 }
 
 async fn get_work(
@@ -1887,5 +2019,127 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(unauth_enrich.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn batch_contribute_resolves_works_syncs_chapters_and_blocks_nsfw() {
+        let app = build_router(test_state(OidcConfig::dev_only()));
+
+        let body = serde_json::json!({
+            "items": [
+                {
+                    "title": "Solo Leveling",
+                    "author": "Chugong",
+                    "status": "completed",
+                    "synopsis": "Weakest hunter awakens the System.",
+                    "fingerprint": {
+                        "normalizedTitle": "solo leveling",
+                        "normalizedAuthor": "chugong",
+                        "canonicalTags": ["manhwa", "action", "fantasy"]
+                    },
+                    "chapters": [
+                        { "chapterNumber": 1, "chapterTitle": "Prologue" },
+                        { "chapterNumber": 2, "chapterTitle": "If I Had One More Chance" }
+                    ]
+                },
+                {
+                    "title": "Private Adult Doujin",
+                    "author": "Anon",
+                    "fingerprint": {
+                        "normalizedTitle": "private adult doujin",
+                        "canonicalTags": ["nsfw", "hentai"]
+                    },
+                    "chapters": [
+                        { "chapterNumber": 1, "chapterTitle": "Secret" }
+                    ]
+                },
+                {
+                    "title": "   ",
+                    "fingerprint": {
+                        "normalizedTitle": ""
+                    }
+                },
+                {
+                    "title": "Omniscient Reader",
+                    "author": "singNsong",
+                    "fingerprint": {
+                        "normalizedTitle": "omniscient reader",
+                        "canonicalTags": ["manhwa", "action"]
+                    }
+                }
+            ]
+        });
+
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/works/contribute-batch")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let res: BatchContributeResponse =
+            serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(res.processed, 2);
+        assert_eq!(res.skipped, 2);
+        assert_eq!(res.chapters_synced, 2);
+        assert_eq!(res.work_ids.len(), 2);
+
+        // Verify chapters were indexed for Solo Leveling and NSFW work was NOT created
+        let list_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/v1/works")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(list_resp.status(), StatusCode::OK);
+        let list: WorkListResponse =
+            serde_json::from_slice(&list_resp.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(list.works.len(), 2);
+        assert!(list
+            .works
+            .iter()
+            .all(|w| !w.canonical_title.contains("Private Adult")));
+        let solo = list
+            .works
+            .iter()
+            .find(|w| w.canonical_title == "Solo Leveling")
+            .unwrap();
+        assert_eq!(solo.chapter_count, 2);
+
+        // Batches above 50 items are rejected with 400
+        let oversized_items: Vec<_> = (0..51)
+            .map(|i| {
+                serde_json::json!({
+                    "title": format!("Work {i}"),
+                    "fingerprint": { "normalizedTitle": format!("work {i}") }
+                })
+            })
+            .collect();
+        let over_resp = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/works/contribute-batch")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({ "items": oversized_items }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(over_resp.status(), StatusCode::BAD_REQUEST);
     }
 }

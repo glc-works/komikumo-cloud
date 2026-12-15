@@ -115,6 +115,39 @@ pub struct SyncChaptersResponse {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct BatchContributeItem {
+    pub title: String,
+    pub author: Option<String>,
+    pub fingerprint: CanonicalWorkFingerprint,
+    #[serde(default)]
+    pub synopsis: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub release_year: Option<i16>,
+    #[serde(default)]
+    pub cover_url: Option<String>,
+    #[serde(default)]
+    pub chapters: Vec<ChapterMetadataInput>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchContributeRequest {
+    pub items: Vec<BatchContributeItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchContributeResponse {
+    pub processed: usize,
+    pub skipped: usize,
+    pub chapters_synced: usize,
+    pub work_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UpdateWorkMetadataRequest {
     #[serde(default)]
     pub author: Option<String>,
