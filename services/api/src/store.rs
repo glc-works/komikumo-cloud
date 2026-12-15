@@ -4,6 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use uuid::Uuid;
 
+use crate::anilist::AnilistEnrichment;
 use crate::models::{
     CatalogStatsResponse, ChapterCommentCount, ChapterMetadataInput, CommentRecord, CommentSort,
     CommentVoteResponse, PostCommentRequest, RateRequest, ReportCommentResponse, ReviewRecord,
@@ -678,6 +679,42 @@ impl CatalogStore {
         Some(summarize(record, viewer_sub))
     }
 
+    pub fn enrich_work_metadata(
+        &self,
+        work_id: &str,
+        enrichment: AnilistEnrichment,
+        viewer_sub: Option<&str>,
+    ) -> Option<WorkSummary> {
+        let mut guard = self.works.write().expect("catalog lock");
+        let record = guard.get_mut(work_id)?;
+        merge_external_ids(&mut record.external_ids, &enrichment.external_ids);
+        if record.author.is_none() {
+            if let Some(author) = sanitize_author(enrichment.author.as_deref()) {
+                record.normalized_author = Some(normalize_text(&author)).filter(|s| !s.is_empty());
+                record.author = Some(author);
+            }
+        }
+        if record.synopsis.is_none() {
+            record.synopsis = sanitize_synopsis(enrichment.synopsis.as_deref());
+        }
+        if record.status.is_none() {
+            record.status = sanitize_status(enrichment.status.as_deref());
+        }
+        if record.release_year.is_none() {
+            record.release_year = sanitize_release_year(enrichment.release_year);
+        }
+        if record.cover_url.is_none() {
+            record.cover_url = sanitize_cover_url(enrichment.cover_url.as_deref());
+        }
+        if record.tags.is_empty() {
+            let clean = sanitize_tags(Some(&enrichment.tags));
+            if !clean.is_empty() {
+                record.tags = clean;
+            }
+        }
+        Some(summarize(record, viewer_sub))
+    }
+
     pub fn stats(&self) -> CatalogStatsResponse {
         let guard = self.works.read().expect("catalog lock");
         let work_count = guard.len();
@@ -751,6 +788,21 @@ impl CatalogBackend {
         match self {
             Self::Memory(s) => Ok(s.update_work_metadata(work_id, req, viewer_sub)),
             Self::Postgres(pg) => pg.update_work_metadata(work_id, req, viewer_sub).await,
+        }
+    }
+
+    pub async fn enrich_work_metadata(
+        &self,
+        work_id: &str,
+        enrichment: AnilistEnrichment,
+        viewer_sub: Option<&str>,
+    ) -> Result<Option<WorkSummary>, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.enrich_work_metadata(work_id, enrichment, viewer_sub)),
+            Self::Postgres(pg) => {
+                pg.enrich_work_metadata(work_id, enrichment, viewer_sub)
+                    .await
+            }
         }
     }
 

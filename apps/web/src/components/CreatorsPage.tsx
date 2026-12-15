@@ -19,13 +19,31 @@ export interface CreatorSeriesSummary {
   status: string;
   tags: string[];
   coverUrl: string | null;
+  supportUrl?: string | null;
   isNsfw: boolean;
   visibility: string;
   chapterCount: number;
   readCount: number;
+  followerCount?: number;
+  viewerFollowing?: boolean;
   isOwner: boolean;
   createdAtMs: number;
   updatedAtMs: number;
+}
+
+function supportPlatformLabel(url: string, isId: boolean): string {
+  try {
+    const host = new URL(url).hostname.replace(/^www\./, "").toLowerCase();
+    if (host.includes("trakteer")) return isId ? "☕ Dukung via Trakteer ↗" : "☕ Support on Trakteer ↗";
+    if (host.includes("saweria")) return isId ? "☕ Dukung via Saweria ↗" : "☕ Support on Saweria ↗";
+    if (host.includes("karyakarsa")) return isId ? "☕ Dukung via KaryaKarsa ↗" : "☕ Support on KaryaKarsa ↗";
+    if (host.includes("ko-fi")) return isId ? "☕ Dukung via Ko-fi ↗" : "☕ Support on Ko-fi ↗";
+    if (host.includes("patreon")) return isId ? "☕ Dukung via Patreon ↗" : "☕ Support on Patreon ↗";
+    if (host.includes("buymeacoffee")) return isId ? "☕ Buy Me a Coffee ↗" : "☕ Buy Me a Coffee ↗";
+    return isId ? `☕ Dukung Kreator (${host}) ↗` : `☕ Support Creator (${host}) ↗`;
+  } catch {
+    return isId ? "☕ Dukung Kreator ↗" : "☕ Support Creator ↗";
+  }
 }
 
 export interface CreatorChapterSummary {
@@ -70,9 +88,11 @@ export function CreatorsPage({
   const [filterLang, setFilterLang] = useState("all");
   const [sortBy, setSortBy] = useState<"latest" | "popular">("latest");
   const [showNsfw, setShowNsfw] = useState(false);
+  const [followingOnly, setFollowingOnly] = useState(false);
 
   const [detail, setDetail] = useState<CreatorSeriesDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [togglingFollow, setTogglingFollow] = useState(false);
   const [activeChapter, setActiveChapter] = useState<CreatorChapterSummary | null>(null);
   const [readerPages, setReaderPages] = useState<string[]>([]);
   const [loadingPages, setLoadingPages] = useState(false);
@@ -87,6 +107,7 @@ export function CreatorsPage({
   const [newLang, setNewLang] = useState("id");
   const [newStatus, setNewStatus] = useState<"ongoing" | "completed" | "hiatus">("ongoing");
   const [newTags, setNewTags] = useState("action, fantasy");
+  const [newSupportUrl, setNewSupportUrl] = useState("");
   const [newIsNsfw, setNewIsNsfw] = useState(false);
   const [newVisibility, setNewVisibility] = useState<"published" | "draft">("published");
   const [newAttested, setNewAttested] = useState(false);
@@ -116,6 +137,7 @@ export function CreatorsPage({
       if (searchQ.trim()) params.set("q", searchQ.trim());
       if (filterLang !== "all") params.set("lang", filterLang);
       if (showNsfw) params.set("nsfw", "true");
+      if (followingOnly && token) params.set("following", "true");
       params.set("sort", sortBy);
       const res = await fetch(`${apiBase}/v1/creators/series?${params.toString()}`, {
         headers: authHeaders,
@@ -137,6 +159,7 @@ export function CreatorsPage({
   async function fetchMySeries() {
     if (!token) {
       setMySeries([]);
+      setFollowingOnly(false);
       return;
     }
     try {
@@ -181,7 +204,7 @@ export function CreatorsPage({
 
   useEffect(() => {
     void fetchPublicSeries();
-  }, [searchQ, filterLang, sortBy, showNsfw, token]);
+  }, [searchQ, filterLang, sortBy, showNsfw, followingOnly, token]);
 
   useEffect(() => {
     void fetchMySeries();
@@ -228,6 +251,15 @@ export function CreatorsPage({
       );
       return;
     }
+    const cleanSupport = newSupportUrl.trim();
+    if (cleanSupport && !cleanSupport.startsWith("https://")) {
+      setErrorMsg(
+        isId
+          ? "Link dukungan kreator wajib diawali https:// (mis. https://trakteer.id/username)."
+          : "Creator support URL must start with https:// (e.g. https://ko-fi.com/username).",
+      );
+      return;
+    }
     setSubmittingSeries(true);
     setErrorMsg(null);
     setStatusMsg(null);
@@ -254,6 +286,7 @@ export function CreatorsPage({
           status: newStatus,
           tags,
           coverAssetId,
+          supportUrl: cleanSupport || null,
           isNsfw: newIsNsfw,
           originalWorkAttested: true,
           visibility: newVisibility,
@@ -263,6 +296,7 @@ export function CreatorsPage({
       const created = (await res.json()) as CreatorSeriesSummary;
       setNewTitle("");
       setNewSynopsis("");
+      setNewSupportUrl("");
       setCoverFile(null);
       setNewAttested(false);
       setChapterSeriesId(created.seriesId);
@@ -276,6 +310,64 @@ export function CreatorsPage({
       setErrorMsg(err instanceof Error ? err.message : "Failed to create series");
     } finally {
       setSubmittingSeries(false);
+    }
+  }
+
+  async function handleToggleFollow(seriesId: string) {
+    if (!token) {
+      onSignIn();
+      return;
+    }
+    if (togglingFollow) return;
+    setTogglingFollow(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(
+        `${apiBase}/v1/creators/series/${encodeURIComponent(seriesId)}/follow`,
+        {
+          method: "POST",
+          headers: authHeaders,
+        },
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as {
+        seriesId: string;
+        authorHandle: string;
+        following: boolean;
+        followerCount: number;
+      };
+      setDetail((prev) =>
+        prev && prev.series.seriesId === seriesId
+          ? {
+              ...prev,
+              series: {
+                ...prev.series,
+                viewerFollowing: data.following,
+                followerCount: data.followerCount,
+              },
+            }
+          : prev,
+      );
+      setSeriesList((prev) =>
+        prev.map((s) =>
+          s.authorHandle === data.authorHandle
+            ? { ...s, viewerFollowing: data.following, followerCount: data.followerCount }
+            : s,
+        ),
+      );
+      setStatusMsg(
+        data.following
+          ? isId
+            ? `Mengikuti @${data.authorHandle}!`
+            : `Now following @${data.authorHandle}!`
+          : isId
+            ? `Berhenti mengikuti @${data.authorHandle}.`
+            : `Unfollowed @${data.authorHandle}.`,
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to update follow status");
+    } finally {
+      setTogglingFollow(false);
     }
   }
 
@@ -517,7 +609,7 @@ export function CreatorsPage({
           )}
         </section>
 
-        <section className="panel" style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "10px" }}>
+        <section className="panel" style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "10px", alignItems: "center" }}>
           <button
             type="button"
             className="btn-ghost"
@@ -529,6 +621,16 @@ export function CreatorsPage({
             ← {isId ? "Daftar Chapter" : "Chapter List"}
           </button>
           <div className="dl-actions" style={{ marginTop: 0 }}>
+            {detail.series.supportUrl && (
+              <a
+                className="btn-secondary"
+                href={detail.series.supportUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {supportPlatformLabel(detail.series.supportUrl, isId)}
+              </a>
+            )}
             {prevChapter && (
               <button type="button" className="btn-secondary" onClick={() => void openChapterReader(prevChapter)}>
                 ‹ {isId ? "Chapter Sebelumnya" : "Previous Chapter"}
@@ -599,7 +701,8 @@ export function CreatorsPage({
                   <h1 style={{ margin: 0 }}>{detail.series.title}</h1>
                   <p className="muted" style={{ margin: 0 }}>
                     {isId ? "Karya oleh" : "Created by"} <strong>@{detail.series.authorHandle}</strong> ·{" "}
-                    {detail.chapters.length} chapter · {detail.series.readCount} {isId ? "bacaan" : "reads"}
+                    {detail.chapters.length} chapter · {detail.series.readCount} {isId ? "bacaan" : "reads"} ·{" "}
+                    {detail.series.followerCount ?? 0} {isId ? "pengikut" : "followers"}
                   </p>
                   {detail.series.tags.length > 0 && (
                     <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
@@ -621,6 +724,32 @@ export function CreatorsPage({
                       >
                         {isId ? "Baca dari Ch. Pertama" : "Read First Chapter"}
                       </button>
+                    )}
+                    {!detail.series.isOwner && (
+                      <button
+                        type="button"
+                        className={detail.series.viewerFollowing ? "btn-secondary" : "btn-ghost"}
+                        disabled={togglingFollow}
+                        onClick={() => void handleToggleFollow(detail.series.seriesId)}
+                      >
+                        {detail.series.viewerFollowing
+                          ? isId
+                            ? `✓ Mengikuti (${detail.series.followerCount ?? 0})`
+                            : `✓ Following (${detail.series.followerCount ?? 0})`
+                          : isId
+                            ? `+ Ikuti Kreator (${detail.series.followerCount ?? 0})`
+                            : `+ Follow Creator (${detail.series.followerCount ?? 0})`}
+                      </button>
+                    )}
+                    {detail.series.supportUrl && (
+                      <a
+                        className="btn-secondary"
+                        href={detail.series.supportUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {supportPlatformLabel(detail.series.supportUrl, isId)}
+                      </a>
                     )}
                     <a
                       className="btn-secondary"
@@ -718,8 +847,8 @@ export function CreatorsPage({
             </h1>
             <p className="muted">
               {isId
-                ? "Masuk pakai akun GLC ID gratis, unggah cover & halaman chapter gambarmu, langsung dapat link share cantik dan otomatis bisa dibaca di MSync Web, Desktop, dan Android lengkap dengan rating & komentar per chapter."
-                : "Sign in with your free GLC ID, upload your cover & chapter pages, get an instant shareable link, and reach readers directly inside MSync Web, Desktop, and Android with ratings & chapter comments."}
+                ? "Masuk pakai akun GLC ID gratis, unggah cover & halaman chapter gambarmu, cantumkan link Trakteer/Saweria/Ko-fi, dan otomatis bisa dibaca di MSync Web, Desktop, dan Android lengkap dengan rating & komentar per chapter."
+                : "Sign in with your free GLC ID, upload your cover & chapter pages, add your Trakteer/Ko-fi/Patreon tip link, and reach readers directly inside MSync Web, Desktop, and Android with ratings & chapter comments."}
             </p>
           </div>
           <div className="tabs">
@@ -764,6 +893,15 @@ export function CreatorsPage({
               <option value="latest">{isId ? "Update Terbaru" : "Latest Updates"}</option>
               <option value="popular">{isId ? "Paling Banyak Dibaca" : "Most Read"}</option>
             </select>
+            {token && (
+              <button
+                type="button"
+                className={followingOnly ? "chip active" : "chip"}
+                onClick={() => setFollowingOnly((v) => !v)}
+              >
+                {isId ? "Diikuti" : "Following"}
+              </button>
+            )}
             <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "0.88rem" }}>
               <input type="checkbox" checked={showNsfw} onChange={(e) => setShowNsfw(e.target.checked)} />
               <span>18+</span>
@@ -774,15 +912,33 @@ export function CreatorsPage({
             <p className="muted">{isId ? "Memuat katalog kreator…" : "Loading creator catalog…"}</p>
           ) : seriesList.length === 0 ? (
             <div className="dl-card" style={{ textAlign: "center", padding: "32px 20px" }}>
-              <h3>{isId ? "Belum ada komik kreator yang terbit" : "No creator series published yet"}</h3>
+              <h3>
+                {followingOnly
+                  ? isId
+                    ? "Belum ada kreator yang diikuti"
+                    : "Not following any creators yet"
+                  : isId
+                    ? "Belum ada komik kreator yang terbit"
+                    : "No creator series published yet"}
+              </h3>
               <p className="muted">
-                {isId
-                  ? "Jadilah komikus pertama yang menerbitkan karya orisinalmu di MSync Creators!"
-                  : "Be the first creator to publish your original manga on MSync Creators!"}
+                {followingOnly
+                  ? isId
+                    ? "Buka profil komik kreator favoritmu lalu klik '+ Ikuti Kreator' untuk melihat update mereka di sini."
+                    : "Open any creator series and click '+ Follow Creator' to track their updates here."
+                  : isId
+                    ? "Jadilah komikus pertama yang menerbitkan karya orisinalmu di MSync Creators!"
+                    : "Be the first creator to publish your original manga on MSync Creators!"}
               </p>
-              <button type="button" className="btn-primary" style={{ alignSelf: "center" }} onClick={() => setSubTab("studio")}>
-                + {isId ? "Buka Studio & Unggah Komik Pertama" : "Open Studio & Publish First Comic"}
-              </button>
+              {followingOnly ? (
+                <button type="button" className="btn-secondary" style={{ alignSelf: "center" }} onClick={() => setFollowingOnly(false)}>
+                  {isId ? "Lihat Semua Kreator" : "Browse All Creators"}
+                </button>
+              ) : (
+                <button type="button" className="btn-primary" style={{ alignSelf: "center" }} onClick={() => setSubTab("studio")}>
+                  + {isId ? "Buka Studio & Unggah Komik Pertama" : "Open Studio & Publish First Comic"}
+                </button>
+              )}
             </div>
           ) : (
             <div className="cards-3">
@@ -813,11 +969,15 @@ export function CreatorsPage({
                     <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "4px" }}>
                       <span className="badge teal">{s.lang.toUpperCase()}</span>
                       <span className="badge">{s.chapterCount} ch</span>
+                      {s.supportUrl && <span className="badge">☕ Support</span>}
                       {s.isNsfw && <span className="badge accent">18+</span>}
                     </div>
                     <h3 style={{ margin: "2px 0" }}>{s.title}</h3>
                     <div className="muted" style={{ fontSize: "0.85rem" }}>
                       @{s.authorHandle} · {s.readCount} {isId ? "bacaan" : "reads"}
+                      {(s.followerCount ?? 0) > 0
+                        ? ` · ${s.followerCount} ${isId ? "pengikut" : "followers"}`
+                        : ""}
                     </div>
                   </div>
                   <div className="dl-actions" style={{ marginTop: 0 }}>
@@ -909,6 +1069,20 @@ export function CreatorsPage({
               <input type="text" value={newTags} onChange={(e) => setNewTags(e.target.value)} />
             </label>
             <label style={{ display: "grid", gap: "4px" }}>
+              <strong>
+                {isId
+                  ? "Link Dukungan / Tip Kreator (opsional)"
+                  : "Creator Support / Tip Link (optional)"}
+              </strong>
+              <input
+                type="url"
+                maxLength={300}
+                value={newSupportUrl}
+                onChange={(e) => setNewSupportUrl(e.target.value)}
+                placeholder="https://trakteer.id/username · saweria.co · ko-fi.com"
+              />
+            </label>
+            <label style={{ display: "grid", gap: "4px" }}>
               <strong>Cover (JPG / PNG / WebP)</strong>
               <input
                 type="file"
@@ -929,8 +1103,8 @@ export function CreatorsPage({
               />
               <span>
                 {isId
-                  ? "Saya menyatakan komik ini adalah karya orisinal saya / saya memiliki hak publikasi resmi (bukan scanlation atau unggahan ulang ilegal)."
-                  : "I confirm this comic is my original work or I hold publishing rights (no unauthorized scanlations/re-uploads)."}
+                  ? "Saya menyatakan komik ini adalah karya orisinal saya / saya memiliki hak publikasi resmi (bukan unggahan ulang tidak sah)."
+                  : "I confirm this comic is my original work or I hold publishing rights (no unauthorized re-uploads)."}
               </span>
             </label>
             <button type="submit" className="btn-primary" disabled={submittingSeries}>

@@ -36,6 +36,8 @@ pub struct CreateSeriesRequest {
     pub tags: Vec<String>,
     pub cover_asset_id: Option<String>,
     #[serde(default)]
+    pub support_url: Option<String>,
+    #[serde(default)]
     pub is_nsfw: bool,
     #[serde(default)]
     pub original_work_attested: bool,
@@ -52,6 +54,7 @@ pub struct UpdateSeriesRequest {
     pub status: Option<String>,
     pub tags: Option<Vec<String>>,
     pub cover_asset_id: Option<String>,
+    pub support_url: Option<String>,
     pub is_nsfw: Option<bool>,
     pub visibility: Option<String>,
 }
@@ -87,13 +90,28 @@ pub struct CreatorSeriesSummary {
     pub status: String,
     pub tags: Vec<String>,
     pub cover_url: Option<String>,
+    #[serde(default)]
+    pub support_url: Option<String>,
     pub is_nsfw: bool,
     pub visibility: String,
     pub chapter_count: usize,
     pub read_count: i64,
+    #[serde(default)]
+    pub follower_count: usize,
+    #[serde(default)]
+    pub viewer_following: bool,
     pub is_owner: bool,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FollowCreatorResponse {
+    pub series_id: String,
+    pub author_handle: String,
+    pub following: bool,
+    pub follower_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -228,6 +246,25 @@ fn normalize_lang(raw: &str) -> String {
     }
 }
 
+fn sanitize_support_url(raw: Option<&str>) -> Result<Option<String>, CreatorError> {
+    let Some(val) = raw else {
+        return Ok(None);
+    };
+    let trimmed = val.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.len() > 300
+        || !trimmed.starts_with("https://")
+        || trimmed.chars().any(char::is_whitespace)
+    {
+        return Err(CreatorError::BadRequest(
+            "supportUrl must be a valid https:// URL",
+        ));
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
 fn clean_tags(tags: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
@@ -275,6 +312,7 @@ struct MemSeries {
     status: String,
     tags: Vec<String>,
     cover_asset_id: Option<String>,
+    support_url: Option<String>,
     is_nsfw: bool,
     visibility: String,
     read_count: i64,
@@ -288,6 +326,7 @@ struct MemSeries {
 pub(crate) struct MemCreatorState {
     media: HashMap<String, MemMedia>,
     series: HashMap<String, MemSeries>,
+    follows: HashMap<String, HashSet<String>>,
 }
 
 pub enum CreatorBackend {
@@ -393,6 +432,7 @@ impl CreatorBackend {
         let visibility = normalize_visibility(&req.visibility)?;
         let lang = normalize_lang(&req.lang);
         let tags = clean_tags(&req.tags);
+        let support_url = sanitize_support_url(req.support_url.as_deref())?;
         let cover_asset_id = req
             .cover_asset_id
             .as_deref()
@@ -410,9 +450,10 @@ impl CreatorBackend {
         let slug = slugify_series_title(&title);
         let ts = now_ms();
 
-        match self {
+        let follower_count = match self {
             Self::Memory(lock) => {
                 let mut guard = lock.write().expect("creator lock");
+                let count = guard.follows.get(owner_sub).map_or(0, HashSet::len);
                 let rec = MemSeries {
                     series_id: series_id.clone(),
                     slug: slug.clone(),
@@ -425,6 +466,7 @@ impl CreatorBackend {
                     status: status.clone(),
                     tags: tags.clone(),
                     cover_asset_id: cover_asset_id.clone(),
+                    support_url: support_url.clone(),
                     is_nsfw: req.is_nsfw,
                     visibility: visibility.clone(),
                     read_count: 0,
@@ -434,6 +476,7 @@ impl CreatorBackend {
                     reports: HashSet::new(),
                 };
                 guard.series.insert(series_id.clone(), rec);
+                count
             }
             Self::Postgres(pool) => {
                 sqlx::query(
@@ -441,10 +484,10 @@ impl CreatorBackend {
                     INSERT INTO creator_series (
                         series_id, slug, work_id, owner_sub, author_handle,
                         title, synopsis, lang, status, tags, cover_asset_id,
-                        is_nsfw, original_work_attested, visibility,
+                        support_url, is_nsfw, original_work_attested, visibility,
                         report_count, read_count, created_at_ms, updated_at_ms
                     )
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, TRUE, $13, 0, 0, $14, $14)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, TRUE, $14, 0, 0, $15, $15)
                     "#,
                 )
                 .bind(&series_id)
@@ -458,14 +501,24 @@ impl CreatorBackend {
                 .bind(&status)
                 .bind(&tags)
                 .bind(cover_asset_id.as_deref())
+                .bind(support_url.as_deref())
                 .bind(req.is_nsfw)
                 .bind(&visibility)
                 .bind(ts)
                 .execute(pool)
                 .await
                 .map_err(|_| CreatorError::Db)?;
+
+                let count: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM creator_follows WHERE creator_sub = $1",
+                )
+                .bind(owner_sub)
+                .fetch_one(pool)
+                .await
+                .map_err(|_| CreatorError::Db)?;
+                count.max(0) as usize
             }
-        }
+        };
 
         Ok(CreatorSeriesSummary {
             series_id,
@@ -478,16 +531,20 @@ impl CreatorBackend {
             status,
             tags,
             cover_url: cover_asset_id.as_deref().map(media_url_for),
+            support_url,
             is_nsfw: req.is_nsfw,
             visibility,
             chapter_count: 0,
             read_count: 0,
+            follower_count,
+            viewer_following: false,
             is_owner: true,
             created_at_ms: ts,
             updated_at_ms: ts,
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn list_series(
         &self,
         query: Option<&str>,
@@ -495,6 +552,7 @@ impl CreatorBackend {
         allow_nsfw: bool,
         sort: &str,
         mine_only: bool,
+        following_only: bool,
         viewer_sub: Option<&str>,
     ) -> Result<Vec<CreatorSeriesSummary>, CreatorError> {
         let q = query
@@ -519,6 +577,17 @@ impl CreatorBackend {
                         }
                         if s.is_nsfw && !allow_nsfw {
                             return false;
+                        }
+                        if following_only {
+                            let is_following = viewer_sub.is_some_and(|v| {
+                                guard
+                                    .follows
+                                    .get(&s.owner_sub)
+                                    .is_some_and(|followers| followers.contains(v))
+                            });
+                            if !is_following {
+                                return false;
+                            }
                         }
                         true
                     })
@@ -546,6 +615,10 @@ impl CreatorBackend {
                             .iter()
                             .filter(|c| is_owner || c.visibility == "published")
                             .count();
+                        let followers = guard.follows.get(&s.owner_sub);
+                        let follower_count = followers.map_or(0, HashSet::len);
+                        let viewer_following = viewer_sub
+                            .is_some_and(|v| followers.is_some_and(|set| set.contains(v)));
                         CreatorSeriesSummary {
                             series_id: s.series_id.clone(),
                             slug: s.slug.clone(),
@@ -557,10 +630,13 @@ impl CreatorBackend {
                             status: s.status.clone(),
                             tags: s.tags.clone(),
                             cover_url: s.cover_asset_id.as_deref().map(media_url_for),
+                            support_url: s.support_url.clone(),
                             is_nsfw: s.is_nsfw,
                             visibility: s.visibility.clone(),
                             chapter_count: ch_count,
                             read_count: s.read_count,
+                            follower_count,
+                            viewer_following,
                             is_owner,
                             created_at_ms: s.created_at_ms,
                             updated_at_ms: s.updated_at_ms,
@@ -590,13 +666,26 @@ impl CreatorBackend {
                     SELECT
                         s.series_id, s.slug, s.work_id, s.owner_sub, s.author_handle,
                         s.title, s.synopsis, s.lang, s.status, s.tags, s.cover_asset_id,
-                        s.is_nsfw, s.visibility, s.read_count, s.created_at_ms, s.updated_at_ms,
+                        s.support_url, s.is_nsfw, s.visibility, s.read_count,
+                        s.created_at_ms, s.updated_at_ms,
                         (
                             SELECT COUNT(*)
                             FROM creator_chapters c
                             WHERE c.series_id = s.series_id
                               AND (c.visibility = 'published' OR ($1::TEXT IS NOT NULL AND s.owner_sub = $1))
-                        )::BIGINT AS chapter_count
+                        )::BIGINT AS chapter_count,
+                        (
+                            SELECT COUNT(*)
+                            FROM creator_follows f
+                            WHERE f.creator_sub = s.owner_sub
+                        )::BIGINT AS follower_count,
+                        CASE
+                            WHEN $1::TEXT IS NOT NULL AND EXISTS (
+                                SELECT 1 FROM creator_follows f2
+                                WHERE f2.creator_sub = s.owner_sub AND f2.follower_sub = $1
+                            ) THEN TRUE
+                            ELSE FALSE
+                        END AS viewer_following
                     FROM creator_series s
                     WHERE (
                         ($2::BOOLEAN = TRUE AND $1::TEXT IS NOT NULL AND s.owner_sub = $1)
@@ -604,6 +693,15 @@ impl CreatorBackend {
                             $2::BOOLEAN = FALSE
                             AND s.visibility = 'published'
                             AND ($3::BOOLEAN = TRUE OR s.is_nsfw = FALSE)
+                        )
+                    )
+                    AND (
+                        $6::BOOLEAN = FALSE
+                        OR (
+                            $1::TEXT IS NOT NULL AND EXISTS (
+                                SELECT 1 FROM creator_follows f3
+                                WHERE f3.creator_sub = s.owner_sub AND f3.follower_sub = $1
+                            )
                         )
                     )
                     AND ($4::TEXT IS NULL OR s.lang = $4)
@@ -624,6 +722,7 @@ impl CreatorBackend {
                     .bind(allow_nsfw)
                     .bind(lang_filter.as_deref())
                     .bind(q.as_deref())
+                    .bind(following_only)
                     .fetch_all(pool)
                     .await
                     .map_err(|_| CreatorError::Db)?;
@@ -673,6 +772,10 @@ impl CreatorBackend {
                         .unwrap_or(std::cmp::Ordering::Equal)
                         .then_with(|| b.created_at_ms.cmp(&a.created_at_ms))
                 });
+                let followers = guard.follows.get(&s.owner_sub);
+                let follower_count = followers.map_or(0, HashSet::len);
+                let viewer_following =
+                    viewer_sub.is_some_and(|v| followers.is_some_and(|set| set.contains(v)));
                 let summary = CreatorSeriesSummary {
                     series_id: s.series_id.clone(),
                     slug: s.slug.clone(),
@@ -684,10 +787,13 @@ impl CreatorBackend {
                     status: s.status.clone(),
                     tags: s.tags.clone(),
                     cover_url: s.cover_asset_id.as_deref().map(media_url_for),
+                    support_url: s.support_url.clone(),
                     is_nsfw: s.is_nsfw,
                     visibility: s.visibility.clone(),
                     chapter_count: chapters.len(),
                     read_count: s.read_count,
+                    follower_count,
+                    viewer_following,
                     is_owner,
                     created_at_ms: s.created_at_ms,
                     updated_at_ms: s.updated_at_ms,
@@ -703,14 +809,28 @@ impl CreatorBackend {
                     SELECT
                         s.series_id, s.slug, s.work_id, s.owner_sub, s.author_handle,
                         s.title, s.synopsis, s.lang, s.status, s.tags, s.cover_asset_id,
-                        s.is_nsfw, s.visibility, s.read_count, s.created_at_ms, s.updated_at_ms,
-                        0::BIGINT AS chapter_count
+                        s.support_url, s.is_nsfw, s.visibility, s.read_count,
+                        s.created_at_ms, s.updated_at_ms,
+                        0::BIGINT AS chapter_count,
+                        (
+                            SELECT COUNT(*)
+                            FROM creator_follows f
+                            WHERE f.creator_sub = s.owner_sub
+                        )::BIGINT AS follower_count,
+                        CASE
+                            WHEN $2::TEXT IS NOT NULL AND EXISTS (
+                                SELECT 1 FROM creator_follows f2
+                                WHERE f2.creator_sub = s.owner_sub AND f2.follower_sub = $2
+                            ) THEN TRUE
+                            ELSE FALSE
+                        END AS viewer_following
                     FROM creator_series s
                     WHERE s.series_id = $1 OR s.slug = $1
                     LIMIT 1
                     "#,
                 )
                 .bind(id_or_slug)
+                .bind(viewer_sub)
                 .fetch_optional(pool)
                 .await
                 .map_err(|_| CreatorError::Db)?
@@ -776,11 +896,16 @@ impl CreatorBackend {
             .as_deref()
             .map(normalize_visibility)
             .transpose()?;
+        let next_support = match req.support_url.as_deref() {
+            Some(raw) => Some(sanitize_support_url(Some(raw))?),
+            None => None,
+        };
         let ts = now_ms();
 
         match self {
             Self::Memory(lock) => {
                 let mut guard = lock.write().expect("creator lock");
+                let follower_count = guard.follows.get(owner_sub).map_or(0, HashSet::len);
                 let s = guard
                     .series
                     .get_mut(series_id)
@@ -822,6 +947,9 @@ impl CreatorBackend {
                         Some(trimmed)
                     };
                 }
+                if let Some(sup) = next_support {
+                    s.support_url = sup;
+                }
                 if let Some(nsfw) = req.is_nsfw {
                     s.is_nsfw = nsfw;
                 }
@@ -840,10 +968,13 @@ impl CreatorBackend {
                     status: s.status.clone(),
                     tags: s.tags.clone(),
                     cover_url: s.cover_asset_id.as_deref().map(media_url_for),
+                    support_url: s.support_url.clone(),
                     is_nsfw: s.is_nsfw,
                     visibility: s.visibility.clone(),
                     chapter_count: s.chapters.len(),
                     read_count: s.read_count,
+                    follower_count,
+                    viewer_following: false,
                     is_owner: true,
                     created_at_ms: s.created_at_ms,
                     updated_at_ms: s.updated_at_ms,
@@ -851,7 +982,7 @@ impl CreatorBackend {
             }
             Self::Postgres(pool) => {
                 let existing = sqlx::query(
-                    "SELECT owner_sub, visibility, title, synopsis, lang, status, tags, cover_asset_id, is_nsfw FROM creator_series WHERE series_id = $1",
+                    "SELECT owner_sub, visibility, title, synopsis, lang, status, tags, cover_asset_id, support_url, is_nsfw FROM creator_series WHERE series_id = $1",
                 )
                 .bind(series_id)
                 .fetch_optional(pool)
@@ -907,6 +1038,10 @@ impl CreatorBackend {
                     }
                     None => existing.get("cover_asset_id"),
                 };
+                let support_url: Option<String> = match next_support {
+                    Some(sup) => sup,
+                    None => existing.get("support_url"),
+                };
                 let is_nsfw = req.is_nsfw.unwrap_or_else(|| existing.get("is_nsfw"));
                 let visibility = next_vis.unwrap_or(db_vis);
 
@@ -914,8 +1049,8 @@ impl CreatorBackend {
                     r#"
                     UPDATE creator_series
                     SET title = $2, synopsis = $3, lang = $4, status = $5,
-                        tags = $6, cover_asset_id = $7, is_nsfw = $8, visibility = $9,
-                        updated_at_ms = $10
+                        tags = $6, cover_asset_id = $7, support_url = $8, is_nsfw = $9,
+                        visibility = $10, updated_at_ms = $11
                     WHERE series_id = $1
                     "#,
                 )
@@ -926,6 +1061,7 @@ impl CreatorBackend {
                 .bind(&status)
                 .bind(&tags)
                 .bind(cover_asset_id.as_deref())
+                .bind(support_url.as_deref())
                 .bind(is_nsfw)
                 .bind(&visibility)
                 .bind(ts)
@@ -1307,6 +1443,116 @@ impl CreatorBackend {
             }
         }
     }
+
+    pub async fn toggle_follow_series(
+        &self,
+        series_id: &str,
+        follower_sub: &str,
+    ) -> Result<FollowCreatorResponse, CreatorError> {
+        let ts = now_ms();
+        match self {
+            Self::Memory(lock) => {
+                let mut guard = lock.write().expect("creator lock");
+                let (creator_sub, author_handle, visibility) = guard
+                    .series
+                    .get(series_id)
+                    .map(|s| {
+                        (
+                            s.owner_sub.clone(),
+                            s.author_handle.clone(),
+                            s.visibility.clone(),
+                        )
+                    })
+                    .ok_or(CreatorError::NotFound)?;
+                if visibility != "published" {
+                    return Err(CreatorError::NotFound);
+                }
+                if creator_sub == follower_sub {
+                    return Err(CreatorError::BadRequest("cannot follow yourself"));
+                }
+                let set = guard.follows.entry(creator_sub).or_default();
+                let following = if set.contains(follower_sub) {
+                    set.remove(follower_sub);
+                    false
+                } else {
+                    set.insert(follower_sub.to_string());
+                    true
+                };
+                Ok(FollowCreatorResponse {
+                    series_id: series_id.to_string(),
+                    author_handle,
+                    following,
+                    follower_count: set.len(),
+                })
+            }
+            Self::Postgres(pool) => {
+                let row = sqlx::query(
+                    "SELECT owner_sub, author_handle, visibility FROM creator_series WHERE series_id = $1",
+                )
+                .bind(series_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|_| CreatorError::Db)?
+                .ok_or(CreatorError::NotFound)?;
+
+                let creator_sub: String = row.get("owner_sub");
+                let author_handle: String = row.get("author_handle");
+                let visibility: String = row.get("visibility");
+                if visibility != "published" {
+                    return Err(CreatorError::NotFound);
+                }
+                if creator_sub == follower_sub {
+                    return Err(CreatorError::BadRequest("cannot follow yourself"));
+                }
+
+                let mut tx = pool.begin().await.map_err(|_| CreatorError::Db)?;
+                let removed = sqlx::query(
+                    "DELETE FROM creator_follows WHERE follower_sub = $1 AND creator_sub = $2",
+                )
+                .bind(follower_sub)
+                .bind(&creator_sub)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| CreatorError::Db)?
+                .rows_affected();
+
+                let following = if removed > 0 {
+                    false
+                } else {
+                    sqlx::query(
+                        r#"
+                        INSERT INTO creator_follows (follower_sub, creator_sub, created_at_ms)
+                        VALUES ($1, $2, $3)
+                        ON CONFLICT (follower_sub, creator_sub) DO NOTHING
+                        "#,
+                    )
+                    .bind(follower_sub)
+                    .bind(&creator_sub)
+                    .bind(ts)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|_| CreatorError::Db)?;
+                    true
+                };
+
+                let count: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM creator_follows WHERE creator_sub = $1",
+                )
+                .bind(&creator_sub)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|_| CreatorError::Db)?;
+                tx.commit().await.map_err(|_| CreatorError::Db)?;
+
+                Ok(FollowCreatorResponse {
+                    series_id: series_id.to_string(),
+                    author_handle,
+                    following,
+                    follower_count: count.max(0) as usize,
+                })
+            }
+        }
+    }
 }
 
 fn row_to_series_summary(
@@ -1326,10 +1572,13 @@ fn row_to_series_summary(
         status: row.get("status"),
         tags: row.get("tags"),
         cover_url: cover_asset_id.as_deref().map(media_url_for),
+        support_url: row.get("support_url"),
         is_nsfw: row.get("is_nsfw"),
         visibility: row.get("visibility"),
         chapter_count: row.get::<i64, _>("chapter_count").max(0) as usize,
         read_count: row.get("read_count"),
+        follower_count: row.get::<i64, _>("follower_count").max(0) as usize,
+        viewer_following: row.get("viewer_following"),
         is_owner: viewer_sub.is_some_and(|v| v == owner_sub),
         created_at_ms: row.get("created_at_ms"),
         updated_at_ms: row.get("updated_at_ms"),

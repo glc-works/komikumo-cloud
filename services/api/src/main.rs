@@ -1,3 +1,4 @@
+mod anilist;
 mod auth;
 mod creators;
 mod media;
@@ -63,12 +64,18 @@ async fn main() {
         "Configured authentication verifier"
     );
 
+    let enable_auto_enrich = std::env::var("MSYNC_DISABLE_ANILIST_ENRICH")
+        .ok()
+        .as_deref()
+        != Some("1");
+
     let state = AppState {
         store: Arc::new(backend),
         creators: Arc::new(creators),
         media: Arc::new(media),
         auth: AuthVerifier::new(oidc_cfg),
         rate_limiter: WriteRateLimiter::default(),
+        enable_auto_enrich,
     };
     let app = build_router(state);
 

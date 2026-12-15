@@ -19,16 +19,16 @@ use crate::auth::AuthVerifier;
 use crate::creators::{
     media_url_for, CreateChapterRequest, CreateSeriesRequest, CreatorBackend,
     CreatorChapterPagesResponse, CreatorChapterSummary, CreatorError, CreatorSeriesDetailResponse,
-    CreatorSeriesListResponse, CreatorSeriesSummary, MediaUploadResponse, ReportSeriesRequest,
-    ReportSeriesResponse, UpdateSeriesRequest,
+    CreatorSeriesListResponse, CreatorSeriesSummary, FollowCreatorResponse, MediaUploadResponse,
+    ReportSeriesRequest, ReportSeriesResponse, UpdateSeriesRequest,
 };
 use crate::media::{detect_image_mime, MediaError, MediaStore, MAX_MEDIA_BYTES};
 use crate::models::{
     CanonicalWorkFingerprint, CatalogStatsResponse, ChapterCountsResponse, ChapterMetadataInput,
-    CommentRecord, CommentSort, CommentVoteResponse, CommentsResponse, PostCommentRequest,
-    RateRequest, ReportCommentRequest, ReportCommentResponse, ReviewsResponse, SyncChaptersRequest,
-    SyncChaptersResponse, UpdateWorkMetadataRequest, WorkChaptersResponse, WorkListResponse,
-    WorkResolveRequest, WorkSummary,
+    CommentRecord, CommentSort, CommentVoteResponse, CommentsResponse, EnrichWorkResponse,
+    PostCommentRequest, RateRequest, ReportCommentRequest, ReportCommentResponse, ReviewsResponse,
+    SyncChaptersRequest, SyncChaptersResponse, UpdateWorkMetadataRequest, WorkChaptersResponse,
+    WorkListResponse, WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::normalize_text;
 use crate::store::{CatalogBackend, DeleteCommentOutcome};
@@ -39,6 +39,8 @@ const MEDIA_RATE_WINDOW: Duration = Duration::from_secs(300);
 const MEDIA_RATE_MAX_PER_WINDOW: usize = 120;
 const CHAPTER_SYNC_RATE_WINDOW: Duration = Duration::from_secs(60);
 const CHAPTER_SYNC_RATE_MAX_PER_WINDOW: usize = 60;
+const ENRICH_RATE_WINDOW: Duration = Duration::from_secs(60);
+const ENRICH_RATE_MAX_PER_WINDOW: usize = 10;
 
 #[derive(Clone, Default)]
 pub struct WriteRateLimiter {
@@ -71,6 +73,7 @@ pub struct AppState {
     pub media: Arc<MediaStore>,
     pub auth: AuthVerifier,
     pub rate_limiter: WriteRateLimiter,
+    pub enable_auto_enrich: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -94,6 +97,8 @@ pub struct ListCreatorSeriesQuery {
     pub sort: Option<String>,
     #[serde(default)]
     pub mine: bool,
+    #[serde(default)]
+    pub following: bool,
 }
 
 // CORS_ALLOWED_ORIGIN is a comma-separated list; unset means any origin (local dev); deploy/compose.yaml sets it.
@@ -126,6 +131,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/works/resolve", post(resolve_work))
         .route("/v1/works/{work_id}", get(get_work))
         .route("/v1/works/{work_id}/metadata", put(update_work_metadata))
+        .route("/v1/works/{work_id}/enrich", post(enrich_work))
         .route("/v1/works/{work_id}/rating", put(rate_work))
         .route("/v1/works/{work_id}/reviews", get(list_reviews))
         .route("/v1/works/{work_id}/chapters", get(list_work_chapters))
@@ -170,6 +176,10 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/v1/creators/series/{series_id}/chapters/{chapter_id}",
             delete(delete_creator_chapter),
+        )
+        .route(
+            "/v1/creators/series/{series_id}/follow",
+            post(toggle_follow_creator),
         )
         .route(
             "/v1/creators/series/{series_id}/report",
@@ -242,6 +252,18 @@ async fn resolve_work(
             tracing::error!(error = %err, "resolve_work failed");
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
+
+    if state.enable_auto_enrich && (summary.synopsis.is_none() || summary.cover_url.is_none()) {
+        let store = Arc::clone(&state.store);
+        let work_id = summary.work_id.clone();
+        let title = summary.canonical_title.clone();
+        tokio::spawn(async move {
+            if let Some(enrichment) = crate::anilist::fetch_anilist_metadata(&title).await {
+                let _ = store.enrich_work_metadata(&work_id, enrichment, None).await;
+            }
+        });
+    }
+
     Ok(Json(summary))
 }
 
@@ -314,6 +336,54 @@ async fn update_work_metadata(
         })?
         .map(Json)
         .ok_or(StatusCode::NOT_FOUND)
+}
+
+async fn enrich_work(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(work_id): Path<String>,
+) -> Result<Json<EnrichWorkResponse>, StatusCode> {
+    let actor = state
+        .auth
+        .authenticate(&headers)
+        .await
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !state.rate_limiter.allow(
+        &format!("enrich:{}", actor.sub),
+        ENRICH_RATE_MAX_PER_WINDOW,
+        ENRICH_RATE_WINDOW,
+    ) {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    let existing = state
+        .store
+        .get_work(&work_id, Some(&actor.sub))
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+
+    let Some(enrichment) = crate::anilist::fetch_anilist_metadata(&existing.canonical_title).await
+    else {
+        return Ok(Json(EnrichWorkResponse {
+            work: existing,
+            enriched: false,
+        }));
+    };
+
+    let updated = state
+        .store
+        .enrich_work_metadata(&work_id, enrichment, Some(&actor.sub))
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "enrich_work failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?
+        .ok_or(StatusCode::NOT_FOUND)?;
+
+    Ok(Json(EnrichWorkResponse {
+        work: updated,
+        enriched: true,
+    }))
 }
 
 async fn list_work_chapters(
@@ -503,7 +573,7 @@ async fn list_creator_series(
     Query(query): Query<ListCreatorSeriesQuery>,
 ) -> Result<Json<CreatorSeriesListResponse>, StatusCode> {
     let viewer = state.auth.authenticate(&headers).await;
-    if query.mine && viewer.is_none() {
+    if (query.mine || query.following) && viewer.is_none() {
         return Err(StatusCode::UNAUTHORIZED);
     }
     let sort = query.sort.as_deref().unwrap_or("latest");
@@ -515,6 +585,7 @@ async fn list_creator_series(
             query.nsfw,
             sort,
             query.mine,
+            query.following,
             viewer.as_ref().map(|v| v.sub.as_str()),
         )
         .await
@@ -790,6 +861,24 @@ async fn report_creator_series(
     Ok(Json(resp))
 }
 
+async fn toggle_follow_creator(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(series_id): Path<String>,
+) -> Result<Json<FollowCreatorResponse>, StatusCode> {
+    let actor = state
+        .auth
+        .authenticate(&headers)
+        .await
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let resp = state
+        .creators
+        .toggle_follow_series(&series_id, &actor.sub)
+        .await
+        .map_err(map_creator_err)?;
+    Ok(Json(resp))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -806,6 +895,7 @@ mod tests {
             media: Arc::new(MediaStore::memory()),
             auth: AuthVerifier::new(oidc),
             rate_limiter: WriteRateLimiter::default(),
+            enable_auto_enrich: false,
         }
     }
 
@@ -1654,5 +1744,148 @@ mod tests {
         assert_eq!(updated.synopsis.as_deref(), Some("Updated synopsis."));
         assert_eq!(updated.chapter_count, 2);
         assert_eq!(updated.latest_chapter, Some(204.0));
+    }
+
+    #[tokio::test]
+    async fn creator_follow_support_links_and_enrich_auth_guard() {
+        let app = build_router(test_state(OidcConfig::dev_only()));
+
+        // Invalid non-https supportUrl must be rejected with 400
+        let bad_support = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/creators/series")
+                    .header("content-type", "application/json")
+                    .header("authorization", "Bearer creator_one_token_111")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "title": "Bad Support Link",
+                            "supportUrl": "javascript:alert(1)",
+                            "originalWorkAttested": true
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_support.status(), StatusCode::BAD_REQUEST);
+
+        // Valid https supportUrl persists
+        let created_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/creators/series")
+                    .header("content-type", "application/json")
+                    .header("authorization", "Bearer creator_one_token_111")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "title": "Langit Nusantara",
+                            "synopsis": "Komik indie fantasi.",
+                            "supportUrl": "https://trakteer.id/langit_nusantara",
+                            "originalWorkAttested": true
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(created_resp.status(), StatusCode::CREATED);
+        let series: CreatorSeriesSummary =
+            serde_json::from_slice(&created_resp.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(
+            series.support_url.as_deref(),
+            Some("https://trakteer.id/langit_nusantara")
+        );
+
+        // Creator cannot follow themselves
+        let self_follow = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/creators/series/{}/follow", series.series_id))
+                    .header("authorization", "Bearer creator_one_token_111")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(self_follow.status(), StatusCode::BAD_REQUEST);
+
+        // Reader follows creator -> follower_count becomes 1
+        let follow_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/creators/series/{}/follow", series.series_id))
+                    .header("authorization", "Bearer reader_two_token_222")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(follow_resp.status(), StatusCode::OK);
+        let follow: FollowCreatorResponse =
+            serde_json::from_slice(&follow_resp.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert!(follow.following);
+        assert_eq!(follow.follower_count, 1);
+
+        // Unauthenticated ?following=true returns 401
+        let unauth_feed = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/v1/creators/series?following=true")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unauth_feed.status(), StatusCode::UNAUTHORIZED);
+
+        // Authenticated ?following=true returns the followed creator's series
+        let feed_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/v1/creators/series?following=true")
+                    .header("authorization", "Bearer reader_two_token_222")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(feed_resp.status(), StatusCode::OK);
+        let feed: CreatorSeriesListResponse =
+            serde_json::from_slice(&feed_resp.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(feed.series.len(), 1);
+        assert!(feed.series[0].viewer_following);
+        assert_eq!(feed.series[0].follower_count, 1);
+
+        // Unauthenticated enrich must be rejected with 401
+        let unauth_enrich = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/works/{}/enrich", series.work_id))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unauth_enrich.status(), StatusCode::UNAUTHORIZED);
     }
 }

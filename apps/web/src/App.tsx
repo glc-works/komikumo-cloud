@@ -464,6 +464,34 @@ export function App() {
     }
   }
 
+  async function handleEnrichMetadata(): Promise<boolean> {
+    if (!selected || !token || selected.isPreview || apiOffline) return false;
+    try {
+      const safeId = encodeURIComponent(selected.workId);
+      const res = await fetch(`${API_BASE}/v1/works/${safeId}/enrich`, {
+        method: "POST",
+        headers: authHeaders,
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as { work: WorkSummary; enriched: boolean };
+      setSelected(data.work);
+      setStatusMsg(
+        data.enriched
+          ? lang === "id"
+            ? "Metadata dilengkapi dari AniList!"
+            : "Metadata enriched from AniList!"
+          : lang === "id"
+            ? "Tidak ditemukan kecocokan tambahan di AniList."
+            : "No additional match found on AniList.",
+      );
+      await refreshWorks(query);
+      return data.enriched;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to enrich metadata");
+      return false;
+    }
+  }
+
   async function handleRateSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!selected || !token || selected.isPreview) return;
@@ -993,6 +1021,7 @@ export function App() {
                     onCommentSubmit={(e) => void handleCommentSubmit(e)}
                     onAddChapter={handleAddChapter}
                     onUpdateMetadata={handleUpdateMetadata}
+                    onEnrichMetadata={handleEnrichMetadata}
                     onPromotePreview={(work) =>
                       void handleResolveWork(work.canonicalTitle, work.author, {
                         synopsis: work.synopsis,

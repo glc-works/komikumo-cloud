@@ -86,6 +86,7 @@ interface CommunityDetailProps {
   onCommentSubmit: (e: React.FormEvent) => void;
   onAddChapter?: (input: AddChapterInput) => Promise<boolean>;
   onUpdateMetadata?: (patch: MetadataPatchInput) => Promise<boolean>;
+  onEnrichMetadata?: () => Promise<boolean>;
   onPromotePreview?: (work: WorkSummary) => void;
   labels: {
     worksHeading: string;
@@ -109,6 +110,8 @@ interface CommunityDetailProps {
     addChapterVolPlaceholder: string;
     saveChapterBtn: string;
     editMetadataBtn: string;
+    autoFillBtn: string;
+    autoFillingBtn: string;
     saveMetadataBtn: string;
     synopsisPlaceholder: string;
     openInMsyncBtn: string;
@@ -186,6 +189,7 @@ export function CommunityDetail({
   onCommentSubmit,
   onAddChapter,
   onUpdateMetadata,
+  onEnrichMetadata,
   onPromotePreview,
   labels,
 }: CommunityDetailProps) {
@@ -206,6 +210,7 @@ export function CommunityDetail({
   const [metaSynopsis, setMetaSynopsis] = useState("");
   const [metaTags, setMetaTags] = useState("");
   const [savingMeta, setSavingMeta] = useState(false);
+  const [enriching, setEnriching] = useState(false);
 
   useEffect(() => {
     setChapterQuery("");
@@ -293,6 +298,16 @@ export function CommunityDetail({
     }
   };
 
+  const handleEnrichClick = async () => {
+    if (!onEnrichMetadata || readOnly || !token || enriching) return;
+    setEnriching(true);
+    try {
+      await onEnrichMetadata();
+    } finally {
+      setEnriching(false);
+    }
+  };
+
   const coverSrc = resolveCoverSrc(selected?.coverUrl, apiBase);
   const msyncSearchUrl = selected
     ? `${webReaderUrl.replace(/\/+$/, "")}/?q=${encodeURIComponent(selected.canonicalTitle)}`
@@ -339,6 +354,16 @@ export function CommunityDetail({
                 >
                   {labels.openInMsyncBtn}
                 </a>
+                {!readOnly && token && onEnrichMetadata && (
+                  <button
+                    type="button"
+                    className="btn-ghost btn-sm"
+                    disabled={enriching}
+                    onClick={() => void handleEnrichClick()}
+                  >
+                    {enriching ? labels.autoFillingBtn : labels.autoFillBtn}
+                  </button>
+                )}
                 {!readOnly && token && onUpdateMetadata && (
                   <button
                     type="button"

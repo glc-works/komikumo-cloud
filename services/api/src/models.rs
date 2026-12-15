@@ -130,6 +130,13 @@ pub struct UpdateWorkMetadataRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct EnrichWorkResponse {
+    pub work: WorkSummary,
+    pub enriched: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ReviewRecord {
     pub work_id: String,
     pub author_handle: String,

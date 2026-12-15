@@ -1,6 +1,7 @@
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
+use crate::anilist::AnilistEnrichment;
 use crate::models::{
     CatalogStatsResponse, ChapterCommentCount, ChapterMetadataInput, CommentRecord, CommentSort,
     CommentVoteResponse, PostCommentRequest, RateRequest, ReportCommentResponse, ReviewRecord,
@@ -19,6 +20,7 @@ const MIGRATION_0001: &str = include_str!("../migrations/0001_initial_catalog_so
 const MIGRATION_0002: &str = include_str!("../migrations/0002_social_votes_moderation.sql");
 const MIGRATION_0003: &str = include_str!("../migrations/0003_creators_publishing.sql");
 const MIGRATION_0004: &str = include_str!("../migrations/0004_work_metadata_chapters.sql");
+const MIGRATION_0005: &str = include_str!("../migrations/0005_creator_follows_support.sql");
 
 #[derive(Clone)]
 pub struct PgCatalogStore {
@@ -32,6 +34,7 @@ impl PgCatalogStore {
         sqlx::raw_sql(MIGRATION_0002).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0003).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0004).execute(&pool).await?;
+        sqlx::raw_sql(MIGRATION_0005).execute(&pool).await?;
         Ok(Self { pool })
     }
 
@@ -1008,6 +1011,91 @@ impl PgCatalogStore {
         self.get_work(work_id, viewer_sub).await
     }
 
+    pub async fn enrich_work_metadata(
+        &self,
+        work_id: &str,
+        enrichment: AnilistEnrichment,
+        viewer_sub: Option<&str>,
+    ) -> Result<Option<WorkSummary>, sqlx::Error> {
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM canonical_works WHERE work_id = $1)")
+                .bind(work_id)
+                .fetch_one(&self.pool)
+                .await?;
+        if !exists {
+            return Ok(None);
+        }
+
+        let author = sanitize_author(enrichment.author.as_deref());
+        let norm_author = author
+            .as_deref()
+            .map(normalize_text)
+            .filter(|s| !s.is_empty());
+        let synopsis = sanitize_synopsis(enrichment.synopsis.as_deref());
+        let status = sanitize_status(enrichment.status.as_deref());
+        let year = sanitize_release_year(enrichment.release_year);
+        let cover = sanitize_cover_url(enrichment.cover_url.as_deref());
+        let tags = sanitize_tags(Some(&enrichment.tags));
+        let now = now_ms();
+
+        sqlx::query(
+            r#"
+            UPDATE canonical_works
+            SET author = COALESCE(author, $2),
+                normalized_author = COALESCE(normalized_author, $3),
+                synopsis = COALESCE(synopsis, $4),
+                status = COALESCE(status, $5),
+                release_year = COALESCE(release_year, $6),
+                cover_url = COALESCE(cover_url, $7),
+                mal_id = COALESCE(
+                    mal_id,
+                    CASE
+                        WHEN $8::BIGINT IS NOT NULL
+                         AND NOT EXISTS (
+                             SELECT 1 FROM canonical_works cw2
+                             WHERE cw2.mal_id = $8 AND cw2.work_id <> $1
+                         )
+                        THEN $8
+                        ELSE NULL
+                    END
+                ),
+                anilist_id = COALESCE(
+                    anilist_id,
+                    CASE
+                        WHEN $9::BIGINT IS NOT NULL
+                         AND NOT EXISTS (
+                             SELECT 1 FROM canonical_works cw2
+                             WHERE cw2.anilist_id = $9 AND cw2.work_id <> $1
+                         )
+                        THEN $9
+                        ELSE NULL
+                    END
+                ),
+                canonical_tags = CASE
+                    WHEN cardinality(canonical_tags) = 0 AND cardinality($10::TEXT[]) > 0 THEN $10
+                    ELSE canonical_tags
+                END,
+                updated_at_ms = $11
+            WHERE work_id = $1
+            "#,
+        )
+        .bind(work_id)
+        .bind(author.as_deref())
+        .bind(norm_author.as_deref())
+        .bind(synopsis.as_deref())
+        .bind(status.as_deref())
+        .bind(year)
+        .bind(cover.as_deref())
+        .bind(enrichment.external_ids.mal)
+        .bind(enrichment.external_ids.anilist)
+        .bind(&tags)
+        .bind(now)
+        .execute(&self.pool)
+        .await?;
+
+        self.get_work(work_id, viewer_sub).await
+    }
+
     pub async fn stats(&self) -> Result<CatalogStatsResponse, sqlx::Error> {
         let work_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM canonical_works")
             .fetch_one(&self.pool)
@@ -1133,6 +1221,41 @@ mod pg_tests {
         assert_eq!(w2.status.as_deref(), Some("completed"));
         assert_eq!(w2.release_year, Some(2018));
 
+        // Non-destructive enrichment fills missing cover_url while keeping existing synopsis
+        let enriched = store
+            .enrich_work_metadata(
+                &w1.work_id,
+                AnilistEnrichment {
+                    author: Some("Other Author".into()),
+                    synopsis: Some("Should not overwrite existing synopsis".into()),
+                    status: Some("ongoing".into()),
+                    release_year: Some(2020),
+                    cover_url: Some(
+                        "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx105398.jpg"
+                            .into(),
+                    ),
+                    tags: vec!["Fantasy".into()],
+                    external_ids: WireExternalIds {
+                        anilist: Some(105398),
+                        mal: Some(121496),
+                        ..Default::default()
+                    },
+                },
+                None,
+            )
+            .await
+            .expect("enrich")
+            .expect("work exists");
+        assert_eq!(
+            enriched.synopsis.as_deref(),
+            Some("An E-rank hunter awakens a hidden system.")
+        );
+        assert!(enriched
+            .cover_url
+            .as_deref()
+            .unwrap()
+            .starts_with("https://s4.anilist.co/"));
+
         // Rating must persist and return real author_handle
         let rated = store
             .rate_work(
@@ -1256,6 +1379,7 @@ mod pg_tests {
                     status: "ongoing".into(),
                     tags: vec!["action".into()],
                     cover_asset_id: Some(asset_id.clone()),
+                    support_url: Some("https://trakteer.id/galih_creator".into()),
                     is_nsfw: false,
                     original_work_attested: true,
                     visibility: "published".into(),
@@ -1263,6 +1387,18 @@ mod pg_tests {
             )
             .await
             .expect("create creator series");
+        assert_eq!(
+            series.support_url.as_deref(),
+            Some("https://trakteer.id/galih_creator")
+        );
+
+        let follow_res = creators
+            .toggle_follow_series(&series.series_id, "reader-sub-1")
+            .await
+            .expect("follow creator");
+        assert!(follow_res.following);
+        assert_eq!(follow_res.follower_count, 1);
+
         let ch = creators
             .create_chapter(
                 &series.series_id,
@@ -1283,17 +1419,32 @@ mod pg_tests {
             .expect("get pages");
         assert_eq!(pages.page_urls.len(), 1);
         let detail = creators
-            .get_series_detail(&series.slug, None)
+            .get_series_detail(&series.slug, Some("reader-sub-1"))
             .await
             .expect("get detail by slug");
         assert_eq!(detail.chapters.len(), 1);
         assert_eq!(detail.series.read_count, 1);
+        assert_eq!(detail.series.follower_count, 1);
+        assert!(detail.series.viewer_following);
+        assert_eq!(
+            detail.series.support_url.as_deref(),
+            Some("https://trakteer.id/galih_creator")
+        );
+
         let listed_creators = creators
-            .list_series(Some("Pendekar"), Some("id"), false, "latest", false, None)
+            .list_series(
+                Some("Pendekar"),
+                Some("id"),
+                false,
+                "latest",
+                false,
+                true,
+                Some("reader-sub-1"),
+            )
             .await
-            .expect("list creator series");
+            .expect("list followed creator series");
         assert!(listed_creators
             .iter()
-            .any(|s| s.series_id == series.series_id));
+            .any(|s| s.series_id == series.series_id && s.viewer_following));
     }
 }
