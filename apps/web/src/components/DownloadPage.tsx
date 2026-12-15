@@ -129,16 +129,55 @@ export function DownloadPage({
               </a>
             </div>
           </article>
+        </div>
 
-          <article className="dl-card">
-            <span className="badge accent">
-              {isId ? "EKSPERIMENTAL · UI BARU" : "EXPERIMENTAL · NEW UI"}
-            </span>
-            <h3>MSync Android ({MSYNC_ANDROID_EXPERIMENTAL_TAG})</h3>
+        <div className="dl-footer-links">
+          <a
+            className="btn-ghost"
+            href={`https://github.com/${MIHON_SYNC_REPO}/releases`}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {isId ? "Semua Rilis di GitHub ↗" : "All GitHub Releases ↗"}
+          </a>
+          <button type="button" className="btn-ghost" onClick={onNavigateDocs}>
+            {isId ? "Panduan Install 5 Langkah →" : "5-Step Install Guide →"}
+          </button>
+        </div>
+      </section>
+
+      <section className="panel">
+        <div className="section-head wrap-head">
+          <div>
+            <p className="kicker">
+              {isId ? "EDISI ANDROID KEDUA · EKSPERIMENTAL" : "SECOND ANDROID EDITION · EXPERIMENTAL"}
+            </p>
+            <h2>
+              {isId
+                ? `MSync Android Experimental (${MSYNC_ANDROID_EXPERIMENTAL_TAG})`
+                : `MSync Android Experimental (${MSYNC_ANDROID_EXPERIMENTAL_TAG})`}
+            </h2>
             <p className="muted">
               {isId
-                ? "Versi eksperimental ber-UI baru ala Webtoon/Apple Books (sama dengan Web & Desktop, bilingual ID/EN, bebas CORS, plugin portabel non-APK). Package ID id.glcode.msync — aman dipasang berdampingan dengan Mihon Sync."
-                : "Experimental standalone edition with our new casual Webtoon/Apple Books UI (shared with Web & Desktop, bilingual ID/EN, CORS-free native HTTP, portable non-APK plugins). Package ID id.glcode.msync — installs side-by-side safely with Mihon Sync."}
+                ? "Package ID id.glcode.msync — terpasang berdampingan aman dengan Mihon Sync di HP yang sama dan berbagi koleksi lewat GLC Cloud Sync."
+                : "Package ID id.glcode.msync — installs side-by-side safely alongside Mihon Sync on the same phone and shares your library via GLC Cloud Sync."}
+            </p>
+          </div>
+          <span className="badge accent">
+            {isId ? "EKSPERIMENTAL · ~2 MB" : "EXPERIMENTAL · ~2 MB"}
+          </span>
+        </div>
+
+        <div className="cards-2" style={{ marginTop: "14px" }}>
+          <article className="dl-card featured">
+            <span className="badge accent">
+              {isId ? "UI BARU · BEBAS CORS" : "NEW CASUAL UI · CORS-FREE"}
+            </span>
+            <h3>MSync Android Universal APK</h3>
+            <p className="muted">
+              {isId
+                ? "Tampilan kasual ala Webtoon/Apple Books yang sama persis dengan MSync Web & Desktop, bahasa ID/EN, pembaca vertikal dengan tap-to-hide, plugin portabel non-APK bebas CORS, dan hanya 2 izin (INTERNET & ACCESS_NETWORK_STATE)."
+                : "Casual Webtoon/Apple Books UI matching MSync Web & Desktop, bilingual ID/EN, tap-to-hide vertical reader, CORS-free portable non-APK plugins, and 2 permissions only (INTERNET & ACCESS_NETWORK_STATE)."}
             </p>
             <div className="dl-actions">
               <a className="btn-primary" href={MSYNC_ANDROID_EXPERIMENTAL_APK_URL}>
@@ -154,20 +193,23 @@ export function DownloadPage({
               </a>
             </div>
           </article>
-        </div>
 
-        <div className="dl-footer-links">
-          <a
-            className="btn-ghost"
-            href={`https://github.com/${MIHON_SYNC_REPO}/releases`}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {isId ? "Semua Rilis di GitHub ↗" : "All GitHub Releases ↗"}
-          </a>
-          <button type="button" className="btn-ghost" onClick={onNavigateDocs}>
-            {isId ? "Panduan Install 5 Langkah →" : "5-Step Install Guide →"}
-          </button>
+          <article className="dl-card">
+            <span className="badge teal">
+              {isId ? "PILIH YANG COCOK" : "WHICH ONE TO PICK?"}
+            </span>
+            <h3>{isId ? "Mihon Sync vs MSync Experimental" : "Mihon Sync vs MSync Experimental"}</h3>
+            <p className="muted">
+              {isId
+                ? "Sudah familiar dengan Mihon atau butuh 100% ekstensi APK Mihon? Gunakan Mihon Sync (Stable) di atas. Ingin UI lebih simpel ala Webtoon yang identik dengan Web & Desktop tanpa bentrok? Coba MSync Experimental!"
+                : "Already familiar with Mihon or need 100% Mihon APK extensions? Use Mihon Sync (Stable) above. Want a simpler Webtoon-style UI identical to Web & Desktop without replacing Mihon Sync? Try MSync Experimental!"}
+            </p>
+            <div className="dl-actions">
+              <a className="btn-secondary" href={WEB_READER_URL} target="_blank" rel="noopener noreferrer">
+                {isId ? "Lihat Pratinjau di Web ↗" : "Preview on Web ↗"}
+              </a>
+            </div>
+          </article>
         </div>
       </section>
 
