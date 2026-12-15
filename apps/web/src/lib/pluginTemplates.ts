@@ -108,6 +108,14 @@ export interface CustomSelectorConfig {
   pageImageAttr: string;
 }
 
+export type PluginAuthType = "none" | "webview_cookie" | "bearer_token" | "basic_auth";
+
+export interface PluginAuthConfig {
+  type: PluginAuthType;
+  loginUrl?: string;
+  headerName?: string;
+}
+
 export interface PluginBuilderInput {
   template: PluginTemplateKey;
   name: string;
@@ -122,6 +130,7 @@ export interface PluginBuilderInput {
   useAjaxChapters?: boolean;
   apiUrl?: string;
   custom?: CustomSelectorConfig;
+  auth?: PluginAuthConfig;
 }
 
 const SCHEMA_URL = "https://raw.githubusercontent.com/glc-works/msync-plugin-repo-template/main/schemas/msync-src.schema.json";
@@ -170,6 +179,29 @@ function buildAllowedHosts(baseUrl: string, extraHosts: string[] = []): string[]
   return [...set];
 }
 
+function buildOptionalAuthBlock(
+  auth: PluginAuthConfig | undefined,
+  cleanBase: string,
+): Record<string, unknown> | undefined {
+  if (!auth || auth.type === "none") return undefined;
+  const out: Record<string, unknown> = { type: auth.type };
+  const rawLogin = String(auth.loginUrl || "").trim();
+  if (rawLogin) {
+    const parsed = new URL(rawLogin);
+    if (parsed.protocol !== "https:") {
+      throw new Error("Login URL must start with https://");
+    }
+    out.loginUrl = parsed.toString();
+  } else if (auth.type === "webview_cookie") {
+    out.loginUrl = `${cleanBase}/login`;
+  }
+  const rawHeader = String(auth.headerName || "").trim();
+  if (auth.type === "bearer_token" && rawHeader) {
+    out.headerName = rawHeader;
+  }
+  return out;
+}
+
 export function buildPluginBundle(input: PluginBuilderInput): Record<string, unknown> {
   const cleanName = String(input.name || "").trim();
   if (!cleanName) {
@@ -184,6 +216,11 @@ export function buildPluginBundle(input: PluginBuilderInput): Record<string, unk
   const lang = String(input.lang || "en").trim().toLowerCase() || "en";
   const version = String(input.version || "1.0.0").trim() || "1.0.0";
   const pluginId = (input.pluginId || "").trim() || slugifyPluginId(lang, cleanName);
+  const authBlock = buildOptionalAuthBlock(input.auth, cleanBase);
+  const authExtraHosts: string[] = [];
+  if (typeof authBlock?.loginUrl === "string") {
+    authExtraHosts.push(new URL(authBlock.loginUrl).hostname.toLowerCase());
+  }
 
   const baseManifest = (extra: string[] = []) => ({
     pluginId,
@@ -192,8 +229,9 @@ export function buildPluginBundle(input: PluginBuilderInput): Record<string, unk
     version,
     abiVersion: 1,
     isNsfw: Boolean(input.isNsfw),
-    allowedHosts: buildAllowedHosts(cleanBase, [...input.extraHosts, ...extra]),
+    allowedHosts: buildAllowedHosts(cleanBase, [...input.extraHosts, ...authExtraHosts, ...extra]),
     maxRequestsPerMinute: 30,
+    ...(authBlock ? { auth: authBlock } : {}),
   });
 
   switch (input.template) {
