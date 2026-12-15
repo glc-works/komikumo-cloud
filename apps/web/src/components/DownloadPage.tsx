@@ -165,7 +165,7 @@ export function DownloadPage({
             </p>
           </div>
           <span className="badge accent">
-            {isId ? "FULL (KEIYOUSHI OPT-IN) · STORE (~2 MB)" : "FULL (KEIYOUSHI OPT-IN) · STORE (~2 MB)"}
+            {isId ? "FULL (APK EXTENSIONS OPT-IN) · STORE (~2 MB)" : "FULL (APK EXTENSIONS OPT-IN) · STORE (~2 MB)"}
           </span>
         </div>
 
@@ -174,15 +174,19 @@ export function DownloadPage({
             <span className="badge accent">
               {isId ? "DIREKOMENDASIKAN · FULL APK" : "RECOMMENDED · FULL APK"}
             </span>
-            <h3>MSync Android Full APK (Keiyoushi Opt-in)</h3>
+            <h3>
+              {isId
+                ? "MSync Android Full APK (Ekstensi APK Opt-in)"
+                : "MSync Android Full APK (External APK Opt-in)"}
+            </h3>
             <p className="muted">
               {isId
-                ? "UI kasual ala Webtoon/Apple Books, rating & komentar chapter komunitas, unduh chapter offline + notifikasi progres native, PLUS dukungan opt-in ekstensi .apk Keiyoushi / Mihon (install privat 1-tap atau pakai ekstensi yang sudah terpasang di HP)."
-                : "Casual Webtoon/Apple Books UI, community ratings & chapter comments, offline chapter downloads with native progress notifications, PLUS opt-in Keiyoushi / Mihon .apk extension support (1-tap private install or reuse shared extensions on your phone)."}
+                ? "UI kasual ala Webtoon/Apple Books, rating & komentar chapter komunitas, unduh chapter offline + notifikasi progres native, PLUS dukungan opt-in ekstensi .apk pihak ketiga standar (install privat 1-tap atau pakai ekstensi yang sudah terpasang di HP). MSync tidak menyediakan atau berafiliasi dengan repo pihak ketiga mana pun."
+                : "Casual Webtoon/Apple Books UI, community ratings & chapter comments, offline chapter downloads with native progress notifications, PLUS opt-in external .apk extension support (1-tap private install or reuse installed extensions). MSync does not provide or affiliate with any third-party repositories."}
             </p>
             <div className="dl-actions">
               <a className="btn-primary" href={MSYNC_ANDROID_EXPERIMENTAL_APK_URL}>
-                {isId ? "Unduh Full APK (Keiyoushi + Portable)" : "Download Full APK (Keiyoushi + Portable)"}
+                {isId ? "Unduh Full APK (APK + Portable)" : "Download Full APK (APK + Portable)"}
               </a>
               <a
                 className="btn-ghost"

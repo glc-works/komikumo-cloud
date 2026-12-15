@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import type { Lang } from "../lib/i18n";
 import {
   buildPluginBundle,
@@ -296,25 +297,23 @@ export function PluginBuilderPage({ lang }: Props) {
           </div>
         </div>
 
-        <div className="tabs pb-tabs">
-          <button
-            type="button"
-            className={activeTab === "builder" ? "tab active" : "tab"}
-            onClick={() => setActiveTab("builder")}
-          >
-            {isId ? "Visual Builder (.msync-src.json)" : "Visual Builder (.msync-src.json)"}
-          </button>
-          <button
-            type="button"
-            className={activeTab === "explorer" ? "tab active" : "tab"}
-            onClick={() => setActiveTab("explorer")}
-          >
-            {isId ? "Repo Explorer & Audit (BYOR)" : "Repo Explorer & Audit (BYOR)"}
-          </button>
-        </div>
+        <Tabs
+          value={activeTab}
+          onValueChange={(next) => {
+            if (next === "builder" || next === "explorer") setActiveTab(next);
+          }}
+        >
+          <TabsList className="tabs pb-tabs">
+            <TabsTab value="builder" className={(s) => (s.selected ? "tab active" : "tab")}>
+              {isId ? "Visual Builder (.msync-src.json)" : "Visual Builder (.msync-src.json)"}
+            </TabsTab>
+            <TabsTab value="explorer" className={(s) => (s.selected ? "tab active" : "tab")}>
+              {isId ? "Repo Explorer & Audit (BYOR)" : "Repo Explorer & Audit (BYOR)"}
+            </TabsTab>
+          </TabsList>
 
-        {activeTab === "builder" ? (
-          <div className="pb-workspace">
+          <TabsPanel value="builder">
+            <div className="pb-workspace">
             <div className="pb-card">
               <div className="pb-card-head">
                 <h3>{isId ? "1. Konfigurasi Sumber" : "1. Source Configuration"}</h3>
@@ -663,9 +662,11 @@ export function PluginBuilderPage({ lang }: Props) {
                 </div>
               </details>
             </div>
-          </div>
-        ) : (
-          <div className="pb-explorer">
+            </div>
+          </TabsPanel>
+
+          <TabsPanel value="explorer">
+            <div className="pb-explorer">
             <div className="notice">
               {isId
                 ? "Zero-Server BYOR: msync.glcode.id tidak menyimpan atau me-listing situs pihak ketiga. Tempel URL index.json repo komunitas (atau buka file .msync-src.json lokal) untuk mengaudit host yang diakses, status tanda tangan Ed25519, lalu pasang 1-klik ke MSync."
@@ -846,8 +847,9 @@ export function PluginBuilderPage({ lang }: Props) {
                 </div>
               </div>
             )}
-          </div>
-        )}
+            </div>
+          </TabsPanel>
+        </Tabs>
       </section>
 
       <section className="cards-3">

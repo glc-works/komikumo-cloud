@@ -90,7 +90,7 @@ export const I18N = {
     statRatings: "Rating",
     statComments: "Komentar",
     footerFork:
-      "Mihon Sync & MSync adalah ekosistem open-source independen oleh GLC Works. Privasi local-first dengan sinkronisasi milik pengguna sendiri.",
+      "Mihon Sync & MSync adalah proyek open-source independen oleh GLC Works. Kami tidak menyediakan, menghosting, maupun berafiliasi dengan repositori ekstensi pihak ketiga mana pun.",
     footerReader: "MSync Web Reader",
   },
   en: {
@@ -184,7 +184,7 @@ export const I18N = {
     statRatings: "Ratings",
     statComments: "Comments",
     footerFork:
-      "Mihon Sync is an independent open-source fork of Mihon maintained by GLC Works. This app and hub host zero chapters or copyrighted media.",
+      "Mihon Sync & MSync are independent open-source projects by GLC Works. We do not host third-party manga or endorse, provide, or affiliate with any external extension repositories.",
     footerReader: "MSync Web Reader (msync-app.glcode.id)",
   },
 } as const;

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { Rating, RatingItem } from "@ui-sdk/react/rating";
 
 export interface WorkSummary {
   workId: string;
@@ -538,16 +539,23 @@ export function CommunityDetail({
           ) : token ? (
             <form className="stack" onSubmit={onRateSubmit}>
               <div className="star-row">
-                {[1, 2, 3, 4, 5].map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    className={n <= stars ? "star-btn active" : "star-btn"}
-                    onClick={() => setStars(n)}
+                <Rating
+                  className="uisdk-rating"
+                  value={stars}
+                  max={5}
+                  previewOnHover
+                  onValueChange={(next) => {
+                    if (next != null) setStars(next);
+                  }}
+                >
+                  <RatingItem
+                    className={(s) =>
+                      s.fill > 0 || s.highlighted ? "star-btn active" : "star-btn"
+                    }
                   >
                     ★
-                  </button>
-                ))}
+                  </RatingItem>
+                </Rating>
                 <span className="meta">{stars} / 5</span>
               </div>
               <textarea

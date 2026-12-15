@@ -23,6 +23,7 @@ import { FaqPage } from "./components/FaqPage";
 import { ChangelogsPage } from "./components/ChangelogsPage";
 import { PluginBuilderPage } from "./components/PluginBuilderPage";
 import { CreatorsPage } from "./components/CreatorsPage";
+import { CommandPalette } from "./components/CommandPalette";
 import { parseSnapshotBytes, type SyncLibraryEntry } from "./lib/snapshot";
 import { parseRoute, routeToPath, type PageRoute } from "./lib/routing";
 import {
@@ -589,6 +590,14 @@ export function App() {
           </nav>
 
           <div className="header-actions">
+            <CommandPalette
+              lang={lang}
+              theme={theme}
+              works={sortedWorks}
+              onNavigate={(target, workId) => navigate(target, workId ?? null)}
+              onToggleTheme={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
+              onToggleLang={() => setLang((prev) => (prev === "id" ? "en" : "id"))}
+            />
             <button
               type="button"
               className="btn-ghost btn-sm"

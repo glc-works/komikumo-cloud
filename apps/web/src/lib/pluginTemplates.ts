@@ -49,7 +49,7 @@ export const PLUGIN_TEMPLATES: readonly PluginTemplateMeta[] = [
   },
   {
     key: "mangabox",
-    label: "MangaBox / Manganato",
+    label: "MangaBox",
     kind: "declarative_html",
     summaryId: "Layout HTML MangaBox dengan header Referer otomatis.",
     summaryEn: "MangaBox HTML layout with automatic Referer header.",
@@ -72,8 +72,8 @@ export const PLUGIN_TEMPLATES: readonly PluginTemplateMeta[] = [
     key: "foolslide",
     label: "FoolSlide",
     kind: "declarative_html",
-    summaryId: "Scanlator reader klasik FoolSlide (/directory & /latest).",
-    summaryEn: "Classic scanlator FoolSlide reader (/directory and /latest).",
+    summaryId: "Layout reader HTML klasik FoolSlide (/directory & /latest).",
+    summaryEn: "Classic FoolSlide HTML reader layout (/directory and /latest).",
   },
   {
     key: "fmreader",
