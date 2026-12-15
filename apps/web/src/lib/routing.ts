@@ -1,4 +1,4 @@
-export type PageRoute = "community" | "download" | "docs" | "faq" | "changelogs";
+export type PageRoute = "community" | "download" | "plugin-builder" | "docs" | "faq" | "changelogs";
 
 export interface ParsedRoute {
   page: PageRoute;
@@ -17,6 +17,9 @@ export function parseRoute(pathname: string, hash = ""): ParsedRoute {
 
   if (normalized === "/download" || normalized === "/download.html") {
     return { page: "download", workId: null, hash: cleanHash };
+  }
+  if (normalized === "/plugin-builder" || normalized === "/plugin-builder.html") {
+    return { page: "plugin-builder", workId: null, hash: cleanHash };
   }
   if (normalized === "/docs" || normalized === "/docs.html") {
     return { page: "docs", workId: null, hash: cleanHash };

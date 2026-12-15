@@ -5,6 +5,7 @@ import {
   MIHON_SYNC_REPO,
   MSYNC_ANDROID_EXPERIMENTAL_APK_URL,
   MSYNC_ANDROID_EXPERIMENTAL_RELEASE_URL,
+  MSYNC_ANDROID_EXPERIMENTAL_STORE_APK_URL,
   MSYNC_ANDROID_EXPERIMENTAL_TAG,
   MSYNC_REPO,
   OBTAINIUM_PRESET_URL,
@@ -164,24 +165,24 @@ export function DownloadPage({
             </p>
           </div>
           <span className="badge accent">
-            {isId ? "EKSPERIMENTAL · ~2 MB" : "EXPERIMENTAL · ~2 MB"}
+            {isId ? "FULL (KEIYOUSHI OPT-IN) · STORE (~2 MB)" : "FULL (KEIYOUSHI OPT-IN) · STORE (~2 MB)"}
           </span>
         </div>
 
         <div className="cards-2" style={{ marginTop: "14px" }}>
           <article className="dl-card featured">
             <span className="badge accent">
-              {isId ? "UI BARU · BEBAS CORS" : "NEW CASUAL UI · CORS-FREE"}
+              {isId ? "DIREKOMENDASIKAN · FULL APK" : "RECOMMENDED · FULL APK"}
             </span>
-            <h3>MSync Android Universal APK</h3>
+            <h3>MSync Android Full APK (Keiyoushi Opt-in)</h3>
             <p className="muted">
               {isId
-                ? "UI kasual ala Webtoon/Apple Books (sama dengan Web & Desktop), unduh chapter offline + antrean & notifikasi progres native, notifikasi chapter baru, keep-screen-on, mode imersif, tombol volume, cek update otomatis, dan bebas CORS."
-                : "Casual Webtoon/Apple Books UI (shared with Web & Desktop), offline chapter downloads with queue & native progress notifications, chapter alerts, keep-screen-on, immersive reader, volume keys, in-app update check, and zero CORS."}
+                ? "UI kasual ala Webtoon/Apple Books, rating & komentar chapter komunitas, unduh chapter offline + notifikasi progres native, PLUS dukungan opt-in ekstensi .apk Keiyoushi / Mihon (install privat 1-tap atau pakai ekstensi yang sudah terpasang di HP)."
+                : "Casual Webtoon/Apple Books UI, community ratings & chapter comments, offline chapter downloads with native progress notifications, PLUS opt-in Keiyoushi / Mihon .apk extension support (1-tap private install or reuse shared extensions on your phone)."}
             </p>
             <div className="dl-actions">
               <a className="btn-primary" href={MSYNC_ANDROID_EXPERIMENTAL_APK_URL}>
-                {isId ? "Unduh MSync Experimental APK" : "Download MSync Experimental APK"}
+                {isId ? "Unduh Full APK (Keiyoushi + Portable)" : "Download Full APK (Keiyoushi + Portable)"}
               </a>
               <a
                 className="btn-ghost"
@@ -204,17 +205,20 @@ export function DownloadPage({
 
           <article className="dl-card">
             <span className="badge teal">
-              {isId ? "PILIH YANG COCOK" : "WHICH ONE TO PICK?"}
+              {isId ? "CLEAN EDITION · ZERO APK LOADER" : "CLEAN EDITION · ZERO APK LOADER"}
             </span>
-            <h3>{isId ? "Mihon Sync vs MSync Experimental" : "Mihon Sync vs MSync Experimental"}</h3>
+            <h3>{isId ? "MSync Android Store Clean APK (~2 MB)" : "MSync Android Store Clean APK (~2 MB)"}</h3>
             <p className="muted">
               {isId
-                ? "Sudah familiar dengan Mihon atau butuh 100% ekstensi APK Mihon? Gunakan Mihon Sync (Stable) di atas. Ingin UI lebih simpel ala Webtoon yang identik dengan Web & Desktop tanpa bentrok? Coba MSync Experimental!"
-                : "Already familiar with Mihon or need 100% Mihon APK extensions? Use Mihon Sync (Stable) above. Want a simpler Webtoon-style UI identical to Web & Desktop without replacing Mihon Sync? Try MSync Experimental!"}
+                ? "Varian paling ringan khusus Portable Plugin (.msync-src.json) & CBZ offline tanpa QUERY_ALL_PACKAGES dan tanpa dynamic DEX loader — 100% ramah kebijakan Play Store / AppGallery."
+                : "Ultra-light build focused on Portable Plugins (.msync-src.json) & offline CBZ with zero QUERY_ALL_PACKAGES and zero dynamic DEX loader — 100% Play Store / AppGallery policy clean."}
             </p>
             <div className="dl-actions">
-              <a className="btn-secondary" href={WEB_READER_URL} target="_blank" rel="noopener noreferrer">
-                {isId ? "Lihat Pratinjau di Web ↗" : "Preview on Web ↗"}
+              <a className="btn-secondary" href={MSYNC_ANDROID_EXPERIMENTAL_STORE_APK_URL}>
+                {isId ? "Unduh Store Clean APK" : "Download Store Clean APK"}
+              </a>
+              <a className="btn-ghost" href={WEB_READER_URL} target="_blank" rel="noopener noreferrer">
+                {isId ? "Buka Web Reader ↗" : "Open Web Reader ↗"}
               </a>
             </div>
           </article>

@@ -18,6 +18,7 @@ import { DownloadPage } from "./components/DownloadPage";
 import { DocsPage } from "./components/DocsPage";
 import { FaqPage } from "./components/FaqPage";
 import { ChangelogsPage } from "./components/ChangelogsPage";
+import { PluginBuilderPage } from "./components/PluginBuilderPage";
 import { parseSnapshotBytes, type SyncLibraryEntry } from "./lib/snapshot";
 import { parseRoute, routeToPath, type PageRoute } from "./lib/routing";
 import {
@@ -442,6 +443,7 @@ export function App() {
               [
                 ["community", t.navCommunity],
                 ["download", t.navDownload],
+                ["plugin-builder", t.navPluginBuilder],
                 ["docs", t.navDocs],
                 ["faq", t.navFaq],
                 ["changelogs", t.navChangelogs],
@@ -805,6 +807,8 @@ export function App() {
             onNavigateDocs={() => navigate("docs")}
           />
         )}
+
+        {page === "plugin-builder" && <PluginBuilderPage lang={lang} />}
 
         {page === "docs" && (
           <DocsPage lang={lang} onNavigateDownload={() => navigate("download")} />
