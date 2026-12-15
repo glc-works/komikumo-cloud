@@ -42,7 +42,7 @@ jobs:
             exit 0
           fi
           printf '%s\n' "$CHANGED" | grep -qE '^(services/api|deploy)/' && echo "run_api=true" >> "$GITHUB_OUTPUT" || echo "run_api=false" >> "$GITHUB_OUTPUT"
-          printf '%s\n' "$CHANGED" | grep -q '^apps/web/' && echo "run_web=true" >> "$GITHUB_OUTPUT" || echo "run_web=false" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$CHANGED" | grep -qE '^(apps/web/|scripts/smoke-web-layout\.mjs)' && echo "run_web=true" >> "$GITHUB_OUTPUT" || echo "run_web=false" >> "$GITHUB_OUTPUT"
 
   api:
     name: Rust API (fmt, clippy & Postgres tests)
@@ -114,6 +114,9 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Mobile & desktop headless Chrome layout smoke test
+        working-directory: .
+        run: node scripts/smoke-web-layout.mjs --dir apps/web/dist
 
   ci:
     name: CI
