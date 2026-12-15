@@ -820,12 +820,18 @@ impl PgCatalogStore {
         let rows = sqlx::query(
             r#"
             WITH indexed_chapters AS (
-                SELECT chapter_number, volume_number, chapter_title, published_at_ms
+                SELECT
+                    ROUND(chapter_number::numeric, 3) AS ch_key,
+                    chapter_number,
+                    volume_number,
+                    chapter_title,
+                    published_at_ms
                 FROM work_chapters
                 WHERE work_id = $1
             ),
             comment_counts AS (
                 SELECT
+                    ROUND(chapter_number::numeric, 3) AS ch_key,
                     ROUND(chapter_number::numeric, 3)::float8 AS chapter_number,
                     COUNT(*)::bigint AS comment_count
                 FROM work_comments
@@ -843,7 +849,7 @@ impl PgCatalogStore {
                 COALESCE(cc.comment_count, 0)::bigint AS comment_count
             FROM indexed_chapters wc
             FULL OUTER JOIN comment_counts cc
-                ON ABS(wc.chapter_number - cc.chapter_number) < 0.0005
+                ON wc.ch_key = cc.ch_key
             ORDER BY COALESCE(wc.chapter_number, cc.chapter_number) DESC
             LIMIT 2000
             "#,
