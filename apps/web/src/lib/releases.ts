@@ -2,8 +2,9 @@ export const MIHON_SYNC_REPO = "glc-works/mihon-sync";
 export const MSYNC_REPO = "glc-works/msync";
 export const WEB_READER_URL = "https://msync-app.glcode.id/";
 export const OBTAINIUM_PRESET_URL = "https://msync.glcode.id/obtainium.json";
+export const OBTAINIUM_MSYNC_PRESET_URL = "https://msync.glcode.id/obtainium-msync.json";
 export const FALLBACK_TAG = "v0.21.3-sync.54";
-export const MSYNC_ANDROID_EXPERIMENTAL_TAG = "android-v0.4.1";
+export const MSYNC_ANDROID_EXPERIMENTAL_TAG = "android-v0.5.0";
 export const MSYNC_ANDROID_EXPERIMENTAL_APK_URL = `https://github.com/${MSYNC_REPO}/releases/download/${MSYNC_ANDROID_EXPERIMENTAL_TAG}/msync-${MSYNC_ANDROID_EXPERIMENTAL_TAG}.apk`;
 export const MSYNC_ANDROID_EXPERIMENTAL_RELEASE_URL = `https://github.com/${MSYNC_REPO}/releases/tag/${MSYNC_ANDROID_EXPERIMENTAL_TAG}`;
 

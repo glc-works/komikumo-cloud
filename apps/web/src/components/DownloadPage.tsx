@@ -176,12 +176,20 @@ export function DownloadPage({
             <h3>MSync Android Universal APK</h3>
             <p className="muted">
               {isId
-                ? "Tampilan kasual ala Webtoon/Apple Books yang sama persis dengan MSync Web & Desktop, bahasa ID/EN, pembaca vertikal dengan tap-to-hide, plugin portabel non-APK bebas CORS, dan hanya 2 izin (INTERNET & ACCESS_NETWORK_STATE)."
-                : "Casual Webtoon/Apple Books UI matching MSync Web & Desktop, bilingual ID/EN, tap-to-hide vertical reader, CORS-free portable non-APK plugins, and 2 permissions only (INTERNET & ACCESS_NETWORK_STATE)."}
+                ? "UI kasual ala Webtoon/Apple Books (sama dengan Web & Desktop), unduh chapter offline + antrean & notifikasi progres native, notifikasi chapter baru, keep-screen-on, mode imersif, tombol volume, cek update otomatis, dan bebas CORS."
+                : "Casual Webtoon/Apple Books UI (shared with Web & Desktop), offline chapter downloads with queue & native progress notifications, chapter alerts, keep-screen-on, immersive reader, volume keys, in-app update check, and zero CORS."}
             </p>
             <div className="dl-actions">
               <a className="btn-primary" href={MSYNC_ANDROID_EXPERIMENTAL_APK_URL}>
                 {isId ? "Unduh MSync Experimental APK" : "Download MSync Experimental APK"}
+              </a>
+              <a
+                className="btn-ghost"
+                href="/obtainium-msync.json"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Obtainium Preset ↗
               </a>
               <a
                 className="btn-ghost"

@@ -49,6 +49,11 @@ test("public contract files exist and contain valid JSON for App Links & Obtaini
   const obtainium = JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, "obtainium.json"), "utf8"));
   assert.equal(obtainium.id, "id.glcode.mihonsync");
 
+  const obtainiumMsync = JSON.parse(
+    fs.readFileSync(path.join(PUBLIC_DIR, "obtainium-msync.json"), "utf8"),
+  );
+  assert.equal(obtainiumMsync.id, "id.glcode.msync");
+
   assert.ok(fs.existsSync(path.join(PUBLIC_DIR, "oauth", "callback", "index.html")));
   assert.ok(fs.existsSync(path.join(PUBLIC_DIR, "_headers")));
   assert.ok(fs.existsSync(path.join(PUBLIC_DIR, "_redirects")));
