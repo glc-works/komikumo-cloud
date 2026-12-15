@@ -567,7 +567,7 @@ export function CreatorsPage({
         </div>
 
         {statusMsg && <div className="panel" style={{ borderColor: "var(--teal)" }}>{statusMsg}</div>}
-        {errorMsg && <div className="panel" style={{ borderColor: "var(--accent)", color: "var(--accent)" }}>{errorMsg}</div>}
+        {errorMsg && <div className="panel" style={{ borderColor: "var(--danger)", color: "var(--danger)" }}>{errorMsg}</div>}
 
         {loadingDetail || !detail ? (
           <section className="panel">
@@ -742,7 +742,7 @@ export function CreatorsPage({
       </section>
 
       {statusMsg && <div className="panel" style={{ borderColor: "var(--teal)" }}>{statusMsg}</div>}
-      {errorMsg && <div className="panel" style={{ borderColor: "var(--accent)", color: "var(--accent)" }}>{errorMsg}</div>}
+      {errorMsg && <div className="panel" style={{ borderColor: "var(--danger)", color: "var(--danger)" }}>{errorMsg}</div>}
 
       {subTab === "browse" ? (
         <section className="panel">
@@ -780,7 +780,7 @@ export function CreatorsPage({
                   ? "Jadilah komikus pertama yang menerbitkan karya orisinalmu di MSync Creators!"
                   : "Be the first creator to publish your original manga on MSync Creators!"}
               </p>
-              <button type="button" className="btn-primary" onClick={() => setSubTab("studio")}>
+              <button type="button" className="btn-primary" style={{ alignSelf: "center" }} onClick={() => setSubTab("studio")}>
                 + {isId ? "Buka Studio & Unggah Komik Pertama" : "Open Studio & Publish First Comic"}
               </button>
             </div>

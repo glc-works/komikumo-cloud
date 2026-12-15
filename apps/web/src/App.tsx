@@ -63,10 +63,7 @@ function readInitialTheme(): ThemeMode {
   } catch {
     // ignore storage restrictions
   }
-  if (typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches) {
-    return "dark";
-  }
-  return "light";
+  return "dark";
 }
 
 export function App() {
@@ -526,25 +523,25 @@ export function App() {
         {page === "community" && (
           <>
             <section className={heroCollapsed ? "hero-banner compact" : "hero-banner"}>
-              <div className="hero-top-row">
-                <p className="kicker">{t.heroKicker}</p>
-                <button
-                  type="button"
-                  className="link-inline"
-                  onClick={() => setHeroCollapsed((c) => !c)}
-                >
-                  {heroCollapsed ? t.heroToggleShow : t.heroToggleHide}
-                </button>
-              </div>
-
               {!heroCollapsed ? (
-                <div className="hero-grid">
-                  <div>
+                <>
+                  <div className="hero-top-row">
+                    <p className="kicker">{t.heroKicker}</p>
+                    <button
+                      type="button"
+                      className="link-inline"
+                      onClick={() => setHeroCollapsed(true)}
+                    >
+                      {t.heroToggleHide}
+                    </button>
+                  </div>
+
+                  <div className="hero-copy-stack">
                     <h1>{t.heroTitle}</h1>
                     <p className="hero-lead">{t.heroLead}</p>
                     <div className="hero-actions">
                       <a className="btn-primary btn-lg" href={primaryApk.browser_download_url}>
-                        {t.ctaDownloadApk} ({releaseFeed.tag_name})
+                        {t.ctaDownloadApk} · {releaseFeed.tag_name}
                       </a>
                       <a
                         className="btn-secondary btn-lg"
@@ -562,26 +559,93 @@ export function App() {
                         {t.ctaAllBuilds}
                       </button>
                     </div>
-                    <div className="trust-strip">
+                    <div className="hero-meta-line">
                       <span>{t.trustZeroServer}</span>
+                      <span className="hero-meta-dot">/</span>
                       <span>{t.trustDelta}</span>
+                      <span className="hero-meta-dot">/</span>
                       <span>{t.trustMihonExt}</span>
-                      <span>{t.trustVault}</span>
+                      <span className="hero-meta-dot">/</span>
                       <span>{t.trustNoChapters}</span>
                     </div>
                   </div>
 
-                  <div className="hero-visual">
-                    <img
-                      src="/assets/msync-flagship.webp"
-                      alt="Mihon Sync & MSync Desktop/Web Reader preview"
-                      className="hero-shot"
-                    />
+                  <div className="hero-stage">
+                    <div className="hero-stage-bar">
+                      <span className="hero-stage-dots" aria-hidden="true">
+                        <span />
+                        <span />
+                        <span />
+                      </span>
+                      <span>msync-app.glcode.id · Desktop, Android &amp; Web</span>
+                      <span>E2E · .mse2</span>
+                    </div>
+                    <div className="hero-stage-media">
+                      <img
+                        src="/assets/msync-flagship.webp"
+                        alt="MSync Desktop and Web Reader interface"
+                        className="hero-shot"
+                      />
+                      <div className="hero-phone-frame">
+                        <img
+                          src="/assets/msync-mobile.webp"
+                          alt="MSync Android mobile reader interface"
+                          className="hero-phone-shot"
+                        />
+                      </div>
+                    </div>
                   </div>
-                </div>
+
+                  <div className="spec-strip">
+                    <div className="spec-cell">
+                      <span className="spec-num">01</span>
+                      <h3>{t.spec01Title}</h3>
+                      <p>{t.spec01Desc}</p>
+                    </div>
+                    <div
+                      className="spec-cell clickable"
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => navigate("download")}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") navigate("download");
+                      }}
+                    >
+                      <span className="spec-num">02</span>
+                      <h3>{t.spec02Title} →</h3>
+                      <p>{t.spec02Desc}</p>
+                    </div>
+                    <div
+                      className="spec-cell clickable"
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => navigate("creators")}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") navigate("creators");
+                      }}
+                    >
+                      <span className="spec-num">03</span>
+                      <h3>{t.spec03Title} →</h3>
+                      <p>{t.spec03Desc}</p>
+                    </div>
+                    <div
+                      className="spec-cell clickable"
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => navigate("plugin-builder")}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") navigate("plugin-builder");
+                      }}
+                    >
+                      <span className="spec-num">04</span>
+                      <h3>{t.spec04Title} →</h3>
+                      <p>{t.spec04Desc}</p>
+                    </div>
+                  </div>
+                </>
               ) : (
                 <div className="hero-compact-bar">
-                  <strong>Mihon Sync {releaseFeed.tag_name}</strong>
+                  <strong>Mihon Sync · {releaseFeed.tag_name}</strong>
                   <div className="hero-actions">
                     <a className="btn-primary btn-sm" href={primaryApk.browser_download_url}>
                       {t.ctaDownloadApk}
@@ -594,6 +658,13 @@ export function App() {
                     >
                       {t.ctaWebReader}
                     </a>
+                    <button
+                      type="button"
+                      className="link-inline"
+                      onClick={() => setHeroCollapsed(false)}
+                    >
+                      {t.heroToggleShow}
+                    </button>
                   </div>
                 </div>
               )}

@@ -381,7 +381,7 @@ export function PluginBuilderPage({ lang }: Props) {
             </div>
 
             {!built.ok ? (
-              <p style={{ color: "var(--accent)", margin: 0 }}>{built.error}</p>
+              <p style={{ color: "var(--danger)", margin: 0 }}>{built.error}</p>
             ) : (
               <>
                 <div className="dl-actions" style={{ marginTop: 0 }}>
