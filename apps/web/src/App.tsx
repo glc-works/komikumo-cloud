@@ -120,8 +120,18 @@ export function App() {
 
   const [releaseChannel, setReleaseChannel] = useState<"stable" | "nightly">("stable");
   const [releaseFeed, setReleaseFeed] = useState<ReleaseFeed>(FALLBACK_STABLE_FEED);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const t = I18N[lang];
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setMobileNavOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileNavOpen]);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -140,6 +150,7 @@ export function App() {
       setPage(parsed.page);
       setRouteWorkId(parsed.workId);
       setCreatorSlug(parsed.creatorSlug ?? null);
+      setMobileNavOpen(false);
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
@@ -164,6 +175,7 @@ export function App() {
     setPage(nextPage);
     setRouteWorkId(nextWorkId);
     setCreatorSlug(nextCreatorSlug);
+    setMobileNavOpen(false);
     if (nextPage !== "community") {
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
@@ -564,6 +576,16 @@ export function App() {
 
   const primaryApk = useMemo(() => pickApkVariants(releaseFeed).arm64, [releaseFeed]);
 
+  const navItems = [
+    ["community", t.navCommunity],
+    ["creators", t.navCreators],
+    ["download", t.navDownload],
+    ["plugin-builder", t.navPluginBuilder],
+    ["docs", t.navDocs],
+    ["faq", t.navFaq],
+    ["changelogs", t.navChangelogs],
+  ] as const;
+
   return (
     <div className="site-root">
       <header className="site-header">
@@ -584,17 +606,7 @@ export function App() {
           </a>
 
           <nav className="main-nav" aria-label="Primary Navigation">
-            {(
-              [
-                ["community", t.navCommunity],
-                ["creators", t.navCreators],
-                ["download", t.navDownload],
-                ["plugin-builder", t.navPluginBuilder],
-                ["docs", t.navDocs],
-                ["faq", t.navFaq],
-                ["changelogs", t.navChangelogs],
-              ] as const
-            ).map(([key, label]) => (
+            {navItems.map(([key, label]) => (
               <a
                 key={key}
                 href={routeToPath(key)}
@@ -628,7 +640,7 @@ export function App() {
             />
             <button
               type="button"
-              className="btn-ghost btn-sm"
+              className="btn-ghost btn-sm header-desktop-util"
               onClick={() => setLang((prev) => (prev === "id" ? "en" : "id"))}
               title="Switch language"
             >
@@ -636,7 +648,7 @@ export function App() {
             </button>
             <button
               type="button"
-              className="btn-ghost btn-sm"
+              className="btn-ghost btn-sm header-desktop-util"
               onClick={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
               aria-label="Toggle theme"
             >
@@ -645,7 +657,7 @@ export function App() {
             {token ? (
               <button
                 type="button"
-                className="btn-ghost btn-sm"
+                className="btn-ghost btn-sm header-auth-btn"
                 onClick={() => {
                   clearSession();
                   setToken("");
@@ -656,14 +668,93 @@ export function App() {
             ) : isOidcConfigured() ? (
               <button
                 type="button"
-                className="btn-primary btn-sm"
+                className="btn-primary btn-sm header-auth-btn"
                 onClick={() => void startOidcLogin()}
               >
                 {t.signIn}
               </button>
             ) : null}
+            <button
+              type="button"
+              className="btn-ghost btn-sm mobile-menu-btn"
+              aria-label={mobileNavOpen ? "Tutup menu navigasi" : "Buka menu navigasi"}
+              aria-expanded={mobileNavOpen}
+              aria-controls="mobile-nav-drawer"
+              onClick={() => setMobileNavOpen((prev) => !prev)}
+            >
+              {mobileNavOpen ? (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                </svg>
+              ) : (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                  <line x1="4" y1="7" x2="20" y2="7" />
+                  <line x1="4" y1="12" x2="20" y2="12" />
+                  <line x1="4" y1="17" x2="20" y2="17" />
+                </svg>
+              )}
+            </button>
           </div>
         </div>
+
+        {mobileNavOpen && (
+          <>
+            <div
+              className="mobile-nav-backdrop"
+              aria-hidden="true"
+              onClick={() => setMobileNavOpen(false)}
+            />
+            <nav id="mobile-nav-drawer" className="mobile-nav-drawer" aria-label="Mobile Navigation">
+              <div className="mobile-nav-grid">
+                {navItems.map(([key, label]) => (
+                  <a
+                    key={key}
+                    href={routeToPath(key)}
+                    className={page === key ? "mobile-nav-link active" : "mobile-nav-link"}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigate(key);
+                    }}
+                  >
+                    {label}
+                  </a>
+                ))}
+                <a
+                  className="mobile-nav-link mobile-nav-reader"
+                  href={WEB_READER_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setMobileNavOpen(false)}
+                >
+                  {t.navWebReader}
+                </a>
+              </div>
+              <div className="mobile-nav-footer">
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  onClick={() => setLang((prev) => (prev === "id" ? "en" : "id"))}
+                >
+                  {lang === "id" ? "Bahasa: ID" : "Language: EN"}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  onClick={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
+                >
+                  {theme === "light"
+                    ? lang === "id"
+                      ? "☾ Mode Gelap"
+                      : "☾ Dark Mode"
+                    : lang === "id"
+                      ? "☀ Mode Terang"
+                      : "☀ Light Mode"}
+                </button>
+              </div>
+            </nav>
+          </>
+        )}
       </header>
 
       <div className="shell">

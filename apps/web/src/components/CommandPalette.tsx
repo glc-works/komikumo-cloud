@@ -85,7 +85,11 @@ export function CommandPalette({
         onClick={() => setOpen(true)}
         aria-label={isId ? "Buka pencarian cepat (Ctrl+K)" : "Open quick command (Cmd+K)"}
       >
-        <span>{isId ? "Cari…" : "Search…"}</span>
+        <svg className="cmd-trigger-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7.5" />
+          <line x1="20.5" y1="20.5" x2="16.4" y2="16.4" />
+        </svg>
+        <span className="cmd-trigger-label">{isId ? "Cari…" : "Search…"}</span>
         <kbd className="cmd-kbd">⌘K</kbd>
       </button>
 
