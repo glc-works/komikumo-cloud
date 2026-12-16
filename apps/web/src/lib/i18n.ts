@@ -40,7 +40,7 @@ export const I18N = {
     applyToken: "Pakai Token",
     searchPlaceholder: "Cari judul manga kanonik…",
     addTitle: "+ Resolve Judul",
-    worksHeading: "Judul Komunitas",
+    worksHeading: "Katalog Manga",
     sortRating: "Rating Tertinggi",
     sortDiscussed: "Paling Ramai",
     emptyWorks:
@@ -136,7 +136,7 @@ export const I18N = {
     applyToken: "Use Token",
     searchPlaceholder: "Search canonical manga titles…",
     addTitle: "+ Resolve Title",
-    worksHeading: "Community Works",
+    worksHeading: "Manga Catalog",
     sortRating: "Top Rated",
     sortDiscussed: "Most Discussed",
     emptyWorks:

@@ -24,6 +24,7 @@ import { ChangelogsPage } from "./components/ChangelogsPage";
 import { PluginBuilderPage } from "./components/PluginBuilderPage";
 import { CreatorsPage } from "./components/CreatorsPage";
 import { SupportPage } from "./components/SupportPage";
+import { WorkCover } from "./components/WorkCover";
 import { CommandPalette } from "./components/CommandPalette";
 import { parseSnapshotBytes, type SyncLibraryEntry } from "./lib/snapshot";
 import { parseRoute, routeToPath, type PageRoute } from "./lib/routing";
@@ -224,14 +225,24 @@ export function App() {
       .catch(() => {});
   };
 
+  const WORKS_PAGE_SIZE = 60;
+  const [hasMoreWorks, setHasMoreWorks] = useState(false);
+  const [loadingMoreWorks, setLoadingMoreWorks] = useState(false);
+
   const refreshWorks = (searchQuery = query, signal?: AbortSignal) => {
-    const url = searchQuery.trim()
-      ? `${API_BASE}/v1/works?q=${encodeURIComponent(searchQuery.trim())}`
-      : `${API_BASE}/v1/works`;
+    const params = new URLSearchParams();
+    params.set("limit", String(WORKS_PAGE_SIZE));
+    params.set("offset", "0");
+    if (searchQuery.trim()) {
+      params.set("q", searchQuery.trim());
+    }
+    const url = `${API_BASE}/v1/works?${params.toString()}`;
     return fetch(url, { headers: authHeaders, signal })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((data: { works: WorkSummary[] }) => {
-        setWorks(data.works);
+        const list = Array.isArray(data.works) ? data.works : [];
+        setWorks(list);
+        setHasMoreWorks(list.length >= WORKS_PAGE_SIZE);
         setApiOffline(false);
         setError(null);
       })
@@ -239,6 +250,37 @@ export function App() {
         if (err instanceof DOMException && err.name === "AbortError") return;
         setApiOffline(true);
       });
+  };
+
+  const loadMoreWorks = async () => {
+    if (loadingMoreWorks || !hasMoreWorks) return;
+    setLoadingMoreWorks(true);
+    try {
+      const params = new URLSearchParams();
+      params.set("limit", String(WORKS_PAGE_SIZE));
+      params.set("offset", String(works.length));
+      if (query.trim()) {
+        params.set("q", query.trim());
+      }
+      const resp = await fetch(`${API_BASE}/v1/works?${params.toString()}`, {
+        headers: authHeaders,
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = (await resp.json()) as { works: WorkSummary[] };
+      const incoming = Array.isArray(data.works) ? data.works : [];
+      const seen = new Set(works.map((w) => w.workId));
+      const fresh = incoming.filter((w) => !seen.has(w.workId));
+      if (fresh.length === 0) {
+        setHasMoreWorks(false);
+      } else {
+        setWorks((prev) => [...prev, ...fresh]);
+        setHasMoreWorks(incoming.length >= WORKS_PAGE_SIZE);
+      }
+    } catch {
+      setHasMoreWorks(false);
+    } finally {
+      setLoadingMoreWorks(false);
+    }
   };
 
   useEffect(() => {
@@ -1034,55 +1076,83 @@ export function App() {
                 <main className="grid">
                   <section className="panel">
                     <h2>
-                      {t.worksHeading} ({sortedWorks.length})
+                      {t.worksHeading} (
+                      {!query.trim() && !showingShowcase && stats?.workCount
+                        ? stats.workCount
+                        : sortedWorks.length}
+                      )
                     </h2>
+                    {!query.trim() &&
+                      !showingShowcase &&
+                      stats &&
+                      stats.workCount > sortedWorks.length && (
+                        <p className="muted" style={{ marginTop: -6, marginBottom: 10, fontSize: "0.82rem" }}>
+                          {lang === "id"
+                            ? `Menampilkan ${sortedWorks.length} dari ${stats.workCount} judul — ketik di kotak cari untuk mencari judul apa pun.`
+                            : `Showing ${sortedWorks.length} of ${stats.workCount} titles — use search to jump to any title.`}
+                        </p>
+                      )}
                     {sortedWorks.length === 0 ? (
                       <p className="muted">{t.emptyWorks}</p>
                     ) : (
-                      <ul className="work-list">
-                        {sortedWorks.map((w) => (
-                          <li
-                            key={w.workId}
-                            className={
-                              selected?.workId === w.workId ? "work-item active" : "work-item"
-                            }
-                            onClick={() => {
-                              setSelected(w);
-                              setChapterFilter("");
-                              navigate("community", w.workId);
-                            }}
-                          >
-                            <div className="work-row">
-                              {w.coverUrl && (
-                                <img
+                      <>
+                        <ul className="work-list">
+                          {sortedWorks.map((w) => (
+                            <li
+                              key={w.workId}
+                              className={
+                                selected?.workId === w.workId ? "work-item active" : "work-item"
+                              }
+                              onClick={() => {
+                                setSelected(w);
+                                setChapterFilter("");
+                                navigate("community", w.workId);
+                              }}
+                            >
+                              <div className="work-row">
+                                <WorkCover
                                   className="work-thumb"
-                                  src={
-                                    w.coverUrl.startsWith("/v1/")
-                                      ? `${API_BASE}${w.coverUrl}`
-                                      : w.coverUrl
-                                  }
-                                  alt=""
-                                  loading="lazy"
+                                  title={w.canonicalTitle}
+                                  coverUrl={w.coverUrl}
+                                  apiBase={API_BASE}
                                 />
-                              )}
-                              <div className="work-info">
-                                <strong>{w.canonicalTitle}</strong>
-                                {w.author && <span className="meta">{w.author}</span>}
-                                <span className="meta">
-                                  ★ {w.averageRating.toFixed(1)} ({w.ratingCount})
-                                  {w.latestChapter != null
-                                    ? ` · Ch. ${w.latestChapter}`
-                                    : w.chapterCount
-                                      ? ` · ${w.chapterCount} ch`
-                                      : ""}
-                                  {" · "}
-                                  {w.commentCount} {t.statComments.toLowerCase()}
-                                </span>
+                                <div className="work-info">
+                                  <strong>{w.canonicalTitle}</strong>
+                                  {w.author && <span className="meta">{w.author}</span>}
+                                  <span className="meta">
+                                    ★ {w.averageRating.toFixed(1)} ({w.ratingCount})
+                                    {w.latestChapter != null
+                                      ? ` · Ch. ${w.latestChapter}`
+                                      : w.chapterCount
+                                        ? ` · ${w.chapterCount} ch`
+                                        : ""}
+                                    {" · "}
+                                    {w.commentCount} {t.statComments.toLowerCase()}
+                                  </span>
+                                </div>
                               </div>
-                            </div>
-                          </li>
-                        ))}
-                      </ul>
+                            </li>
+                          ))}
+                        </ul>
+                        {!showingShowcase && hasMoreWorks && (
+                          <div style={{ marginTop: 12, textAlign: "center" }}>
+                            <button
+                              type="button"
+                              className="btn-ghost btn-sm"
+                              disabled={loadingMoreWorks}
+                              onClick={() => void loadMoreWorks()}
+                            >
+                              {loadingMoreWorks
+                                ? lang === "id"
+                                  ? "Memuat…"
+                                  : "Loading…"
+                                : lang === "id"
+                                  ? "Muat Lebih Banyak"
+                                  : "Load More Titles"}
+                            </button>
+                          </div>
+                        )}
+                      </>
                     )}
                   </section>
 

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Rating, RatingItem } from "@ui-sdk/react/rating";
+import { WorkCover } from "./WorkCover";
 
 export interface WorkSummary {
   workId: string;
@@ -154,14 +155,6 @@ function formatStatusLabel(status?: string | null): string {
   }
 }
 
-function resolveCoverSrc(coverUrl?: string | null, apiBase = ""): string | null {
-  if (!coverUrl) return null;
-  if (coverUrl.startsWith("/v1/")) {
-    return `${apiBase.replace(/\/+$/, "")}${coverUrl}`;
-  }
-  return coverUrl;
-}
-
 export function CommunityDetail({
   selected,
   token,
@@ -308,7 +301,6 @@ export function CommunityDetail({
     }
   };
 
-  const coverSrc = resolveCoverSrc(selected?.coverUrl, apiBase);
   const msyncSearchUrl = selected
     ? `${webReaderUrl.replace(/\/+$/, "")}/?q=${encodeURIComponent(selected.canonicalTitle)}`
     : webReaderUrl;
@@ -319,14 +311,13 @@ export function CommunityDetail({
       {selected ? (
         <>
           <div className="detail-hero">
-            {coverSrc && (
-              <img
-                className="detail-cover"
-                src={coverSrc}
-                alt={selected.canonicalTitle}
-                loading="lazy"
-              />
-            )}
+            <WorkCover
+              className="detail-cover"
+              title={selected.canonicalTitle}
+              coverUrl={selected.coverUrl}
+              apiBase={apiBase}
+              decorative={false}
+            />
             <div className="detail-hero-info">
               <h2>{selected.canonicalTitle}</h2>
               {selected.author && <p className="meta">{selected.author}</p>}

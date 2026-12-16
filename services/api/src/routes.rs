@@ -32,7 +32,7 @@ use crate::models::{
     WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::normalize_text;
-use crate::store::{CatalogBackend, DeleteCommentOutcome};
+use crate::store::{is_trusted_public_cover_url, CatalogBackend, DeleteCommentOutcome};
 
 const COMMENT_RATE_WINDOW: Duration = Duration::from_secs(60);
 const COMMENT_RATE_MAX_PER_WINDOW: usize = 5;
@@ -105,6 +105,8 @@ pub struct AppState {
 #[derive(Debug, Deserialize)]
 pub struct ListWorksQuery {
     pub q: Option<String>,
+    pub limit: Option<usize>,
+    pub offset: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -255,9 +257,16 @@ async fn list_works(
     Query(query): Query<ListWorksQuery>,
 ) -> Result<Json<WorkListResponse>, StatusCode> {
     let viewer = state.auth.authenticate(&headers).await;
+    let limit = query.limit.unwrap_or(60).clamp(1, 200);
+    let offset = query.offset.unwrap_or(0);
     let works = state
         .store
-        .list_works(query.q.as_deref(), viewer.as_ref().map(|v| v.sub.as_str()))
+        .list_works(
+            query.q.as_deref(),
+            viewer.as_ref().map(|v| v.sub.as_str()),
+            limit,
+            offset,
+        )
         .await
         .map_err(|err| {
             tracing::error!(error = %err, "list_works failed");
@@ -284,7 +293,11 @@ async fn resolve_work(
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
 
-    if state.enable_auto_enrich && (summary.synopsis.is_none() || summary.cover_url.is_none()) {
+    let needs_cover = summary
+        .cover_url
+        .as_deref()
+        .is_none_or(|u| !is_trusted_public_cover_url(u));
+    if state.enable_auto_enrich && (summary.synopsis.is_none() || needs_cover) {
         let store = Arc::clone(&state.store);
         let work_id = summary.work_id.clone();
         let title = summary.canonical_title.clone();
@@ -375,9 +388,13 @@ async fn contribute_works_batch(
             }
         }
 
+        let needs_cover = summary
+            .cover_url
+            .as_deref()
+            .is_none_or(|u| !is_trusted_public_cover_url(u));
         if state.enable_auto_enrich
             && auto_enrich_spawned < BATCH_CONTRIBUTE_MAX_AUTO_ENRICH
-            && (summary.synopsis.is_none() || summary.cover_url.is_none())
+            && (summary.synopsis.is_none() || needs_cover)
         {
             auto_enrich_spawned += 1;
             let store = Arc::clone(&state.store);
@@ -2161,5 +2178,122 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(over_resp.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn list_works_supports_limit_offset_and_cover_sanitization_and_upgrade() {
+        let state = test_state(OidcConfig::dev_only());
+        let store = Arc::clone(&state.store);
+        let app = build_router(state);
+
+        // 1. Blocked scanlator CDN cover is stripped on ingest; trusted AniList cover is kept.
+        let blocked_body = serde_json::json!({
+            "title": "Absolute Regression",
+            "fingerprint": { "normalizedTitle": "absolute regression" },
+            "coverUrl": "https://cdn.asurascans.com/asura-images/covers/absolute-regression.webp"
+        });
+        let r1 = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/works/resolve")
+                    .header("content-type", "application/json")
+                    .body(Body::from(blocked_body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r1.status(), StatusCode::OK);
+        let w1: WorkSummary =
+            serde_json::from_slice(&r1.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(w1.cover_url, None);
+
+        // 2. Non-blocked untrusted host is accepted initially, then upgraded by AniList enrichment.
+        let untrusted_body = serde_json::json!({
+            "title": "Omniscient Reader",
+            "fingerprint": { "normalizedTitle": "omniscient reader" },
+            "coverUrl": "https://example-scanlator.invalid/covers/orv.jpg"
+        });
+        let r2 = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/works/resolve")
+                    .header("content-type", "application/json")
+                    .body(Body::from(untrusted_body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r2.status(), StatusCode::OK);
+        let w2: WorkSummary =
+            serde_json::from_slice(&r2.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(
+            w2.cover_url.as_deref(),
+            Some("https://example-scanlator.invalid/covers/orv.jpg")
+        );
+
+        let upgraded = store
+            .enrich_work_metadata(
+                &w2.work_id,
+                crate::anilist::AnilistEnrichment {
+                    author: None,
+                    synopsis: None,
+                    status: None,
+                    release_year: None,
+                    cover_url: Some(
+                        "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx119257.jpg"
+                            .to_string(),
+                    ),
+                    tags: vec![],
+                    external_ids: Default::default(),
+                },
+                None,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            upgraded.cover_url.as_deref(),
+            Some("https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx119257.jpg")
+        );
+
+        // 3. Pagination with limit=1&offset=0 and limit=1&offset=1 returns 2 distinct works.
+        let p0_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/v1/works?limit=1&offset=0")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(p0_resp.status(), StatusCode::OK);
+        let p0: WorkListResponse =
+            serde_json::from_slice(&p0_resp.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(p0.works.len(), 1);
+
+        let p1_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/v1/works?limit=1&offset=1")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(p1_resp.status(), StatusCode::OK);
+        let p1: WorkListResponse =
+            serde_json::from_slice(&p1_resp.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(p1.works.len(), 1);
+        assert_ne!(p0.works[0].work_id, p1.works[0].work_id);
     }
 }

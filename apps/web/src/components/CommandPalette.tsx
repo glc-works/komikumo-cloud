@@ -185,7 +185,7 @@ export function CommandPalette({
                   <CommandSeparator className="cmd-sep" />
                   <CommandGroup className="cmd-group">
                     <CommandGroupLabel className="cmd-group-label">
-                      {isId ? "Judul Komunitas" : "Community Works"}
+                      {isId ? "Katalog Manga" : "Manga Catalog"}
                     </CommandGroupLabel>
                     {works.slice(0, 8).map((w) => (
                       <CommandItem

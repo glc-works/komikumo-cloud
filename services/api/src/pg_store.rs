@@ -10,10 +10,10 @@ use crate::models::{
 };
 use crate::normalize::normalize_text;
 use crate::store::{
-    sanitize_author, sanitize_chapter_number, sanitize_chapter_title, sanitize_cover_url,
-    sanitize_published_at, sanitize_release_year, sanitize_status, sanitize_synopsis,
-    sanitize_tags, DeleteCommentOutcome, AUTO_HIDE_REPORT_THRESHOLD, MAX_CHAPTER_SYNC_BATCH,
-    MAX_COMMENT_CHARS,
+    is_trusted_public_cover_url, sanitize_author, sanitize_chapter_number, sanitize_chapter_title,
+    sanitize_cover_url, sanitize_published_at, sanitize_release_year, sanitize_status,
+    sanitize_synopsis, sanitize_tags, DeleteCommentOutcome, AUTO_HIDE_REPORT_THRESHOLD,
+    MAX_CHAPTER_SYNC_BATCH, MAX_COMMENT_CHARS,
 };
 
 const MIGRATION_0001: &str = include_str!("../migrations/0001_initial_catalog_social.sql");
@@ -244,8 +244,12 @@ impl PgCatalogStore {
         &self,
         query: Option<&str>,
         viewer_sub: Option<&str>,
+        limit: usize,
+        offset: usize,
     ) -> Result<Vec<WorkSummary>, sqlx::Error> {
         let norm_q = query.map(normalize_text).filter(|q| !q.is_empty());
+        let limit_i64 = (limit.clamp(1, 200)) as i64;
+        let offset_i64 = offset as i64;
         let rows = if let Some(q) = norm_q {
             sqlx::query(
                 r#"
@@ -278,12 +282,14 @@ impl PgCatalogStore {
                        WHERE a.work_id = w.work_id AND a.normalized_alias LIKE '%' || $1 || '%'
                    )
                 GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id
-                ORDER BY similarity(w.normalized_title, $1) DESC, rating_count DESC
-                LIMIT 50
+                ORDER BY similarity(w.normalized_title, $1) DESC, rating_count DESC, w.work_id ASC
+                LIMIT $3 OFFSET $4
                 "#,
             )
             .bind(&q)
             .bind(viewer_sub)
+            .bind(limit_i64)
+            .bind(offset_i64)
             .fetch_all(&self.pool)
             .await?
         } else {
@@ -312,11 +318,13 @@ impl PgCatalogStore {
                 FROM canonical_works w
                 LEFT JOIN work_ratings r ON r.work_id = w.work_id
                 GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id
-                ORDER BY rating_count DESC, w.updated_at_ms DESC
-                LIMIT 50
+                ORDER BY rating_count DESC, w.updated_at_ms DESC, w.work_id ASC
+                LIMIT $2 OFFSET $3
                 "#,
             )
             .bind(viewer_sub)
+            .bind(limit_i64)
+            .bind(offset_i64)
             .fetch_all(&self.pool)
             .await?
         };
@@ -1032,14 +1040,14 @@ impl PgCatalogStore {
         enrichment: AnilistEnrichment,
         viewer_sub: Option<&str>,
     ) -> Result<Option<WorkSummary>, sqlx::Error> {
-        let exists: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM canonical_works WHERE work_id = $1)")
+        let existing: Option<(Option<String>,)> =
+            sqlx::query_as("SELECT cover_url FROM canonical_works WHERE work_id = $1")
                 .bind(work_id)
-                .fetch_one(&self.pool)
+                .fetch_optional(&self.pool)
                 .await?;
-        if !exists {
+        let Some((existing_cover,)) = existing else {
             return Ok(None);
-        }
+        };
 
         let author = sanitize_author(enrichment.author.as_deref());
         let norm_author = author
@@ -1049,7 +1057,14 @@ impl PgCatalogStore {
         let synopsis = sanitize_synopsis(enrichment.synopsis.as_deref());
         let status = sanitize_status(enrichment.status.as_deref());
         let year = sanitize_release_year(enrichment.release_year);
-        let cover = sanitize_cover_url(enrichment.cover_url.as_deref());
+        let upgrade_cover = if existing_cover
+            .as_deref()
+            .is_none_or(|u| !is_trusted_public_cover_url(u))
+        {
+            sanitize_cover_url(enrichment.cover_url.as_deref())
+        } else {
+            None
+        };
         let tags = sanitize_tags(Some(&enrichment.tags));
         let now = now_ms();
 
@@ -1061,7 +1076,7 @@ impl PgCatalogStore {
                 synopsis = COALESCE(synopsis, $4),
                 status = COALESCE(status, $5),
                 release_year = COALESCE(release_year, $6),
-                cover_url = COALESCE(cover_url, $7),
+                cover_url = COALESCE($7, cover_url),
                 mal_id = COALESCE(
                     mal_id,
                     CASE
@@ -1100,7 +1115,7 @@ impl PgCatalogStore {
         .bind(synopsis.as_deref())
         .bind(status.as_deref())
         .bind(year)
-        .bind(cover.as_deref())
+        .bind(upgrade_cover.as_deref())
         .bind(enrichment.external_ids.mal)
         .bind(enrichment.external_ids.anilist)
         .bind(&tags)
@@ -1376,7 +1391,7 @@ mod pg_tests {
 
         // Search via pg_trgm % operator
         let listed = store
-            .list_works(Some("Solo Leveling"), Some("user-sub-1"))
+            .list_works(Some("Solo Leveling"), Some("user-sub-1"), 50, 0)
             .await
             .expect("list works");
         assert!(listed

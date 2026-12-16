@@ -43,19 +43,61 @@ pub(crate) fn sanitize_release_year(raw: Option<i16>) -> Option<i16> {
     raw.filter(|&y| (1900..=2100).contains(&y))
 }
 
+const BLOCKED_COVER_HOST_SUFFIXES: &[&str] = &["asurascans.com", "asuracomic.net", "asuratoon.com"];
+
+const TRUSTED_COVER_HOST_SUFFIXES: &[&str] = &[
+    "s4.anilist.co",
+    "cdn.myanimelist.net",
+    "media.kitsu.app",
+    "media.kitsu.io",
+    "uploads.mangadex.org",
+    "msync-api.glcode.id",
+    "msync.glcode.id",
+];
+
+fn extract_https_host(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("https://")?;
+    let host_port = rest.split(['/', '?', '#']).next()?;
+    let host = host_port.split(':').next()?;
+    if host.is_empty() {
+        None
+    } else {
+        Some(host)
+    }
+}
+
+pub(crate) fn is_trusted_public_cover_url(url: &str) -> bool {
+    if url.starts_with("/assets/") || url.starts_with("/v1/creators/media/") {
+        return true;
+    }
+    let Some(host) = extract_https_host(url) else {
+        return false;
+    };
+    let lower = host.to_ascii_lowercase();
+    TRUSTED_COVER_HOST_SUFFIXES
+        .iter()
+        .any(|s| lower == *s || lower.ends_with(&format!(".{s}")))
+}
+
 pub(crate) fn sanitize_cover_url(raw: Option<&str>) -> Option<String> {
     let s = raw?.trim();
     if s.is_empty() || s.len() > 500 || s.chars().any(char::is_whitespace) {
         return None;
     }
-    if s.starts_with("https://")
-        || s.starts_with("/assets/")
-        || s.starts_with("/v1/creators/media/")
-    {
-        Some(s.to_string())
-    } else {
-        None
+    if s.starts_with("/assets/") || s.starts_with("/v1/creators/media/") {
+        return Some(s.to_string());
     }
+    if let Some(host) = extract_https_host(s) {
+        let lower = host.to_ascii_lowercase();
+        if BLOCKED_COVER_HOST_SUFFIXES
+            .iter()
+            .any(|b| lower == *b || lower.ends_with(&format!(".{b}")))
+        {
+            return None;
+        }
+        return Some(s.to_string());
+    }
+    None
 }
 
 pub(crate) fn sanitize_tags(raw: Option<&[String]>) -> Vec<String> {
@@ -302,7 +344,13 @@ impl CatalogStore {
         summary
     }
 
-    pub fn list_works(&self, query: Option<&str>, viewer_sub: Option<&str>) -> Vec<WorkSummary> {
+    pub fn list_works(
+        &self,
+        query: Option<&str>,
+        viewer_sub: Option<&str>,
+        limit: usize,
+        offset: usize,
+    ) -> Vec<WorkSummary> {
         let guard = self.works.read().expect("catalog lock");
         let norm_q = query.map(normalize_text).filter(|q| !q.is_empty());
         let mut results: Vec<(f64, WorkSummary)> = guard
@@ -331,8 +379,14 @@ impl CatalogStore {
             b.0.partial_cmp(&a.0)
                 .unwrap_or(std::cmp::Ordering::Equal)
                 .then_with(|| b.1.rating_count.cmp(&a.1.rating_count))
+                .then_with(|| a.1.work_id.cmp(&b.1.work_id))
         });
-        results.into_iter().take(50).map(|(_, s)| s).collect()
+        results
+            .into_iter()
+            .skip(offset)
+            .take(limit.clamp(1, 200))
+            .map(|(_, s)| s)
+            .collect()
     }
 
     pub fn get_work(&self, work_id: &str, viewer_sub: Option<&str>) -> Option<WorkSummary> {
@@ -703,8 +757,14 @@ impl CatalogStore {
         if record.release_year.is_none() {
             record.release_year = sanitize_release_year(enrichment.release_year);
         }
-        if record.cover_url.is_none() {
-            record.cover_url = sanitize_cover_url(enrichment.cover_url.as_deref());
+        if record
+            .cover_url
+            .as_deref()
+            .is_none_or(|u| !is_trusted_public_cover_url(u))
+        {
+            if let Some(clean_cover) = sanitize_cover_url(enrichment.cover_url.as_deref()) {
+                record.cover_url = Some(clean_cover);
+            }
         }
         if record.tags.is_empty() {
             let clean = sanitize_tags(Some(&enrichment.tags));
@@ -761,10 +821,12 @@ impl CatalogBackend {
         &self,
         query: Option<&str>,
         viewer_sub: Option<&str>,
+        limit: usize,
+        offset: usize,
     ) -> Result<Vec<WorkSummary>, sqlx::Error> {
         match self {
-            Self::Memory(s) => Ok(s.list_works(query, viewer_sub)),
-            Self::Postgres(pg) => pg.list_works(query, viewer_sub).await,
+            Self::Memory(s) => Ok(s.list_works(query, viewer_sub, limit, offset)),
+            Self::Postgres(pg) => pg.list_works(query, viewer_sub, limit, offset).await,
         }
     }
 
