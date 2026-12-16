@@ -3,16 +3,19 @@ use uuid::Uuid;
 
 use crate::anilist::AnilistEnrichment;
 use crate::models::{
-    CatalogStatsResponse, ChapterCommentCount, ChapterMetadataInput, CommentRecord, CommentSort,
-    CommentVoteResponse, PostCommentRequest, RateRequest, ReportCommentResponse, ReviewRecord,
-    SyncChaptersResponse, UpdateWorkMetadataRequest, WireExternalIds, WorkChapterMetadata,
-    WorkResolveRequest, WorkSummary,
+    CatalogCheckItem, CatalogCheckResult, CatalogStatsResponse, ChapterCommentCount,
+    ChapterMetadataInput, CommentRecord, CommentSort, CommentVoteResponse, OfficialLinkRecord,
+    PostCommentRequest, RateRequest, ReportCommentResponse, ReviewRecord, SourceAvailabilityRecord,
+    SourceAvailabilitySignal, SyncChaptersResponse, TrackerListingRecord,
+    UpdateWorkMetadataRequest, WireExternalIds, WorkAliasRecord, WorkChapterMetadata,
+    WorkMetadataDetailsResponse, WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::normalize_text;
 use crate::store::{
-    is_self_hosted_cover_url, sanitize_author, sanitize_chapter_number, sanitize_chapter_title,
-    sanitize_cover_url, sanitize_published_at, sanitize_release_year, sanitize_status,
-    sanitize_synopsis, sanitize_tags, should_upgrade_cover, DeleteCommentOutcome,
+    is_self_hosted_cover_url, sanitize_alias_record, sanitize_author, sanitize_chapter_number,
+    sanitize_chapter_title, sanitize_cover_url, sanitize_official_link, sanitize_published_at,
+    sanitize_release_year, sanitize_source_signal, sanitize_status, sanitize_synopsis,
+    sanitize_tags, sanitize_tracker_listing, should_upgrade_cover, DeleteCommentOutcome,
     AUTO_HIDE_REPORT_THRESHOLD, MAX_CHAPTER_SYNC_BATCH, MAX_COMMENT_CHARS,
 };
 
@@ -21,6 +24,7 @@ const MIGRATION_0002: &str = include_str!("../migrations/0002_social_votes_moder
 const MIGRATION_0003: &str = include_str!("../migrations/0003_creators_publishing.sql");
 const MIGRATION_0004: &str = include_str!("../migrations/0004_work_metadata_chapters.sql");
 const MIGRATION_0005: &str = include_str!("../migrations/0005_creator_follows_support.sql");
+const MIGRATION_0006: &str = include_str!("../migrations/0006_work_aliases_trackers_sources.sql");
 
 #[derive(Clone)]
 pub struct PgCatalogStore {
@@ -35,6 +39,7 @@ impl PgCatalogStore {
         sqlx::raw_sql(MIGRATION_0003).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0004).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0005).execute(&pool).await?;
+        sqlx::raw_sql(MIGRATION_0006).execute(&pool).await?;
         Ok(Self { pool })
     }
 
@@ -1117,7 +1122,383 @@ impl PgCatalogStore {
         .execute(&self.pool)
         .await?;
 
+        for raw_alias in &enrichment.aliases {
+            if let Some((norm, title, kind)) = sanitize_alias_record(raw_alias) {
+                let _ = sqlx::query(
+                    r#"
+                    INSERT INTO work_aliases (work_id, normalized_alias, raw_title, source_kind)
+                    VALUES ($1, $2, $3, $4)
+                    ON CONFLICT (work_id, normalized_alias)
+                    DO UPDATE SET
+                        source_kind = CASE
+                            WHEN work_aliases.source_kind = 'community' THEN EXCLUDED.source_kind
+                            ELSE work_aliases.source_kind
+                        END
+                    "#,
+                )
+                .bind(work_id)
+                .bind(&norm)
+                .bind(&title)
+                .bind(&kind)
+                .execute(&self.pool)
+                .await;
+            }
+        }
+
+        for raw_listing in &enrichment.tracker_listings {
+            if let Some(listing) = sanitize_tracker_listing(raw_listing) {
+                let _ = sqlx::query(
+                    r#"
+                    INSERT INTO work_tracker_listings (work_id, tracker, remote_id, listed_title, url, updated_at_ms)
+                    VALUES ($1, $2, $3, $4, $5, $6)
+                    ON CONFLICT (work_id, tracker)
+                    DO UPDATE SET
+                        remote_id = EXCLUDED.remote_id,
+                        listed_title = CASE
+                            WHEN EXCLUDED.listed_title <> '' THEN EXCLUDED.listed_title
+                            ELSE work_tracker_listings.listed_title
+                        END,
+                        url = COALESCE(EXCLUDED.url, work_tracker_listings.url),
+                        updated_at_ms = EXCLUDED.updated_at_ms
+                    "#,
+                )
+                .bind(work_id)
+                .bind(&listing.tracker)
+                .bind(&listing.remote_id)
+                .bind(&listing.listed_title)
+                .bind(listing.url.as_deref())
+                .bind(now)
+                .execute(&self.pool)
+                .await;
+            }
+        }
+
+        for raw_link in &enrichment.official_links {
+            if let Some(link) = sanitize_official_link(raw_link) {
+                let _ = sqlx::query(
+                    r#"
+                    INSERT INTO work_official_links (work_id, site, url, lang, updated_at_ms)
+                    VALUES ($1, $2, $3, $4, $5)
+                    ON CONFLICT (work_id, url)
+                    DO UPDATE SET
+                        site = EXCLUDED.site,
+                        lang = COALESCE(EXCLUDED.lang, work_official_links.lang),
+                        updated_at_ms = EXCLUDED.updated_at_ms
+                    "#,
+                )
+                .bind(work_id)
+                .bind(&link.site)
+                .bind(&link.url)
+                .bind(link.lang.as_deref())
+                .bind(now)
+                .execute(&self.pool)
+                .await;
+            }
+        }
+
         self.get_work(work_id, viewer_sub).await
+    }
+
+    pub async fn record_tracker_and_source_signals(
+        &self,
+        work_id: &str,
+        tracker_listings: &[TrackerListingRecord],
+        source_signals: &[SourceAvailabilitySignal],
+    ) -> Result<(), sqlx::Error> {
+        let now = now_ms();
+        for raw_listing in tracker_listings.iter().take(8) {
+            if let Some(listing) = sanitize_tracker_listing(raw_listing) {
+                let _ = sqlx::query(
+                    r#"
+                    INSERT INTO work_tracker_listings (work_id, tracker, remote_id, listed_title, url, updated_at_ms)
+                    VALUES ($1, $2, $3, $4, $5, $6)
+                    ON CONFLICT (work_id, tracker)
+                    DO UPDATE SET
+                        listed_title = CASE
+                            WHEN work_tracker_listings.listed_title = '' AND EXCLUDED.listed_title <> '' THEN EXCLUDED.listed_title
+                            ELSE work_tracker_listings.listed_title
+                        END,
+                        url = COALESCE(work_tracker_listings.url, EXCLUDED.url),
+                        updated_at_ms = EXCLUDED.updated_at_ms
+                    "#,
+                )
+                .bind(work_id)
+                .bind(&listing.tracker)
+                .bind(&listing.remote_id)
+                .bind(&listing.listed_title)
+                .bind(listing.url.as_deref())
+                .bind(now)
+                .execute(&self.pool)
+                .await;
+
+                if !listing.listed_title.is_empty() {
+                    let alias_in = WorkAliasRecord {
+                        title: listing.listed_title.clone(),
+                        kind: listing.tracker.clone(),
+                    };
+                    if let Some((norm, title, kind)) = sanitize_alias_record(&alias_in) {
+                        let _ = sqlx::query(
+                            r#"
+                            INSERT INTO work_aliases (work_id, normalized_alias, raw_title, source_kind)
+                            VALUES ($1, $2, $3, $4)
+                            ON CONFLICT (work_id, normalized_alias) DO NOTHING
+                            "#,
+                        )
+                        .bind(work_id)
+                        .bind(&norm)
+                        .bind(&title)
+                        .bind(&kind)
+                        .execute(&self.pool)
+                        .await;
+                    }
+                }
+            }
+        }
+
+        for raw_sig in source_signals.iter().take(12) {
+            if let Some((source_key, lang, latest_chapter)) = sanitize_source_signal(raw_sig) {
+                let _ = sqlx::query(
+                    r#"
+                    INSERT INTO work_source_availability (work_id, source_key, lang, latest_chapter, report_count, updated_at_ms)
+                    VALUES ($1, $2, $3, $4, 1, $5)
+                    ON CONFLICT (work_id, source_key)
+                    DO UPDATE SET
+                        lang = CASE
+                            WHEN EXCLUDED.lang <> 'unknown' THEN EXCLUDED.lang
+                            ELSE work_source_availability.lang
+                        END,
+                        latest_chapter = CASE
+                            WHEN work_source_availability.latest_chapter IS NULL THEN EXCLUDED.latest_chapter
+                            WHEN EXCLUDED.latest_chapter IS NULL THEN work_source_availability.latest_chapter
+                            ELSE GREATEST(work_source_availability.latest_chapter, EXCLUDED.latest_chapter)
+                        END,
+                        report_count = work_source_availability.report_count + 1,
+                        updated_at_ms = EXCLUDED.updated_at_ms
+                    "#,
+                )
+                .bind(work_id)
+                .bind(&source_key)
+                .bind(&lang)
+                .bind(latest_chapter)
+                .bind(now)
+                .execute(&self.pool)
+                .await;
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn catalog_check(
+        &self,
+        items: &[CatalogCheckItem],
+        viewer_sub: Option<&str>,
+    ) -> Result<Vec<CatalogCheckResult>, sqlx::Error> {
+        let mut results = Vec::with_capacity(items.len());
+        for item in items {
+            let norm_title = normalize_text(&item.normalized_title);
+            let norm_author = item
+                .normalized_author
+                .as_deref()
+                .map(normalize_text)
+                .filter(|s| !s.is_empty());
+            let incoming = item.external_ids.clone().unwrap_or_default();
+
+            let matched_by_id: Option<String> = if !incoming.is_empty() {
+                sqlx::query_scalar(
+                    r#"
+                    SELECT work_id FROM canonical_works
+                    WHERE ($1::BIGINT IS NOT NULL AND mal_id = $1)
+                       OR ($2::BIGINT IS NOT NULL AND anilist_id = $2)
+                       OR ($3::BIGINT IS NOT NULL AND kitsu_id = $3)
+                       OR ($4::TEXT IS NOT NULL AND mangadex_id = $4)
+                       OR ($5::TEXT IS NOT NULL AND mangaupdates_id = $5)
+                    LIMIT 1
+                    "#,
+                )
+                .bind(incoming.mal)
+                .bind(incoming.anilist)
+                .bind(incoming.kitsu)
+                .bind(incoming.mangadex.as_deref())
+                .bind(incoming.mangaupdates.as_deref())
+                .fetch_optional(&self.pool)
+                .await?
+            } else {
+                None
+            };
+
+            let matched_by_exact = if matched_by_id.is_some() || norm_title.is_empty() {
+                matched_by_id
+            } else {
+                sqlx::query_scalar(
+                    r#"
+                    SELECT work_id FROM canonical_works WHERE normalized_title = $1
+                    UNION
+                    SELECT work_id FROM work_aliases WHERE normalized_alias = $1
+                    LIMIT 1
+                    "#,
+                )
+                .bind(&norm_title)
+                .fetch_optional(&self.pool)
+                .await?
+            };
+
+            let matched_id = if matched_by_exact.is_some() || norm_title.is_empty() {
+                matched_by_exact
+            } else {
+                sqlx::query_scalar(
+                    r#"
+                    SELECT work_id
+                    FROM canonical_works
+                    WHERE normalized_title % $1
+                      AND similarity(normalized_title, $1) >= CASE
+                        WHEN $2::TEXT IS NOT NULL AND normalized_author = $2 THEN 0.72
+                        ELSE 0.84
+                    END
+                    ORDER BY similarity(normalized_title, $1) DESC
+                    LIMIT 1
+                    "#,
+                )
+                .bind(&norm_title)
+                .bind(norm_author.as_deref())
+                .fetch_optional(&self.pool)
+                .await?
+            };
+
+            if let Some(work_id) = matched_id {
+                if let Some(summary) = self.get_work(&work_id, viewer_sub).await? {
+                    let aliases: Vec<String> = sqlx::query_scalar(
+                        "SELECT raw_title FROM work_aliases WHERE work_id = $1 ORDER BY id ASC LIMIT 16",
+                    )
+                    .bind(&work_id)
+                    .fetch_all(&self.pool)
+                    .await
+                    .unwrap_or_default();
+                    let needs_metadata = summary.synopsis.is_none()
+                        || summary.author.is_none()
+                        || summary.cover_url.is_none();
+                    let needs_chapters = crate::store::compute_needs_chapters(
+                        item.local_max_chapter,
+                        item.local_chapter_count,
+                        summary.latest_chapter,
+                        summary.chapter_count,
+                    );
+                    results.push(CatalogCheckResult {
+                        key: item.key.clone(),
+                        exists: true,
+                        needs_metadata,
+                        needs_chapters,
+                        server_latest_chapter: summary.latest_chapter,
+                        server_chapter_count: summary.chapter_count,
+                        aliases,
+                        work: Some(summary),
+                    });
+                    continue;
+                }
+            }
+
+            let needs_chapters =
+                item.local_max_chapter.is_some() || item.local_chapter_count.unwrap_or(0) > 0;
+            results.push(CatalogCheckResult {
+                key: item.key.clone(),
+                exists: false,
+                needs_metadata: true,
+                needs_chapters,
+                server_latest_chapter: None,
+                server_chapter_count: 0,
+                aliases: Vec::new(),
+                work: None,
+            });
+        }
+        Ok(results)
+    }
+
+    pub async fn get_work_details(
+        &self,
+        work_id: &str,
+    ) -> Result<Option<WorkMetadataDetailsResponse>, sqlx::Error> {
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM canonical_works WHERE work_id = $1)")
+                .bind(work_id)
+                .fetch_one(&self.pool)
+                .await?;
+        if !exists {
+            return Ok(None);
+        }
+
+        let alias_rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT raw_title, source_kind FROM work_aliases WHERE work_id = $1 ORDER BY id ASC LIMIT 32",
+        )
+        .bind(work_id)
+        .fetch_all(&self.pool)
+        .await?;
+        let aliases = alias_rows
+            .into_iter()
+            .map(|(title, kind)| WorkAliasRecord { title, kind })
+            .collect();
+
+        let tracker_rows: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
+            "SELECT tracker, remote_id, listed_title, url FROM work_tracker_listings WHERE work_id = $1 ORDER BY tracker ASC",
+        )
+        .bind(work_id)
+        .fetch_all(&self.pool)
+        .await?;
+        let tracker_listings = tracker_rows
+            .into_iter()
+            .map(
+                |(tracker, remote_id, listed_title, url)| TrackerListingRecord {
+                    tracker,
+                    remote_id,
+                    listed_title,
+                    url,
+                },
+            )
+            .collect();
+
+        let link_rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+            "SELECT site, url, lang FROM work_official_links WHERE work_id = $1 ORDER BY site ASC LIMIT 24",
+        )
+        .bind(work_id)
+        .fetch_all(&self.pool)
+        .await?;
+        let official_links = link_rows
+            .into_iter()
+            .map(|(site, url, lang)| OfficialLinkRecord { site, url, lang })
+            .collect();
+
+        let source_rows: Vec<(String, String, Option<f64>, i64, i64)> = sqlx::query_as(
+            r#"
+            SELECT source_key, lang, latest_chapter, report_count, updated_at_ms
+            FROM work_source_availability
+            WHERE work_id = $1
+            ORDER BY report_count DESC, latest_chapter DESC NULLS LAST
+            LIMIT 32
+            "#,
+        )
+        .bind(work_id)
+        .fetch_all(&self.pool)
+        .await?;
+        let source_availability = source_rows
+            .into_iter()
+            .map(
+                |(source_key, lang, latest_chapter, report_count, updated_at_ms)| {
+                    SourceAvailabilityRecord {
+                        source_key,
+                        lang,
+                        latest_chapter,
+                        report_count: report_count.max(0) as usize,
+                        updated_at_ms,
+                    }
+                },
+            )
+            .collect();
+
+        Ok(Some(WorkMetadataDetailsResponse {
+            work_id: work_id.to_string(),
+            aliases,
+            tracker_listings,
+            official_links,
+            source_availability,
+        }))
     }
 
     pub async fn list_works_needing_cover_mirror(
@@ -1126,15 +1507,18 @@ impl PgCatalogStore {
     ) -> Result<Vec<(String, String, Option<String>)>, sqlx::Error> {
         let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
             r#"
-            SELECT work_id, canonical_title, cover_url
-            FROM canonical_works
-            WHERE cover_url IS NULL
+            SELECT w.work_id, w.canonical_title, w.cover_url
+            FROM canonical_works w
+            WHERE w.cover_url IS NULL
                OR (
-                   cover_url NOT LIKE '/v1/media/covers/%'
-                   AND cover_url NOT LIKE '/v1/creators/media/%'
-                   AND cover_url NOT LIKE '/assets/%'
+                   w.cover_url NOT LIKE '/v1/media/covers/%'
+                   AND w.cover_url NOT LIKE '/v1/creators/media/%'
+                   AND w.cover_url NOT LIKE '/assets/%'
                )
-            ORDER BY updated_at_ms DESC, work_id ASC
+               OR NOT EXISTS (
+                   SELECT 1 FROM work_tracker_listings tl WHERE tl.work_id = w.work_id
+               )
+            ORDER BY w.updated_at_ms DESC, w.work_id ASC
             LIMIT $1
             "#,
         )
@@ -1315,6 +1699,9 @@ mod pg_tests {
                         mal: Some(121496),
                         ..Default::default()
                     },
+                    aliases: vec![],
+                    tracker_listings: vec![],
+                    official_links: vec![],
                 },
                 None,
             )

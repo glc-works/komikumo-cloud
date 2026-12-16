@@ -28,6 +28,31 @@ export interface WorkChapterMetadata {
   commentCount: number;
 }
 
+export interface WorkAliasRecord {
+  title: string;
+  kind?: string;
+}
+
+export interface TrackerListingRecord {
+  tracker: string;
+  remoteId: string;
+  listedTitle: string;
+  url?: string | null;
+}
+
+export interface OfficialLinkRecord {
+  site: string;
+  url: string;
+  lang?: string | null;
+}
+
+export interface WorkMetadataDetails {
+  workId: string;
+  aliases: WorkAliasRecord[];
+  trackerListings: TrackerListingRecord[];
+  officialLinks: OfficialLinkRecord[];
+}
+
 export interface ReviewRecord {
   workId: string;
   authorHandle: string;
@@ -62,6 +87,7 @@ export interface AddChapterInput {
 
 interface CommunityDetailProps {
   selected: WorkSummary | null;
+  details?: WorkMetadataDetails | null;
   token: string;
   isPreviewMode: boolean;
   webReaderUrl: string;
@@ -116,6 +142,9 @@ interface CommunityDetailProps {
     saveMetadataBtn: string;
     synopsisPlaceholder: string;
     openInMsyncBtn: string;
+    aliasesHeading: string;
+    trackersHeading: string;
+    officialLinksHeading: string;
     clearChapterFilter: string;
     chapterFilterPlaceholder: string;
     commentPlaceholder: string;
@@ -155,8 +184,44 @@ function formatStatusLabel(status?: string | null): string {
   }
 }
 
+function formatTrackerLabel(tracker: string): string {
+  switch (tracker.toLowerCase()) {
+    case "anilist":
+      return "AniList";
+    case "mal":
+      return "MyAnimeList";
+    case "kitsu":
+      return "Kitsu";
+    case "mangadex":
+      return "MangaDex";
+    case "mangaupdates":
+      return "MangaUpdates";
+    default:
+      return tracker;
+  }
+}
+
+function defaultTrackerUrl(tracker: string, remoteId: string): string | null {
+  const id = encodeURIComponent(remoteId);
+  switch (tracker.toLowerCase()) {
+    case "anilist":
+      return `https://anilist.co/manga/${id}`;
+    case "mal":
+      return `https://myanimelist.net/manga/${id}`;
+    case "kitsu":
+      return `https://kitsu.app/manga/${id}`;
+    case "mangadex":
+      return `https://mangadex.org/title/${id}`;
+    case "mangaupdates":
+      return `https://www.mangaupdates.com/series/${id}`;
+    default:
+      return null;
+  }
+}
+
 export function CommunityDetail({
   selected,
+  details,
   token,
   isPreviewMode,
   webReaderUrl,
@@ -204,17 +269,43 @@ export function CommunityDetail({
   const [metaTags, setMetaTags] = useState("");
   const [savingMeta, setSavingMeta] = useState(false);
   const [enriching, setEnriching] = useState(false);
+  const [showAllAliases, setShowAllAliases] = useState(false);
 
   useEffect(() => {
     setChapterQuery("");
     setShowAddChapter(false);
     setShowEditMeta(false);
+    setShowAllAliases(false);
     setMetaAuthor(selected?.author || "");
     setMetaStatus(selected?.status || "");
     setMetaYear(selected?.releaseYear ? String(selected.releaseYear) : "");
     setMetaSynopsis(selected?.synopsis || "");
     setMetaTags((selected?.tags || []).join(", "));
   }, [selected?.workId]);
+
+  const distinctAliases = useMemo(() => {
+    if (!details || !selected || details.workId !== selected.workId) return [];
+    const seen = new Set<string>([selected.canonicalTitle.trim().toLowerCase()]);
+    const out: WorkAliasRecord[] = [];
+    for (const alias of details.aliases || []) {
+      const clean = alias.title.trim();
+      const key = clean.toLowerCase();
+      if (!clean || seen.has(key)) continue;
+      seen.add(key);
+      out.push({ title: clean, kind: alias.kind });
+    }
+    return out;
+  }, [details, selected]);
+
+  const trackerListings = useMemo(() => {
+    if (!details || !selected || details.workId !== selected.workId) return [];
+    return details.trackerListings || [];
+  }, [details, selected]);
+
+  const officialLinks = useMemo(() => {
+    if (!details || !selected || details.workId !== selected.workId) return [];
+    return details.officialLinks || [];
+  }, [details, selected]);
 
   const filteredChapters = useMemo(() => {
     const q = chapterQuery.trim().toLowerCase();
@@ -369,6 +460,92 @@ export function CommunityDetail({
           </div>
 
           {selected.synopsis && <p className="detail-synopsis">{selected.synopsis}</p>}
+
+          {(distinctAliases.length > 0 || trackerListings.length > 0 || officialLinks.length > 0) && (
+            <div className="detail-meta-grid">
+              {distinctAliases.length > 0 && (
+                <div className="detail-meta-block">
+                  <span className="detail-meta-label">{labels.aliasesHeading}</span>
+                  <div className="alias-list">
+                    {(showAllAliases ? distinctAliases : distinctAliases.slice(0, 8)).map((a) => (
+                      <span key={a.title} className="alias-chip">
+                        {a.title}
+                      </span>
+                    ))}
+                    {distinctAliases.length > 8 && (
+                      <button
+                        type="button"
+                        className="chip"
+                        onClick={() => setShowAllAliases((v) => !v)}
+                      >
+                        {showAllAliases ? "−" : `+${distinctAliases.length - 8}`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {trackerListings.length > 0 && (
+                <div className="detail-meta-block">
+                  <span className="detail-meta-label">{labels.trackersHeading}</span>
+                  <div className="tracker-list">
+                    {trackerListings.map((tr) => {
+                      const href = tr.url || defaultTrackerUrl(tr.tracker, tr.remoteId);
+                      const showTitle =
+                        tr.listedTitle &&
+                        tr.listedTitle.trim().toLowerCase() !==
+                          selected.canonicalTitle.trim().toLowerCase();
+                      const inner = (
+                        <>
+                          <span className="tracker-badge-name">
+                            {formatTrackerLabel(tr.tracker)}
+                          </span>
+                          <span className="tracker-badge-title">
+                            {showTitle ? tr.listedTitle : `#${tr.remoteId}`}
+                          </span>
+                        </>
+                      );
+                      return href ? (
+                        <a
+                          key={`${tr.tracker}:${tr.remoteId}`}
+                          className="tracker-badge"
+                          href={href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {inner} ↗
+                        </a>
+                      ) : (
+                        <span key={`${tr.tracker}:${tr.remoteId}`} className="tracker-badge">
+                          {inner}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {officialLinks.length > 0 && (
+                <div className="detail-meta-block">
+                  <span className="detail-meta-label">{labels.officialLinksHeading}</span>
+                  <div className="tracker-list">
+                    {officialLinks.map((lk) => (
+                      <a
+                        key={`${lk.site}:${lk.url}`}
+                        className="tracker-badge"
+                        href={lk.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <span className="tracker-badge-name">{lk.site}</span>
+                        {lk.lang && <span className="tracker-badge-title">{lk.lang}</span>} ↗
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {showEditMeta && !readOnly && token && (
             <form className="inline-editor stack" onSubmit={(e) => void handleSubmitMeta(e)}>

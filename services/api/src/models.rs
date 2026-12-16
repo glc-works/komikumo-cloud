@@ -125,6 +125,113 @@ pub struct SyncChaptersResponse {
     pub total_chapters: usize,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkAliasRecord {
+    pub title: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackerListingRecord {
+    pub tracker: String,
+    pub remote_id: String,
+    #[serde(default)]
+    pub listed_title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OfficialLinkRecord {
+    pub site: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceAvailabilitySignal {
+    pub source_key: String,
+    #[serde(default)]
+    pub lang: Option<String>,
+    #[serde(default)]
+    pub latest_chapter: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceAvailabilityRecord {
+    pub source_key: String,
+    pub lang: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_chapter: Option<f64>,
+    pub report_count: usize,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkMetadataDetailsResponse {
+    pub work_id: String,
+    #[serde(default)]
+    pub aliases: Vec<WorkAliasRecord>,
+    #[serde(default)]
+    pub tracker_listings: Vec<TrackerListingRecord>,
+    #[serde(default)]
+    pub official_links: Vec<OfficialLinkRecord>,
+    #[serde(default)]
+    pub source_availability: Vec<SourceAvailabilityRecord>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogCheckItem {
+    pub key: String,
+    pub normalized_title: String,
+    #[serde(default)]
+    pub normalized_author: Option<String>,
+    #[serde(default)]
+    pub external_ids: Option<WireExternalIds>,
+    #[serde(default)]
+    pub local_max_chapter: Option<f64>,
+    #[serde(default)]
+    pub local_chapter_count: Option<usize>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogCheckRequest {
+    pub items: Vec<CatalogCheckItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogCheckResult {
+    pub key: String,
+    pub exists: bool,
+    pub needs_metadata: bool,
+    #[serde(default)]
+    pub needs_chapters: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_latest_chapter: Option<f64>,
+    #[serde(default)]
+    pub server_chapter_count: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<WorkSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogCheckResponse {
+    pub results: Vec<CatalogCheckResult>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchContributeItem {
@@ -141,6 +248,10 @@ pub struct BatchContributeItem {
     pub cover_url: Option<String>,
     #[serde(default)]
     pub chapters: Vec<ChapterMetadataInput>,
+    #[serde(default)]
+    pub tracker_listings: Vec<TrackerListingRecord>,
+    #[serde(default)]
+    pub source_signals: Vec<SourceAvailabilitySignal>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

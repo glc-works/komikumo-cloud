@@ -6,10 +6,12 @@ use uuid::Uuid;
 
 use crate::anilist::AnilistEnrichment;
 use crate::models::{
-    CatalogStatsResponse, ChapterCommentCount, ChapterMetadataInput, CommentRecord, CommentSort,
-    CommentVoteResponse, PostCommentRequest, RateRequest, ReportCommentResponse, ReviewRecord,
-    SyncChaptersResponse, UpdateWorkMetadataRequest, WireExternalIds, WorkChapterMetadata,
-    WorkResolveRequest, WorkSummary,
+    CatalogCheckItem, CatalogCheckResult, CatalogStatsResponse, ChapterCommentCount,
+    ChapterMetadataInput, CommentRecord, CommentSort, CommentVoteResponse, OfficialLinkRecord,
+    PostCommentRequest, RateRequest, ReportCommentResponse, ReviewRecord, SourceAvailabilityRecord,
+    SourceAvailabilitySignal, SyncChaptersResponse, TrackerListingRecord,
+    UpdateWorkMetadataRequest, WireExternalIds, WorkAliasRecord, WorkChapterMetadata,
+    WorkMetadataDetailsResponse, WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::{normalize_text, trigram_similarity};
 use crate::pg_store::PgCatalogStore;
@@ -157,6 +159,162 @@ pub(crate) fn sanitize_published_at(raw: Option<i64>) -> Option<i64> {
     raw.filter(|&ms| ms > 0 && ms < 7_258_118_400_000)
 }
 
+pub(crate) fn sanitize_alias_record(raw: &WorkAliasRecord) -> Option<(String, String, String)> {
+    let title: String = raw.title.trim().chars().take(240).collect();
+    if title.is_empty() {
+        return None;
+    }
+    let norm = normalize_text(&title);
+    if norm.is_empty() {
+        return None;
+    }
+    let kind = match raw.kind.trim().to_ascii_lowercase().as_str() {
+        "anilist_english" => "anilist_english",
+        "anilist_romaji" => "anilist_romaji",
+        "anilist_native" => "anilist_native",
+        "anilist_synonym" => "anilist_synonym",
+        "mal" => "mal",
+        "kitsu" => "kitsu",
+        "mangadex" => "mangadex",
+        "mangaupdates" => "mangaupdates",
+        _ => "community",
+    };
+    Some((norm, title, kind.to_string()))
+}
+
+pub(crate) fn sanitize_tracker_listing(raw: &TrackerListingRecord) -> Option<TrackerListingRecord> {
+    let tracker = match raw.tracker.trim().to_ascii_lowercase().as_str() {
+        "anilist" => "anilist",
+        "mal" | "myanimelist" => "mal",
+        "kitsu" => "kitsu",
+        "mangadex" => "mangadex",
+        "mangaupdates" => "mangaupdates",
+        _ => return None,
+    };
+    let remote_id: String = raw.remote_id.trim().chars().take(80).collect();
+    if remote_id.is_empty()
+        || !remote_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return None;
+    }
+    let listed_title: String = raw.listed_title.trim().chars().take(240).collect();
+    let default_url = match tracker {
+        "anilist" => format!("https://anilist.co/manga/{remote_id}"),
+        "mal" => format!("https://myanimelist.net/manga/{remote_id}"),
+        "kitsu" => format!("https://kitsu.app/manga/{remote_id}"),
+        "mangadex" => format!("https://mangadex.org/title/{remote_id}"),
+        "mangaupdates" => format!("https://www.mangaupdates.com/series/{remote_id}"),
+        _ => String::new(),
+    };
+    let allowed_host = match tracker {
+        "anilist" => "anilist.co",
+        "mal" => "myanimelist.net",
+        "kitsu" => "kitsu.",
+        "mangadex" => "mangadex.org",
+        "mangaupdates" => "mangaupdates.com",
+        _ => "",
+    };
+    let clean_url = raw
+        .url
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| {
+            u.starts_with("https://")
+                && u.len() <= 500
+                && !u.chars().any(char::is_whitespace)
+                && extract_https_host(u)
+                    .map(|h| h.to_ascii_lowercase().contains(allowed_host))
+                    .unwrap_or(false)
+        })
+        .map(str::to_string)
+        .or_else(|| (!default_url.is_empty()).then_some(default_url));
+
+    Some(TrackerListingRecord {
+        tracker: tracker.to_string(),
+        remote_id,
+        listed_title,
+        url: clean_url,
+    })
+}
+
+pub(crate) fn sanitize_official_link(raw: &OfficialLinkRecord) -> Option<OfficialLinkRecord> {
+    let site: String = raw.site.trim().chars().take(80).collect();
+    let url = raw.url.trim();
+    if site.is_empty()
+        || !url.starts_with("https://")
+        || url.len() > 500
+        || url.chars().any(char::is_whitespace)
+    {
+        return None;
+    }
+    Some(OfficialLinkRecord {
+        site,
+        url: url.to_string(),
+        lang: raw
+            .lang
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(40).collect()),
+    })
+}
+
+/// Strictly accepts ONLY opaque source identifiers (e.g. `mihon:123456` or `msync:mangadex`) —
+/// never URLs, domains, or chapter paths.
+pub(crate) fn sanitize_source_signal(
+    raw: &SourceAvailabilitySignal,
+) -> Option<(String, String, Option<f64>)> {
+    let key = raw.source_key.trim();
+    if key.len() < 2
+        || key.len() > 80
+        || key.contains("://")
+        || !key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'-' | b'_' | b'.'))
+    {
+        return None;
+    }
+    let lang = raw
+        .lang
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 16
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_else(|| "unknown".to_string());
+    let latest_chapter = raw.latest_chapter.and_then(sanitize_chapter_number);
+    Some((key.to_string(), lang, latest_chapter))
+}
+
+pub(crate) fn compute_needs_chapters(
+    local_max_chapter: Option<f64>,
+    local_chapter_count: Option<usize>,
+    server_latest_chapter: Option<f64>,
+    server_chapter_count: usize,
+) -> bool {
+    let local_max = local_max_chapter.and_then(sanitize_chapter_number);
+    let has_newer = match (local_max, server_latest_chapter) {
+        (Some(l), Some(s)) => l > s + 0.001,
+        (Some(_), None) => true,
+        (None, _) => false,
+    };
+    if has_newer {
+        return true;
+    }
+    if let Some(local_count) = local_chapter_count {
+        if local_count > 0 && server_chapter_count == 0 {
+            return true;
+        }
+    }
+    false
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeleteCommentOutcome {
     Deleted,
@@ -231,6 +389,10 @@ struct WorkRecord {
     tags: Vec<String>,
     external_ids: WireExternalIds,
     aliases: Vec<String>,
+    alias_records: HashMap<String, WorkAliasRecord>,
+    tracker_listings: HashMap<String, TrackerListingRecord>,
+    official_links: HashMap<String, OfficialLinkRecord>,
+    source_availability: HashMap<String, SourceAvailabilityRecord>,
     chapters: HashMap<i64, StoredChapter>,
     ratings: HashMap<String, RatingEntry>,
     comments: Vec<StoredComment>,
@@ -327,11 +489,17 @@ impl CatalogStore {
             if record.tags.is_empty() && !clean_tags.is_empty() {
                 record.tags = clean_tags;
             }
-            if !norm_title.is_empty()
-                && record.normalized_title != norm_title
-                && !record.aliases.contains(&norm_title)
-            {
-                record.aliases.push(norm_title);
+            if !norm_title.is_empty() && record.normalized_title != norm_title {
+                if !record.aliases.contains(&norm_title) {
+                    record.aliases.push(norm_title.clone());
+                }
+                record
+                    .alias_records
+                    .entry(norm_title)
+                    .or_insert_with(|| WorkAliasRecord {
+                        title: req.title.trim().to_string(),
+                        kind: "community".to_string(),
+                    });
             }
             return summarize(record, viewer_sub);
         }
@@ -350,6 +518,10 @@ impl CatalogStore {
             tags: clean_tags,
             external_ids: incoming_ids,
             aliases: Vec::new(),
+            alias_records: HashMap::new(),
+            tracker_listings: HashMap::new(),
+            official_links: HashMap::new(),
+            source_availability: HashMap::new(),
             chapters: HashMap::new(),
             ratings: HashMap::new(),
             comments: Vec::new(),
@@ -783,7 +955,216 @@ impl CatalogStore {
                 record.tags = clean;
             }
         }
+        for raw_alias in &enrichment.aliases {
+            if let Some((norm, title, kind)) = sanitize_alias_record(raw_alias) {
+                if !record.aliases.contains(&norm) {
+                    record.aliases.push(norm.clone());
+                }
+                record
+                    .alias_records
+                    .entry(norm)
+                    .and_modify(|e| {
+                        if e.kind == "community" {
+                            e.kind = kind.clone();
+                        }
+                    })
+                    .or_insert(WorkAliasRecord { title, kind });
+            }
+        }
+        for raw_listing in &enrichment.tracker_listings {
+            if let Some(listing) = sanitize_tracker_listing(raw_listing) {
+                record
+                    .tracker_listings
+                    .insert(listing.tracker.clone(), listing);
+            }
+        }
+        for raw_link in &enrichment.official_links {
+            if let Some(link) = sanitize_official_link(raw_link) {
+                record.official_links.insert(link.url.clone(), link);
+            }
+        }
         Some(summarize(record, viewer_sub))
+    }
+
+    pub fn record_tracker_and_source_signals(
+        &self,
+        work_id: &str,
+        tracker_listings: &[TrackerListingRecord],
+        source_signals: &[SourceAvailabilitySignal],
+    ) {
+        let mut guard = self.works.write().expect("catalog lock");
+        let Some(record) = guard.get_mut(work_id) else {
+            return;
+        };
+        let now = now_ms();
+        for raw_listing in tracker_listings.iter().take(8) {
+            if let Some(listing) = sanitize_tracker_listing(raw_listing) {
+                if !listing.listed_title.is_empty() {
+                    let alias_in = WorkAliasRecord {
+                        title: listing.listed_title.clone(),
+                        kind: listing.tracker.clone(),
+                    };
+                    if let Some((norm, title, kind)) = sanitize_alias_record(&alias_in) {
+                        if !record.aliases.contains(&norm) {
+                            record.aliases.push(norm.clone());
+                        }
+                        record
+                            .alias_records
+                            .entry(norm)
+                            .or_insert(WorkAliasRecord { title, kind });
+                    }
+                }
+                record
+                    .tracker_listings
+                    .entry(listing.tracker.clone())
+                    .and_modify(|e| {
+                        if e.listed_title.is_empty() && !listing.listed_title.is_empty() {
+                            e.listed_title = listing.listed_title.clone();
+                        }
+                        if e.url.is_none() {
+                            e.url = listing.url.clone();
+                        }
+                    })
+                    .or_insert(listing);
+            }
+        }
+        for raw_sig in source_signals.iter().take(12) {
+            if let Some((source_key, lang, latest_chapter)) = sanitize_source_signal(raw_sig) {
+                record
+                    .source_availability
+                    .entry(source_key.clone())
+                    .and_modify(|e| {
+                        if lang != "unknown" {
+                            e.lang = lang.clone();
+                        }
+                        e.latest_chapter = match (e.latest_chapter, latest_chapter) {
+                            (Some(a), Some(b)) => Some(a.max(b)),
+                            (a, b) => a.or(b),
+                        };
+                        e.report_count += 1;
+                        e.updated_at_ms = now;
+                    })
+                    .or_insert(SourceAvailabilityRecord {
+                        source_key,
+                        lang,
+                        latest_chapter,
+                        report_count: 1,
+                        updated_at_ms: now,
+                    });
+            }
+        }
+    }
+
+    pub fn catalog_check(
+        &self,
+        items: &[CatalogCheckItem],
+        viewer_sub: Option<&str>,
+    ) -> Vec<CatalogCheckResult> {
+        let guard = self.works.read().expect("catalog lock");
+        let mut results = Vec::with_capacity(items.len());
+        for item in items {
+            let norm_title = normalize_text(&item.normalized_title);
+            let norm_author = item
+                .normalized_author
+                .as_deref()
+                .map(normalize_text)
+                .filter(|s| !s.is_empty());
+            let incoming_ids = item.external_ids.clone().unwrap_or_default();
+
+            let matched = guard
+                .values()
+                .find(|w| external_ids_match(&w.external_ids, &incoming_ids))
+                .or_else(|| {
+                    if norm_title.is_empty() {
+                        return None;
+                    }
+                    guard.values().find(|w| {
+                        w.normalized_title == norm_title || w.aliases.contains(&norm_title)
+                    })
+                })
+                .or_else(|| {
+                    if norm_title.is_empty() {
+                        return None;
+                    }
+                    let mut best: Option<(&WorkRecord, f64)> = None;
+                    for w in guard.values() {
+                        let sim = trigram_similarity(&w.normalized_title, &norm_title);
+                        let same_author =
+                            norm_author.is_some() && w.normalized_author == norm_author;
+                        let threshold = if same_author { 0.72 } else { 0.84 };
+                        if sim >= threshold && best.as_ref().is_none_or(|b| sim > b.1) {
+                            best = Some((w, sim));
+                        }
+                    }
+                    best.map(|b| b.0)
+                });
+
+            if let Some(record) = matched {
+                let summary = summarize(record, viewer_sub);
+                let needs_metadata = summary.synopsis.is_none()
+                    || summary.author.is_none()
+                    || summary.cover_url.is_none();
+                let needs_chapters = compute_needs_chapters(
+                    item.local_max_chapter,
+                    item.local_chapter_count,
+                    summary.latest_chapter,
+                    summary.chapter_count,
+                );
+                let aliases: Vec<String> = record
+                    .alias_records
+                    .values()
+                    .take(16)
+                    .map(|a| a.title.clone())
+                    .collect();
+                results.push(CatalogCheckResult {
+                    key: item.key.clone(),
+                    exists: true,
+                    needs_metadata,
+                    needs_chapters,
+                    server_latest_chapter: summary.latest_chapter,
+                    server_chapter_count: summary.chapter_count,
+                    aliases,
+                    work: Some(summary),
+                });
+            } else {
+                let needs_chapters =
+                    item.local_max_chapter.is_some() || item.local_chapter_count.unwrap_or(0) > 0;
+                results.push(CatalogCheckResult {
+                    key: item.key.clone(),
+                    exists: false,
+                    needs_metadata: true,
+                    needs_chapters,
+                    server_latest_chapter: None,
+                    server_chapter_count: 0,
+                    aliases: Vec::new(),
+                    work: None,
+                });
+            }
+        }
+        results
+    }
+
+    pub fn get_work_details(&self, work_id: &str) -> Option<WorkMetadataDetailsResponse> {
+        let guard = self.works.read().expect("catalog lock");
+        let record = guard.get(work_id)?;
+        let mut aliases: Vec<WorkAliasRecord> = record.alias_records.values().cloned().collect();
+        aliases.sort_by(|a, b| a.title.cmp(&b.title));
+        let mut tracker_listings: Vec<TrackerListingRecord> =
+            record.tracker_listings.values().cloned().collect();
+        tracker_listings.sort_by(|a, b| a.tracker.cmp(&b.tracker));
+        let mut official_links: Vec<OfficialLinkRecord> =
+            record.official_links.values().cloned().collect();
+        official_links.sort_by(|a, b| a.site.cmp(&b.site));
+        let mut source_availability: Vec<SourceAvailabilityRecord> =
+            record.source_availability.values().cloned().collect();
+        source_availability.sort_by_key(|a| std::cmp::Reverse(a.report_count));
+        Some(WorkMetadataDetailsResponse {
+            work_id: work_id.to_string(),
+            aliases,
+            tracker_listings,
+            official_links,
+            source_availability,
+        })
     }
 
     pub fn list_works_needing_cover_mirror(
@@ -884,6 +1265,45 @@ impl CatalogBackend {
         match self {
             Self::Memory(s) => Ok(s.get_work(work_id, viewer_sub)),
             Self::Postgres(pg) => pg.get_work(work_id, viewer_sub).await,
+        }
+    }
+
+    pub async fn get_work_details(
+        &self,
+        work_id: &str,
+    ) -> Result<Option<WorkMetadataDetailsResponse>, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.get_work_details(work_id)),
+            Self::Postgres(pg) => pg.get_work_details(work_id).await,
+        }
+    }
+
+    pub async fn catalog_check(
+        &self,
+        items: &[CatalogCheckItem],
+        viewer_sub: Option<&str>,
+    ) -> Result<Vec<CatalogCheckResult>, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.catalog_check(items, viewer_sub)),
+            Self::Postgres(pg) => pg.catalog_check(items, viewer_sub).await,
+        }
+    }
+
+    pub async fn record_tracker_and_source_signals(
+        &self,
+        work_id: &str,
+        tracker_listings: &[TrackerListingRecord],
+        source_signals: &[SourceAvailabilitySignal],
+    ) -> Result<(), sqlx::Error> {
+        match self {
+            Self::Memory(s) => {
+                s.record_tracker_and_source_signals(work_id, tracker_listings, source_signals);
+                Ok(())
+            }
+            Self::Postgres(pg) => {
+                pg.record_tracker_and_source_signals(work_id, tracker_listings, source_signals)
+                    .await
+            }
         }
     }
 

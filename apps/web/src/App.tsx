@@ -14,6 +14,7 @@ import {
   type MetadataPatchInput,
   type ReviewRecord,
   type WorkChapterMetadata,
+  type WorkMetadataDetails,
   type WorkSummary,
 } from "./components/CommunityDetail";
 import { LibraryTab } from "./components/LibraryTab";
@@ -103,6 +104,7 @@ export function App() {
   const [reviews, setReviews] = useState<ReviewRecord[]>([]);
   const [comments, setComments] = useState<CommentRecord[]>([]);
   const [chapters, setChapters] = useState<WorkChapterMetadata[]>([]);
+  const [workDetails, setWorkDetails] = useState<WorkMetadataDetails | null>(null);
   const [chapterFilter, setChapterFilter] = useState("");
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
@@ -353,6 +355,7 @@ export function App() {
       setReviews(sampleReviews);
       setComments(sampleComments);
       setChapters(sampleChapters);
+      setWorkDetails(null);
       return;
     }
 
@@ -383,6 +386,25 @@ export function App() {
         if (err instanceof DOMException && err.name === "AbortError") return;
         setChapters([]);
       });
+
+    fetch(`${API_BASE}/v1/works/${safeId}/details`, { signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: WorkMetadataDetails | null) => {
+        if (data && data.workId === work.workId) {
+          setWorkDetails({
+            workId: data.workId,
+            aliases: Array.isArray(data.aliases) ? data.aliases : [],
+            trackerListings: Array.isArray(data.trackerListings) ? data.trackerListings : [],
+            officialLinks: Array.isArray(data.officialLinks) ? data.officialLinks : [],
+          });
+        } else {
+          setWorkDetails(null);
+        }
+      })
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setWorkDetails(null);
+      });
   };
 
   useEffect(() => {
@@ -390,6 +412,7 @@ export function App() {
       setComments([]);
       setReviews([]);
       setChapters([]);
+      setWorkDetails(null);
       return;
     }
     if (selected.userRating) {
@@ -540,6 +563,7 @@ export function App() {
             : "No additional match found on AniList.",
       );
       await refreshWorks(query);
+      loadWorkDetails(data.work, chapterFilter);
       return data.enriched;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to enrich metadata");
@@ -1158,6 +1182,7 @@ export function App() {
 
                   <CommunityDetail
                     selected={selected}
+                    details={workDetails}
                     token={token}
                     isPreviewMode={apiOffline}
                     webReaderUrl={WEB_READER_URL}

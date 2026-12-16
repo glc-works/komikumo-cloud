@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::models::WireExternalIds;
+use crate::models::{OfficialLinkRecord, TrackerListingRecord, WireExternalIds, WorkAliasRecord};
 
 const ANILIST_GRAPHQL_URL: &str = "https://graphql.anilist.co";
 
@@ -11,11 +11,15 @@ query ($search: String) {
   Media(search: $search, type: MANGA, sort: SEARCH_MATCH) {
     id
     idMal
+    siteUrl
+    title { romaji english native }
+    synonyms
     description(asHtml: false)
     status
     startDate { year }
     genres
     coverImage { large }
+    externalLinks { site url type language }
     staff(sort: [ROLE], perPage: 4) {
       edges {
         role
@@ -35,6 +39,9 @@ pub struct AnilistEnrichment {
     pub cover_url: Option<String>,
     pub tags: Vec<String>,
     pub external_ids: WireExternalIds,
+    pub aliases: Vec<WorkAliasRecord>,
+    pub tracker_listings: Vec<TrackerListingRecord>,
+    pub official_links: Vec<OfficialLinkRecord>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -49,10 +56,31 @@ struct GraphQlData {
 }
 
 #[derive(Debug, Deserialize)]
+struct AnilistTitle {
+    romaji: Option<String>,
+    english: Option<String>,
+    native: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AnilistExternalLink {
+    site: Option<String>,
+    url: Option<String>,
+    #[serde(rename = "type")]
+    link_type: Option<String>,
+    language: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 struct AnilistMedia {
     id: Option<i64>,
     #[serde(rename = "idMal")]
     id_mal: Option<i64>,
+    #[serde(rename = "siteUrl")]
+    site_url: Option<String>,
+    title: Option<AnilistTitle>,
+    #[serde(default)]
+    synonyms: Vec<String>,
     description: Option<String>,
     status: Option<String>,
     #[serde(rename = "startDate")]
@@ -61,6 +89,8 @@ struct AnilistMedia {
     genres: Vec<String>,
     #[serde(rename = "coverImage")]
     cover_image: Option<AnilistCover>,
+    #[serde(rename = "externalLinks", default)]
+    external_links: Vec<AnilistExternalLink>,
     staff: Option<AnilistStaffConnection>,
 }
 
@@ -167,6 +197,126 @@ pub fn parse_anilist_response(raw_json: &str) -> Option<AnilistEnrichment> {
         .map(|s| s.trim().to_string())
         .filter(|s| s.starts_with("https://"));
 
+    let mut aliases = Vec::new();
+    let mut primary_title = String::new();
+    if let Some(title) = media.title.as_ref() {
+        if let Some(eng) = title
+            .english
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            primary_title = eng.to_string();
+            aliases.push(WorkAliasRecord {
+                title: eng.chars().take(240).collect(),
+                kind: "anilist_english".to_string(),
+            });
+        }
+        if let Some(rom) = title
+            .romaji
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if primary_title.is_empty() {
+                primary_title = rom.to_string();
+            }
+            aliases.push(WorkAliasRecord {
+                title: rom.chars().take(240).collect(),
+                kind: "anilist_romaji".to_string(),
+            });
+        }
+        if let Some(nat) = title
+            .native
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            aliases.push(WorkAliasRecord {
+                title: nat.chars().take(240).collect(),
+                kind: "anilist_native".to_string(),
+            });
+        }
+    }
+    for syn in media.synonyms.into_iter().take(16) {
+        let clean = syn.trim();
+        if !clean.is_empty() {
+            aliases.push(WorkAliasRecord {
+                title: clean.chars().take(240).collect(),
+                kind: "anilist_synonym".to_string(),
+            });
+        }
+    }
+
+    let mut tracker_listings = Vec::new();
+    if let Some(id) = media.id.filter(|&v| v > 0) {
+        let url = media
+            .site_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|u| u.starts_with("https://anilist.co/"))
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("https://anilist.co/manga/{id}"));
+        tracker_listings.push(TrackerListingRecord {
+            tracker: "anilist".to_string(),
+            remote_id: id.to_string(),
+            listed_title: primary_title.clone(),
+            url: Some(url),
+        });
+    }
+    if let Some(mal_id) = media.id_mal.filter(|&v| v > 0) {
+        let mal_title = media
+            .title
+            .as_ref()
+            .and_then(|t| t.romaji.as_deref().or(t.english.as_deref()))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&primary_title)
+            .to_string();
+        tracker_listings.push(TrackerListingRecord {
+            tracker: "mal".to_string(),
+            remote_id: mal_id.to_string(),
+            listed_title: mal_title,
+            url: Some(format!("https://myanimelist.net/manga/{mal_id}")),
+        });
+    }
+
+    let mut official_links = Vec::new();
+    for link in media.external_links.into_iter().take(12) {
+        let kind = link
+            .link_type
+            .as_deref()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_uppercase();
+        if kind != "INFO" && kind != "STREAMING" {
+            continue;
+        }
+        let Some(site) = link
+            .site
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let Some(url) = link.url.as_deref().map(str::trim).filter(|u| {
+            u.starts_with("https://") && u.len() <= 500 && !u.chars().any(char::is_whitespace)
+        }) else {
+            continue;
+        };
+        official_links.push(OfficialLinkRecord {
+            site: site.chars().take(80).collect(),
+            url: url.to_string(),
+            lang: link
+                .language
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.chars().take(40).collect()),
+        });
+    }
+
     Some(AnilistEnrichment {
         author,
         synopsis,
@@ -179,6 +329,9 @@ pub fn parse_anilist_response(raw_json: &str) -> Option<AnilistEnrichment> {
             anilist: media.id,
             ..Default::default()
         },
+        aliases,
+        tracker_listings,
+        official_links,
     })
 }
 
@@ -229,11 +382,22 @@ mod tests {
                 "Media": {
                     "id": 125828,
                     "idMal": 131334,
+                    "siteUrl": "https://anilist.co/manga/125828",
+                    "title": {
+                        "romaji": "SAKAMOTO DAYS",
+                        "english": "Sakamoto Days",
+                        "native": "SAKAMOTO DAYS"
+                    },
+                    "synonyms": ["Sakamoto's Daily Life"],
                     "description": "<b>Taro Sakamoto</b> was the ultimate assassin.<br><br>Now he runs a store &amp; protects his family.",
                     "status": "RELEASING",
                     "startDate": { "year": 2020 },
                     "genres": ["Action", "Comedy"],
                     "coverImage": { "large": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/bx125828.jpg" },
+                    "externalLinks": [
+                        { "site": "MANGA Plus", "url": "https://mangaplus.shueisha.co.jp/titles/100127", "type": "STREAMING", "language": "English" },
+                        { "site": "Twitter", "url": "https://twitter.com/example", "type": "SOCIAL", "language": "Japanese" }
+                    ],
                     "staff": {
                         "edges": [
                             { "role": "Story & Art", "node": { "name": { "full": "Yuto Suzuki" } } }
@@ -254,6 +418,13 @@ mod tests {
         assert_eq!(parsed.external_ids.anilist, Some(125828));
         assert_eq!(parsed.external_ids.mal, Some(131334));
         assert_eq!(parsed.tags, vec!["Action", "Comedy"]);
+        assert!(parsed
+            .aliases
+            .iter()
+            .any(|a| a.title == "Sakamoto's Daily Life" && a.kind == "anilist_synonym"));
+        assert_eq!(parsed.tracker_listings.len(), 2);
+        assert_eq!(parsed.official_links.len(), 1);
+        assert_eq!(parsed.official_links[0].site, "MANGA Plus");
         assert!(parsed
             .cover_url
             .as_deref()

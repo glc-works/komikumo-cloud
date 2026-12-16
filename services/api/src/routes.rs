@@ -24,12 +24,12 @@ use crate::creators::{
 };
 use crate::media::{detect_image_mime, MediaError, MediaStore, MAX_MEDIA_BYTES};
 use crate::models::{
-    BatchContributeRequest, BatchContributeResponse, CanonicalWorkFingerprint,
-    CatalogStatsResponse, ChapterCountsResponse, ChapterMetadataInput, CommentRecord, CommentSort,
-    CommentVoteResponse, CommentsResponse, EnrichWorkResponse, PostCommentRequest, RateRequest,
-    ReportCommentRequest, ReportCommentResponse, ReviewsResponse, SyncChaptersRequest,
-    SyncChaptersResponse, UpdateWorkMetadataRequest, WorkChaptersResponse, WorkListResponse,
-    WorkResolveRequest, WorkSummary,
+    BatchContributeRequest, BatchContributeResponse, CanonicalWorkFingerprint, CatalogCheckRequest,
+    CatalogCheckResponse, CatalogStatsResponse, ChapterCountsResponse, ChapterMetadataInput,
+    CommentRecord, CommentSort, CommentVoteResponse, CommentsResponse, EnrichWorkResponse,
+    PostCommentRequest, RateRequest, ReportCommentRequest, ReportCommentResponse, ReviewsResponse,
+    SyncChaptersRequest, SyncChaptersResponse, UpdateWorkMetadataRequest, WorkChaptersResponse,
+    WorkListResponse, WorkMetadataDetailsResponse, WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::normalize_text;
 use crate::store::{is_self_hosted_cover_url, CatalogBackend, DeleteCommentOutcome};
@@ -46,6 +46,9 @@ const BATCH_CONTRIBUTE_RATE_WINDOW: Duration = Duration::from_secs(60);
 const BATCH_CONTRIBUTE_RATE_MAX_PER_WINDOW: usize = 30;
 const BATCH_CONTRIBUTE_MAX_ITEMS: usize = 50;
 const BATCH_CONTRIBUTE_MAX_AUTO_ENRICH: usize = 3;
+const CATALOG_CHECK_RATE_WINDOW: Duration = Duration::from_secs(60);
+const CATALOG_CHECK_RATE_MAX_PER_WINDOW: usize = 60;
+const CATALOG_CHECK_MAX_ITEMS: usize = 200;
 const MAX_BATCH_CONTRIBUTE_BODY_BYTES: usize = 1_048_576;
 
 fn has_private_index_tag(tags: Option<&[String]>) -> bool {
@@ -160,8 +163,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/health", get(health))
         .route("/v1/stats", get(get_stats))
         .route("/v1/works", get(list_works))
+        .route("/v1/works/catalog-check", post(catalog_check))
         .route("/v1/works/resolve", post(resolve_work))
         .route("/v1/works/{work_id}", get(get_work))
+        .route("/v1/works/{work_id}/details", get(get_work_details))
         .route("/v1/works/{work_id}/metadata", put(update_work_metadata))
         .route("/v1/works/{work_id}/enrich", post(enrich_work))
         .route("/v1/works/{work_id}/rating", put(rate_work))
@@ -328,6 +333,70 @@ async fn resolve_work(
     Ok(Json(summary))
 }
 
+async fn catalog_check(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<CatalogCheckRequest>,
+) -> Result<Json<CatalogCheckResponse>, StatusCode> {
+    if req.items.is_empty() {
+        return Ok(Json(CatalogCheckResponse {
+            results: Vec::new(),
+        }));
+    }
+    if req.items.len() > CATALOG_CHECK_MAX_ITEMS {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let actor = state.auth.authenticate(&headers).await;
+    let bucket = actor
+        .as_ref()
+        .map(|a| format!("check:{}", a.sub))
+        .unwrap_or_else(|| "check:pub".to_string());
+    if !state.rate_limiter.allow(
+        &bucket,
+        CATALOG_CHECK_RATE_MAX_PER_WINDOW,
+        CATALOG_CHECK_RATE_WINDOW,
+    ) {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    let viewer_sub = actor.as_ref().map(|v| v.sub.as_str());
+    let results = state
+        .store
+        .catalog_check(&req.items, viewer_sub)
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "catalog_check failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+
+    if state.enable_auto_enrich {
+        let mut spawned = 0usize;
+        for res in &results {
+            if spawned >= 2 {
+                break;
+            }
+            if let Some(work) = res.work.as_ref() {
+                let needs_cover = work
+                    .cover_url
+                    .as_deref()
+                    .is_none_or(|u| !is_self_hosted_cover_url(u));
+                if work.synopsis.is_none() || needs_cover {
+                    spawned += 1;
+                    spawn_enrich_and_mirror(
+                        Arc::clone(&state.store),
+                        Arc::clone(&state.media),
+                        work.work_id.clone(),
+                        work.canonical_title.clone(),
+                    );
+                }
+            }
+        }
+    }
+
+    Ok(Json(CatalogCheckResponse { results }))
+}
+
 async fn contribute_works_batch(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -405,6 +474,17 @@ async fn contribute_works_batch(
             }
         }
 
+        if !item.tracker_listings.is_empty() || !item.source_signals.is_empty() {
+            let _ = state
+                .store
+                .record_tracker_and_source_signals(
+                    &summary.work_id,
+                    &item.tracker_listings,
+                    &item.source_signals,
+                )
+                .await;
+        }
+
         let needs_cover = summary
             .cover_url
             .as_deref()
@@ -447,6 +527,22 @@ async fn get_work(
         .get_work(&work_id, viewer.as_ref().map(|v| v.sub.as_str()))
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map(Json)
+        .ok_or(StatusCode::NOT_FOUND)
+}
+
+async fn get_work_details(
+    State(state): State<AppState>,
+    Path(work_id): Path<String>,
+) -> Result<Json<WorkMetadataDetailsResponse>, StatusCode> {
+    state
+        .store
+        .get_work_details(&work_id)
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "get_work_details failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?
         .map(Json)
         .ok_or(StatusCode::NOT_FOUND)
 }
@@ -2301,6 +2397,9 @@ mod tests {
                     ),
                     tags: vec![],
                     external_ids: Default::default(),
+                    aliases: vec![],
+                    tracker_listings: vec![],
+                    official_links: vec![],
                 },
                 None,
             )
@@ -2473,5 +2572,124 @@ mod tests {
             after_external.cover_url.as_deref(),
             Some(hosted_path.as_str())
         );
+    }
+
+    #[tokio::test]
+    async fn catalog_check_and_work_details_trackers_aliases_and_non_url_sources() {
+        let state = test_state(OidcConfig::dev_only());
+        let app = build_router(state);
+
+        // Contribute 1 work with chapters, tracker listing, and opaque + invalid URL source signals
+        let contrib = serde_json::json!({
+            "items": [
+                {
+                    "title": "Solo Leveling",
+                    "author": "Chugong",
+                    "synopsis": "Weakest hunter awakens.",
+                    "coverUrl": "/v1/media/covers/cov_0123456789abcdef0123456789abcdef",
+                    "fingerprint": {
+                        "normalizedTitle": "solo leveling",
+                        "externalIds": { "anilist": 105398, "mal": 121496 }
+                    },
+                    "chapters": [
+                        { "chapterNumber": 1, "chapterTitle": "Prologue" },
+                        { "chapterNumber": 200, "chapterTitle": "Epilogue" }
+                    ],
+                    "trackerListings": [
+                        {
+                            "tracker": "anilist",
+                            "remoteId": "105398",
+                            "listedTitle": "Na Honjaman Level Up",
+                            "url": "https://anilist.co/manga/105398"
+                        }
+                    ],
+                    "sourceSignals": [
+                        { "sourceKey": "mihon:987654321", "lang": "en", "latestChapter": 200 },
+                        { "sourceKey": "https://evil-scanlator.example/solo", "lang": "en", "latestChapter": 200 }
+                    ]
+                }
+            ]
+        });
+
+        let c_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/works/contribute-batch")
+                    .header("content-type", "application/json")
+                    .body(Body::from(contrib.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(c_resp.status(), StatusCode::OK);
+        let c_body: BatchContributeResponse =
+            serde_json::from_slice(&c_resp.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        let work_id = c_body.work_ids[0].clone();
+
+        // Check both existing (matched by tracker alias!) and missing work
+        let check_req = serde_json::json!({
+            "items": [
+                {
+                    "key": "k_existing",
+                    "normalizedTitle": "na honjaman level up",
+                    "localMaxChapter": 200
+                },
+                {
+                    "key": "k_missing",
+                    "normalizedTitle": "brand new unseen manga",
+                    "localMaxChapter": 12
+                }
+            ]
+        });
+        let chk_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/works/catalog-check")
+                    .header("content-type", "application/json")
+                    .body(Body::from(check_req.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(chk_resp.status(), StatusCode::OK);
+        let chk: CatalogCheckResponse =
+            serde_json::from_slice(&chk_resp.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(chk.results.len(), 2);
+        assert!(chk.results[0].exists);
+        assert!(!chk.results[0].needs_metadata);
+        assert_eq!(chk.results[0].server_latest_chapter, Some(200.0));
+        assert!(chk.results[0]
+            .aliases
+            .iter()
+            .any(|a| a == "Na Honjaman Level Up"));
+        assert!(!chk.results[1].exists);
+        assert!(chk.results[1].needs_metadata);
+
+        // Fetch work details and verify URL-shaped sourceKey was rejected while opaque ID persisted
+        let det_resp = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/v1/works/{work_id}/details"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(det_resp.status(), StatusCode::OK);
+        let det: WorkMetadataDetailsResponse =
+            serde_json::from_slice(&det_resp.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(det.tracker_listings.len(), 1);
+        assert_eq!(det.tracker_listings[0].listed_title, "Na Honjaman Level Up");
+        assert_eq!(det.source_availability.len(), 1);
+        assert_eq!(det.source_availability[0].source_key, "mihon:987654321");
+        assert_eq!(det.source_availability[0].latest_chapter, Some(200.0));
     }
 }
