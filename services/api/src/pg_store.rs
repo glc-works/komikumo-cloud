@@ -5,8 +5,8 @@ use crate::anilist::AnilistEnrichment;
 use crate::models::{
     CatalogStatsResponse, ChapterCommentCount, ChapterMetadataInput, CommentRecord, CommentSort,
     CommentVoteResponse, PostCommentRequest, RateRequest, ReportCommentResponse, ReviewRecord,
-    SyncChaptersResponse, UpdateWorkMetadataRequest, WorkChapterMetadata, WorkResolveRequest,
-    WorkSummary,
+    SyncChaptersResponse, UpdateWorkMetadataRequest, WireExternalIds, WorkChapterMetadata,
+    WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::normalize_text;
 use crate::store::{
@@ -258,6 +258,11 @@ impl PgCatalogStore {
                     w.release_year,
                     w.cover_url,
                     w.canonical_tags,
+                    w.mal_id,
+                    w.anilist_id,
+                    w.kitsu_id,
+                    w.mangadex_id,
+                    w.mangaupdates_id,
                     COALESCE(ROUND(AVG(r.stars)::numeric, 1)::float8, 0.0) AS average_rating,
                     COUNT(DISTINCT r.user_sub)::bigint AS rating_count,
                     (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) AS comment_count,
@@ -272,7 +277,7 @@ impl PgCatalogStore {
                        SELECT 1 FROM work_aliases a
                        WHERE a.work_id = w.work_id AND a.normalized_alias LIKE '%' || $1 || '%'
                    )
-                GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags
+                GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id
                 ORDER BY similarity(w.normalized_title, $1) DESC, rating_count DESC
                 LIMIT 50
                 "#,
@@ -293,6 +298,11 @@ impl PgCatalogStore {
                     w.release_year,
                     w.cover_url,
                     w.canonical_tags,
+                    w.mal_id,
+                    w.anilist_id,
+                    w.kitsu_id,
+                    w.mangadex_id,
+                    w.mangaupdates_id,
                     COALESCE(ROUND(AVG(r.stars)::numeric, 1)::float8, 0.0) AS average_rating,
                     COUNT(DISTINCT r.user_sub)::bigint AS rating_count,
                     (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) AS comment_count,
@@ -301,7 +311,7 @@ impl PgCatalogStore {
                     (SELECT MAX(wc.chapter_number) FROM work_chapters wc WHERE wc.work_id = w.work_id) AS latest_chapter
                 FROM canonical_works w
                 LEFT JOIN work_ratings r ON r.work_id = w.work_id
-                GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags
+                GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id
                 ORDER BY rating_count DESC, w.updated_at_ms DESC
                 LIMIT 50
                 "#,
@@ -330,6 +340,11 @@ impl PgCatalogStore {
                 w.release_year,
                 w.cover_url,
                 w.canonical_tags,
+                w.mal_id,
+                w.anilist_id,
+                w.kitsu_id,
+                w.mangadex_id,
+                w.mangaupdates_id,
                 COALESCE(ROUND(AVG(r.stars)::numeric, 1)::float8, 0.0) AS average_rating,
                 COUNT(DISTINCT r.user_sub)::bigint AS rating_count,
                 (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) AS comment_count,
@@ -339,7 +354,7 @@ impl PgCatalogStore {
             FROM canonical_works w
             LEFT JOIN work_ratings r ON r.work_id = w.work_id
             WHERE w.work_id = $1
-            GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags
+            GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id
             "#,
         )
         .bind(work_id)
@@ -1122,6 +1137,13 @@ fn row_to_summary(row: sqlx::postgres::PgRow) -> WorkSummary {
     let comment_count: i64 = row.get("comment_count");
     let user_rating: Option<i16> = row.get("user_rating");
     let chapter_count: i64 = row.get("chapter_count");
+    let ext = WireExternalIds {
+        mal: row.get("mal_id"),
+        anilist: row.get("anilist_id"),
+        kitsu: row.get("kitsu_id"),
+        mangadex: row.get("mangadex_id"),
+        mangaupdates: row.get("mangaupdates_id"),
+    };
     WorkSummary {
         work_id: row.get("work_id"),
         canonical_title: row.get("canonical_title"),
@@ -1135,6 +1157,7 @@ fn row_to_summary(row: sqlx::postgres::PgRow) -> WorkSummary {
         release_year: row.get("release_year"),
         cover_url: row.get("cover_url"),
         tags: row.get("canonical_tags"),
+        external_ids: if ext.is_empty() { None } else { Some(ext) },
         chapter_count: chapter_count.max(0) as usize,
         latest_chapter: row.get("latest_chapter"),
     }

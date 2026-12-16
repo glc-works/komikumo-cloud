@@ -978,6 +978,11 @@ fn summarize(record: &WorkRecord, viewer_sub: Option<&str>) -> WorkSummary {
         .fold(None, |acc: Option<f64>, n| {
             Some(acc.map_or(n, |cur| cur.max(n)))
         });
+    let external_ids = if record.external_ids.is_empty() {
+        None
+    } else {
+        Some(record.external_ids.clone())
+    };
     WorkSummary {
         work_id: record.work_id.clone(),
         canonical_title: record.canonical_title.clone(),
@@ -991,6 +996,7 @@ fn summarize(record: &WorkRecord, viewer_sub: Option<&str>) -> WorkSummary {
         release_year: record.release_year,
         cover_url: record.cover_url.clone(),
         tags: record.tags.clone(),
+        external_ids,
         chapter_count,
         latest_chapter,
     }

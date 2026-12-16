@@ -10,6 +10,16 @@ pub struct WireExternalIds {
     pub kitsu: Option<i64>,
 }
 
+impl WireExternalIds {
+    pub fn is_empty(&self) -> bool {
+        self.mal.is_none()
+            && self.anilist.is_none()
+            && self.mangaupdates.is_none()
+            && self.mangadex.is_none()
+            && self.kitsu.is_none()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CanonicalWorkFingerprint {
@@ -56,6 +66,8 @@ pub struct WorkSummary {
     pub cover_url: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_ids: Option<WireExternalIds>,
     #[serde(default)]
     pub chapter_count: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -144,6 +156,8 @@ pub struct BatchContributeResponse {
     pub skipped: usize,
     pub chapters_synced: usize,
     pub work_ids: Vec<String>,
+    #[serde(default)]
+    pub works: Vec<WorkSummary>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

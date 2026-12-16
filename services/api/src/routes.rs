@@ -309,6 +309,7 @@ async fn contribute_works_batch(
             skipped: 0,
             chapters_synced: 0,
             work_ids: Vec::new(),
+            works: Vec::new(),
         }));
     }
     if req.items.len() > BATCH_CONTRIBUTE_MAX_ITEMS {
@@ -333,6 +334,7 @@ async fn contribute_works_batch(
     let mut skipped = 0usize;
     let mut chapters_synced = 0usize;
     let mut work_ids = Vec::with_capacity(req.items.len());
+    let mut works = Vec::with_capacity(req.items.len());
     let mut auto_enrich_spawned = 0usize;
 
     for item in req.items {
@@ -353,7 +355,7 @@ async fn contribute_works_batch(
             cover_url: item.cover_url,
         };
 
-        let summary = state
+        let mut summary = state
             .store
             .resolve_or_create(resolve_req, viewer_sub)
             .await
@@ -369,6 +371,7 @@ async fn contribute_works_batch(
                 .await
             {
                 chapters_synced += ch_res.synced_count;
+                summary.chapter_count = ch_res.total_chapters;
             }
         }
 
@@ -388,7 +391,8 @@ async fn contribute_works_batch(
         }
 
         processed += 1;
-        work_ids.push(summary.work_id);
+        work_ids.push(summary.work_id.clone());
+        works.push(summary);
     }
 
     Ok(Json(BatchContributeResponse {
@@ -396,6 +400,7 @@ async fn contribute_works_batch(
         skipped,
         chapters_synced,
         work_ids,
+        works,
     }))
 }
 
@@ -2035,6 +2040,7 @@ mod tests {
                     "fingerprint": {
                         "normalizedTitle": "solo leveling",
                         "normalizedAuthor": "chugong",
+                        "externalIds": { "anilist": 105398 },
                         "canonicalTags": ["manhwa", "action", "fantasy"]
                     },
                     "chapters": [
@@ -2089,6 +2095,20 @@ mod tests {
         assert_eq!(res.skipped, 2);
         assert_eq!(res.chapters_synced, 2);
         assert_eq!(res.work_ids.len(), 2);
+        assert_eq!(res.works.len(), 2);
+        let solo_returned = res
+            .works
+            .iter()
+            .find(|w| w.canonical_title == "Solo Leveling")
+            .unwrap();
+        assert_eq!(solo_returned.chapter_count, 2);
+        assert_eq!(
+            solo_returned
+                .external_ids
+                .as_ref()
+                .and_then(|ids| ids.anilist),
+            Some(105398)
+        );
 
         // Verify chapters were indexed for Solo Leveling and NSFW work was NOT created
         let list_resp = app
