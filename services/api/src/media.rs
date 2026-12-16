@@ -41,6 +41,55 @@ pub fn detect_image_mime(bytes: &[u8]) -> Option<&'static str> {
     None
 }
 
+pub const MAX_MIRRORED_COVER_BYTES: usize = 2 * 1024 * 1024; // 2 MiB max for mirrored catalog covers
+
+const MIRRORABLE_COVER_HOSTS: &[&str] = &[
+    "s4.anilist.co",
+    "cdn.myanimelist.net",
+    "media.kitsu.app",
+    "media.kitsu.io",
+    "uploads.mangadex.org",
+];
+
+pub fn is_valid_cover_id(cover_id: &str) -> bool {
+    let Some(hex) = cover_id.strip_prefix("cov_") else {
+        return false;
+    };
+    hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Deterministic 128-bit FNV-1a ID so identical upstream cover URLs deduplicate on disk.
+pub fn cover_id_for_url(url: &str) -> String {
+    const FNV_OFFSET: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+    const FNV_PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
+    let mut hash = FNV_OFFSET;
+    for byte in url.as_bytes() {
+        hash ^= *byte as u128;
+        hash = hash.wrapping_mul(FNV_PRIME);
+    }
+    format!("cov_{hash:032x}")
+}
+
+pub fn is_mirrorable_upstream_cover_url(raw_url: &str) -> bool {
+    let Some(rest) = raw_url.strip_prefix("https://") else {
+        return false;
+    };
+    let Some(host_port) = rest.split(['/', '?', '#']).next() else {
+        return false;
+    };
+    let host = host_port
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if host.is_empty() {
+        return false;
+    }
+    MIRRORABLE_COVER_HOSTS
+        .iter()
+        .any(|allowed| host == *allowed || host.ends_with(&format!(".{allowed}")))
+}
+
 pub fn is_valid_asset_id(asset_id: &str) -> bool {
     let Some(hex) = asset_id.strip_prefix("ast_") else {
         return false;
@@ -48,7 +97,7 @@ pub fn is_valid_asset_id(asset_id: &str) -> bool {
     hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Storage abstraction for creator covers and chapter pages.
+/// Storage abstraction for creator media and self-hosted catalog covers.
 /// Uses local persistent volume (`CREATOR_MEDIA_DIR`) in Server Hub Docker Compose,
 /// or in-memory store in tests; structured cleanly for future S3/R2 backend addition.
 pub enum MediaStore {
@@ -139,5 +188,133 @@ impl MediaStore {
                 guard.get(asset_id).cloned().ok_or(MediaError::NotFound)
             }
         }
+    }
+
+    pub async fn has_cover(&self, cover_id: &str) -> bool {
+        if !is_valid_cover_id(cover_id) {
+            return false;
+        }
+        match self {
+            Self::Disk(root) => {
+                let prefix = &cover_id[4..6];
+                let path = root.join("covers").join(prefix).join(cover_id);
+                tokio::fs::try_exists(&path).await.unwrap_or(false)
+            }
+            Self::Memory(map) => {
+                let guard = map.read().expect("media store lock");
+                guard.contains_key(cover_id)
+            }
+        }
+    }
+
+    pub async fn put_cover(
+        &self,
+        cover_id: &str,
+        content_type: &str,
+        bytes: Vec<u8>,
+    ) -> Result<(), MediaError> {
+        if !is_valid_cover_id(cover_id) {
+            return Err(MediaError::NotFound);
+        }
+        if bytes.len() > MAX_MIRRORED_COVER_BYTES {
+            return Err(MediaError::TooLarge);
+        }
+        match self {
+            Self::Disk(root) => {
+                let prefix = &cover_id[4..6];
+                let subdir = root.join("covers").join(prefix);
+                tokio::fs::create_dir_all(&subdir).await?;
+                let path = subdir.join(cover_id);
+                let meta_path = subdir.join(format!("{cover_id}.ct"));
+                tokio::fs::write(&path, &bytes).await?;
+                tokio::fs::write(&meta_path, content_type.as_bytes()).await?;
+                Ok(())
+            }
+            Self::Memory(map) => {
+                let mut guard = map.write().expect("media store lock");
+                guard.insert(cover_id.to_string(), (content_type.to_string(), bytes));
+                Ok(())
+            }
+        }
+    }
+
+    pub async fn get_cover(&self, cover_id: &str) -> Result<(String, Vec<u8>), MediaError> {
+        if !is_valid_cover_id(cover_id) {
+            return Err(MediaError::NotFound);
+        }
+        match self {
+            Self::Disk(root) => {
+                let prefix = &cover_id[4..6];
+                let subdir = root.join("covers").join(prefix);
+                let path = subdir.join(cover_id);
+                let meta_path = subdir.join(format!("{cover_id}.ct"));
+                let bytes = tokio::fs::read(&path).await.map_err(|err| {
+                    if err.kind() == std::io::ErrorKind::NotFound {
+                        MediaError::NotFound
+                    } else {
+                        MediaError::from(err)
+                    }
+                })?;
+                let ct = tokio::fs::read_to_string(&meta_path)
+                    .await
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| detect_image_mime(&bytes).map(str::to_string))
+                    .unwrap_or_else(|| "application/octet-stream".to_string());
+                Ok((ct, bytes))
+            }
+            Self::Memory(map) => {
+                let guard = map.read().expect("media store lock");
+                guard.get(cover_id).cloned().ok_or(MediaError::NotFound)
+            }
+        }
+    }
+
+    /// Fetches a cover image once from an allowlisted public metadata CDN and caches it
+    /// locally under `/v1/media/covers/<id>` so user browsers never hotlink upstream CDNs.
+    pub async fn mirror_cover_from_trusted_url(&self, raw_url: &str) -> Option<String> {
+        let trimmed = raw_url.trim();
+        if trimmed.starts_with("/v1/media/covers/")
+            || trimmed.starts_with("/v1/creators/media/")
+            || trimmed.starts_with("/assets/")
+        {
+            return Some(trimmed.to_string());
+        }
+        if std::env::var("MSYNC_DISABLE_COVER_MIRROR").ok().as_deref() == Some("1") {
+            return None;
+        }
+        if !is_mirrorable_upstream_cover_url(trimmed) {
+            return None;
+        }
+        let cover_id = cover_id_for_url(trimmed);
+        let hosted_path = format!("/v1/media/covers/{cover_id}");
+        if self.has_cover(&cover_id).await {
+            return Some(hosted_path);
+        }
+
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(6))
+            .redirect(reqwest::redirect::Policy::limited(3))
+            .user_agent("msync-cloud-api/0.2 (+https://msync.glcode.id)")
+            .build()
+            .ok()?;
+
+        let resp = client.get(trimmed).send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        if let Some(len) = resp.content_length() {
+            if len as usize > MAX_MIRRORED_COVER_BYTES {
+                return None;
+            }
+        }
+        let bytes = resp.bytes().await.ok()?;
+        if bytes.is_empty() || bytes.len() > MAX_MIRRORED_COVER_BYTES {
+            return None;
+        }
+        let mime = detect_image_mime(&bytes)?;
+        self.put_cover(&cover_id, mime, bytes.to_vec()).await.ok()?;
+        Some(hosted_path)
     }
 }

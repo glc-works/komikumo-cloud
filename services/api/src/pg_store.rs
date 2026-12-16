@@ -10,10 +10,10 @@ use crate::models::{
 };
 use crate::normalize::normalize_text;
 use crate::store::{
-    is_trusted_public_cover_url, sanitize_author, sanitize_chapter_number, sanitize_chapter_title,
+    is_self_hosted_cover_url, sanitize_author, sanitize_chapter_number, sanitize_chapter_title,
     sanitize_cover_url, sanitize_published_at, sanitize_release_year, sanitize_status,
-    sanitize_synopsis, sanitize_tags, DeleteCommentOutcome, AUTO_HIDE_REPORT_THRESHOLD,
-    MAX_CHAPTER_SYNC_BATCH, MAX_COMMENT_CHARS,
+    sanitize_synopsis, sanitize_tags, should_upgrade_cover, DeleteCommentOutcome,
+    AUTO_HIDE_REPORT_THRESHOLD, MAX_CHAPTER_SYNC_BATCH, MAX_COMMENT_CHARS,
 };
 
 const MIGRATION_0001: &str = include_str!("../migrations/0001_initial_catalog_social.sql");
@@ -1057,14 +1057,8 @@ impl PgCatalogStore {
         let synopsis = sanitize_synopsis(enrichment.synopsis.as_deref());
         let status = sanitize_status(enrichment.status.as_deref());
         let year = sanitize_release_year(enrichment.release_year);
-        let upgrade_cover = if existing_cover
-            .as_deref()
-            .is_none_or(|u| !is_trusted_public_cover_url(u))
-        {
-            sanitize_cover_url(enrichment.cover_url.as_deref())
-        } else {
-            None
-        };
+        let upgrade_cover = sanitize_cover_url(enrichment.cover_url.as_deref())
+            .filter(|candidate| should_upgrade_cover(existing_cover.as_deref(), candidate));
         let tags = sanitize_tags(Some(&enrichment.tags));
         let now = now_ms();
 
@@ -1124,6 +1118,49 @@ impl PgCatalogStore {
         .await?;
 
         self.get_work(work_id, viewer_sub).await
+    }
+
+    pub async fn list_works_needing_cover_mirror(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(String, String, Option<String>)>, sqlx::Error> {
+        let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+            r#"
+            SELECT work_id, canonical_title, cover_url
+            FROM canonical_works
+            WHERE cover_url IS NULL
+               OR (
+                   cover_url NOT LIKE '/v1/media/covers/%'
+                   AND cover_url NOT LIKE '/v1/creators/media/%'
+                   AND cover_url NOT LIKE '/assets/%'
+               )
+            ORDER BY updated_at_ms DESC, work_id ASC
+            LIMIT $1
+            "#,
+        )
+        .bind(limit.clamp(1, 200) as i64)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    pub async fn set_mirrored_cover_url(
+        &self,
+        work_id: &str,
+        cover_url: &str,
+    ) -> Result<bool, sqlx::Error> {
+        if !is_self_hosted_cover_url(cover_url) {
+            return Ok(false);
+        }
+        let res = sqlx::query(
+            "UPDATE canonical_works SET cover_url = $2, updated_at_ms = $3 WHERE work_id = $1",
+        )
+        .bind(work_id)
+        .bind(cover_url)
+        .bind(now_ms())
+        .execute(&self.pool)
+        .await?;
+        Ok(res.rows_affected() > 0)
     }
 
     pub async fn stats(&self) -> Result<CatalogStatsResponse, sqlx::Error> {

@@ -32,7 +32,7 @@ use crate::models::{
     WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::normalize_text;
-use crate::store::{is_trusted_public_cover_url, CatalogBackend, DeleteCommentOutcome};
+use crate::store::{is_self_hosted_cover_url, CatalogBackend, DeleteCommentOutcome};
 
 const COMMENT_RATE_WINDOW: Duration = Duration::from_secs(60);
 const COMMENT_RATE_MAX_PER_WINDOW: usize = 5;
@@ -222,6 +222,7 @@ pub fn build_router(state: AppState) -> Router {
             get(get_creator_chapter_pages),
         )
         .route("/v1/creators/media/{asset_id}", get(get_creator_media))
+        .route("/v1/media/covers/{cover_id}", get(get_catalog_cover))
         .merge(media_upload_route)
         .merge(batch_contribute_route)
         .layer(TraceLayer::new_for_http())
@@ -275,6 +276,24 @@ async fn list_works(
     Ok(Json(WorkListResponse { works }))
 }
 
+fn spawn_enrich_and_mirror(
+    store: Arc<CatalogBackend>,
+    media: Arc<MediaStore>,
+    work_id: String,
+    title: String,
+) {
+    tokio::spawn(async move {
+        if let Some(mut enrichment) = crate::anilist::fetch_anilist_metadata(&title).await {
+            if let Some(raw_cover) = enrichment.cover_url.as_deref() {
+                if let Some(hosted) = media.mirror_cover_from_trusted_url(raw_cover).await {
+                    enrichment.cover_url = Some(hosted);
+                }
+            }
+            let _ = store.enrich_work_metadata(&work_id, enrichment, None).await;
+        }
+    });
+}
+
 async fn resolve_work(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -296,16 +315,14 @@ async fn resolve_work(
     let needs_cover = summary
         .cover_url
         .as_deref()
-        .is_none_or(|u| !is_trusted_public_cover_url(u));
+        .is_none_or(|u| !is_self_hosted_cover_url(u));
     if state.enable_auto_enrich && (summary.synopsis.is_none() || needs_cover) {
-        let store = Arc::clone(&state.store);
-        let work_id = summary.work_id.clone();
-        let title = summary.canonical_title.clone();
-        tokio::spawn(async move {
-            if let Some(enrichment) = crate::anilist::fetch_anilist_metadata(&title).await {
-                let _ = store.enrich_work_metadata(&work_id, enrichment, None).await;
-            }
-        });
+        spawn_enrich_and_mirror(
+            Arc::clone(&state.store),
+            Arc::clone(&state.media),
+            summary.work_id.clone(),
+            summary.canonical_title.clone(),
+        );
     }
 
     Ok(Json(summary))
@@ -391,20 +408,18 @@ async fn contribute_works_batch(
         let needs_cover = summary
             .cover_url
             .as_deref()
-            .is_none_or(|u| !is_trusted_public_cover_url(u));
+            .is_none_or(|u| !is_self_hosted_cover_url(u));
         if state.enable_auto_enrich
             && auto_enrich_spawned < BATCH_CONTRIBUTE_MAX_AUTO_ENRICH
             && (summary.synopsis.is_none() || needs_cover)
         {
             auto_enrich_spawned += 1;
-            let store = Arc::clone(&state.store);
-            let work_id = summary.work_id.clone();
-            let title = summary.canonical_title.clone();
-            tokio::spawn(async move {
-                if let Some(enrichment) = crate::anilist::fetch_anilist_metadata(&title).await {
-                    let _ = store.enrich_work_metadata(&work_id, enrichment, None).await;
-                }
-            });
+            spawn_enrich_and_mirror(
+                Arc::clone(&state.store),
+                Arc::clone(&state.media),
+                summary.work_id.clone(),
+                summary.canonical_title.clone(),
+            );
         }
 
         processed += 1;
@@ -516,13 +531,20 @@ async fn enrich_work(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .ok_or(StatusCode::NOT_FOUND)?;
 
-    let Some(enrichment) = crate::anilist::fetch_anilist_metadata(&existing.canonical_title).await
+    let Some(mut enrichment) =
+        crate::anilist::fetch_anilist_metadata(&existing.canonical_title).await
     else {
         return Ok(Json(EnrichWorkResponse {
             work: existing,
             enriched: false,
         }));
     };
+
+    if let Some(raw_cover) = enrichment.cover_url.as_deref() {
+        if let Some(hosted) = state.media.mirror_cover_from_trusted_url(raw_cover).await {
+            enrichment.cover_url = Some(hosted);
+        }
+    }
 
     let updated = state
         .store
@@ -990,6 +1012,36 @@ async fn get_creator_media(
                 "public, max-age=31536000, immutable".to_string(),
             ),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        ],
+        bytes,
+    ))
+}
+
+async fn get_catalog_cover(
+    State(state): State<AppState>,
+    Path(cover_id): Path<String>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let (content_type, bytes) =
+        state
+            .media
+            .get_cover(&cover_id)
+            .await
+            .map_err(|err| match err {
+                MediaError::NotFound => StatusCode::NOT_FOUND,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            })?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, content_type),
+            (
+                header::CACHE_CONTROL,
+                "public, max-age=31536000, immutable".to_string(),
+            ),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+            (
+                header::HeaderName::from_static("cross-origin-resource-policy"),
+                "cross-origin".to_string(),
+            ),
         ],
         bytes,
     ))
@@ -2295,5 +2347,131 @@ mod tests {
                 .unwrap();
         assert_eq!(p1.works.len(), 1);
         assert_ne!(p0.works[0].work_id, p1.works[0].work_id);
+    }
+
+    #[tokio::test]
+    async fn self_hosted_cover_mirror_serves_immutable_headers_and_enforces_upgrade_rules() {
+        use crate::media::{cover_id_for_url, is_mirrorable_upstream_cover_url};
+
+        assert!(is_mirrorable_upstream_cover_url(
+            "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx105398.jpg"
+        ));
+        assert!(!is_mirrorable_upstream_cover_url(
+            "https://cdn.asurascans.com/asura-images/covers/foo.webp"
+        ));
+        assert!(!is_mirrorable_upstream_cover_url(
+            "http://127.0.0.1:8080/internal.jpg"
+        ));
+
+        let state = test_state(OidcConfig::dev_only());
+        let store = Arc::clone(&state.store);
+        let media = Arc::clone(&state.media);
+        let app = build_router(state);
+
+        let upstream = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx105398.jpg";
+        let cover_id = cover_id_for_url(upstream);
+        assert_eq!(cover_id, cover_id_for_url(upstream));
+
+        // Store a tiny valid PNG header payload as mirrored cover
+        let png_bytes = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00];
+        media
+            .put_cover(&cover_id, "image/png", png_bytes.clone())
+            .await
+            .expect("put_cover");
+
+        let hosted_path = format!("/v1/media/covers/{cover_id}");
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(&hosted_path)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("public, max-age=31536000, immutable")
+        );
+        assert_eq!(
+            resp.headers()
+                .get("cross-origin-resource-policy")
+                .and_then(|v| v.to_str().ok()),
+            Some("cross-origin")
+        );
+        let body = resp.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(body.as_ref(), png_bytes.as_slice());
+
+        // Self-hosted cover upgrades external AniList URL and is never downgraded back
+        let created = store
+            .resolve_or_create(
+                WorkResolveRequest {
+                    title: "Tower of God".into(),
+                    author: None,
+                    fingerprint: CanonicalWorkFingerprint {
+                        normalized_title: "tower of god".into(),
+                        normalized_author: None,
+                        external_ids: None,
+                        canonical_tags: None,
+                    },
+                    synopsis: None,
+                    status: None,
+                    release_year: None,
+                    cover_url: Some(upstream.into()),
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.cover_url.as_deref(), Some(upstream));
+        assert_eq!(
+            store
+                .list_works_needing_cover_mirror(10)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+
+        let upgraded = store
+            .enrich_work_metadata(
+                &created.work_id,
+                crate::anilist::AnilistEnrichment {
+                    cover_url: Some(hosted_path.clone()),
+                    ..Default::default()
+                },
+                None,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(upgraded.cover_url.as_deref(), Some(hosted_path.as_str()));
+        assert!(store
+            .list_works_needing_cover_mirror(10)
+            .await
+            .unwrap()
+            .is_empty());
+
+        let after_external = store
+            .enrich_work_metadata(
+                &created.work_id,
+                crate::anilist::AnilistEnrichment {
+                    cover_url: Some(upstream.into()),
+                    ..Default::default()
+                },
+                None,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            after_external.cover_url.as_deref(),
+            Some(hosted_path.as_str())
+        );
     }
 }

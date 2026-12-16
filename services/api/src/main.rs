@@ -69,10 +69,17 @@ async fn main() {
         .as_deref()
         != Some("1");
 
+    let store = Arc::new(backend);
+    let media = Arc::new(media);
+
+    if enable_auto_enrich {
+        spawn_cover_backfill_worker(Arc::clone(&store), Arc::clone(&media));
+    }
+
     let state = AppState {
-        store: Arc::new(backend),
+        store,
         creators: Arc::new(creators),
-        media: Arc::new(media),
+        media,
         auth: AuthVerifier::new(oidc_cfg),
         rate_limiter: WriteRateLimiter::default(),
         enable_auto_enrich,
@@ -84,4 +91,71 @@ async fn main() {
         .await
         .expect("bind TCP listener");
     axum::serve(listener, app).await.expect("serve axum");
+}
+
+/// Slowly mirrors existing external/broken covers to local MediaStore (1 work / 2.5s)
+/// so user browsers never hotlink upstream CDNs while staying far below AniList rate limits.
+fn spawn_cover_backfill_worker(store: Arc<CatalogBackend>, media: Arc<MediaStore>) {
+    tokio::spawn(async move {
+        use std::collections::HashMap;
+        use std::time::{Duration, Instant};
+
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        let mut attempted: HashMap<String, Instant> = HashMap::new();
+        let retry_cooldown = Duration::from_secs(12 * 3600);
+
+        loop {
+            let now = Instant::now();
+            attempted.retain(|_, ts| now.duration_since(*ts) < retry_cooldown);
+
+            match store.list_works_needing_cover_mirror(40).await {
+                Ok(works) => {
+                    let mut processed = 0usize;
+                    for (work_id, title, existing_cover) in works {
+                        if attempted.contains_key(&work_id) {
+                            continue;
+                        }
+                        attempted.insert(work_id.clone(), Instant::now());
+
+                        // Fast path: existing cover is already on an allowlisted metadata CDN -> mirror directly.
+                        if let Some(url) = existing_cover.as_deref() {
+                            if let Some(hosted) = media.mirror_cover_from_trusted_url(url).await {
+                                let _ = store.set_mirrored_cover_url(&work_id, &hosted).await;
+                                processed += 1;
+                                tokio::time::sleep(Duration::from_millis(1200)).await;
+                                continue;
+                            }
+                        }
+
+                        // Otherwise fetch AniList once, mirror cover locally, and persist enriched metadata.
+                        if let Some(mut enrichment) =
+                            crate::anilist::fetch_anilist_metadata(&title).await
+                        {
+                            if let Some(raw_cover) = enrichment.cover_url.as_deref() {
+                                if let Some(hosted) =
+                                    media.mirror_cover_from_trusted_url(raw_cover).await
+                                {
+                                    enrichment.cover_url = Some(hosted);
+                                }
+                            }
+                            let _ = store.enrich_work_metadata(&work_id, enrichment, None).await;
+                        }
+                        processed += 1;
+                        tokio::time::sleep(Duration::from_millis(2500)).await;
+                        if processed >= 25 {
+                            break;
+                        }
+                    }
+                    if processed > 0 {
+                        tracing::info!(processed, "Cover mirror backfill sweep completed");
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "Cover mirror backfill query failed");
+                }
+            }
+
+            tokio::time::sleep(Duration::from_secs(1800)).await;
+        }
+    });
 }

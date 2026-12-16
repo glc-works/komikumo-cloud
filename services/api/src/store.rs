@@ -66,8 +66,14 @@ fn extract_https_host(url: &str) -> Option<&str> {
     }
 }
 
+pub(crate) fn is_self_hosted_cover_url(url: &str) -> bool {
+    url.starts_with("/v1/media/covers/")
+        || url.starts_with("/v1/creators/media/")
+        || url.starts_with("/assets/")
+}
+
 pub(crate) fn is_trusted_public_cover_url(url: &str) -> bool {
-    if url.starts_with("/assets/") || url.starts_with("/v1/creators/media/") {
+    if is_self_hosted_cover_url(url) {
         return true;
     }
     let Some(host) = extract_https_host(url) else {
@@ -79,12 +85,21 @@ pub(crate) fn is_trusted_public_cover_url(url: &str) -> bool {
         .any(|s| lower == *s || lower.ends_with(&format!(".{s}")))
 }
 
+pub(crate) fn should_upgrade_cover(existing: Option<&str>, candidate: &str) -> bool {
+    match existing {
+        None => true,
+        Some(cur) if is_self_hosted_cover_url(cur) => false,
+        Some(_) if is_self_hosted_cover_url(candidate) => true,
+        Some(cur) => !is_trusted_public_cover_url(cur),
+    }
+}
+
 pub(crate) fn sanitize_cover_url(raw: Option<&str>) -> Option<String> {
     let s = raw?.trim();
     if s.is_empty() || s.len() > 500 || s.chars().any(char::is_whitespace) {
         return None;
     }
-    if s.starts_with("/assets/") || s.starts_with("/v1/creators/media/") {
+    if is_self_hosted_cover_url(s) {
         return Some(s.to_string());
     }
     if let Some(host) = extract_https_host(s) {
@@ -757,12 +772,8 @@ impl CatalogStore {
         if record.release_year.is_none() {
             record.release_year = sanitize_release_year(enrichment.release_year);
         }
-        if record
-            .cover_url
-            .as_deref()
-            .is_none_or(|u| !is_trusted_public_cover_url(u))
-        {
-            if let Some(clean_cover) = sanitize_cover_url(enrichment.cover_url.as_deref()) {
+        if let Some(clean_cover) = sanitize_cover_url(enrichment.cover_url.as_deref()) {
+            if should_upgrade_cover(record.cover_url.as_deref(), &clean_cover) {
                 record.cover_url = Some(clean_cover);
             }
         }
@@ -773,6 +784,41 @@ impl CatalogStore {
             }
         }
         Some(summarize(record, viewer_sub))
+    }
+
+    pub fn list_works_needing_cover_mirror(
+        &self,
+        limit: usize,
+    ) -> Vec<(String, String, Option<String>)> {
+        let guard = self.works.read().expect("catalog lock");
+        guard
+            .values()
+            .filter(|w| {
+                w.cover_url
+                    .as_deref()
+                    .is_none_or(|u| !is_self_hosted_cover_url(u))
+            })
+            .take(limit)
+            .map(|w| {
+                (
+                    w.work_id.clone(),
+                    w.canonical_title.clone(),
+                    w.cover_url.clone(),
+                )
+            })
+            .collect()
+    }
+
+    pub fn set_mirrored_cover_url(&self, work_id: &str, cover_url: &str) -> bool {
+        if !is_self_hosted_cover_url(cover_url) {
+            return false;
+        }
+        let mut guard = self.works.write().expect("catalog lock");
+        let Some(record) = guard.get_mut(work_id) else {
+            return false;
+        };
+        record.cover_url = Some(cover_url.to_string());
+        true
     }
 
     pub fn stats(&self) -> CatalogStatsResponse {
@@ -865,6 +911,27 @@ impl CatalogBackend {
                 pg.enrich_work_metadata(work_id, enrichment, viewer_sub)
                     .await
             }
+        }
+    }
+
+    pub async fn list_works_needing_cover_mirror(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(String, String, Option<String>)>, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.list_works_needing_cover_mirror(limit)),
+            Self::Postgres(pg) => pg.list_works_needing_cover_mirror(limit).await,
+        }
+    }
+
+    pub async fn set_mirrored_cover_url(
+        &self,
+        work_id: &str,
+        cover_url: &str,
+    ) -> Result<bool, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.set_mirrored_cover_url(work_id, cover_url)),
+            Self::Postgres(pg) => pg.set_mirrored_cover_url(work_id, cover_url).await,
         }
     }
 
