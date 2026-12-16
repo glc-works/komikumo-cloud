@@ -383,6 +383,14 @@ pub struct CatalogStatsResponse {
     pub rating_count: usize,
     pub comment_count: usize,
     pub storage_backend: String,
+    #[serde(default)]
+    pub mirrored_cover_count: usize,
+    #[serde(default)]
+    pub enriched_work_count: usize,
+    #[serde(default)]
+    pub alias_count: usize,
+    #[serde(default)]
+    pub source_signal_count: usize,
 }
 
 #[derive(Debug, Clone, Deserialize)]

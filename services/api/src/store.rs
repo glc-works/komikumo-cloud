@@ -530,23 +530,60 @@ impl CatalogStore {
         guard.insert(work_id, record);
         summary
     }
+}
 
+#[derive(Debug, Default, Clone)]
+pub struct ListWorksFilter<'a> {
+    pub query: Option<&'a str>,
+    pub tag: Option<&'a str>,
+    pub status: Option<&'a str>,
+    pub sort: Option<&'a str>,
+    pub limit: usize,
+    pub offset: usize,
+}
+
+impl CatalogStore {
     pub fn list_works(
         &self,
-        query: Option<&str>,
+        filter: &ListWorksFilter<'_>,
         viewer_sub: Option<&str>,
-        limit: usize,
-        offset: usize,
     ) -> Vec<WorkSummary> {
         let guard = self.works.read().expect("catalog lock");
-        let norm_q = query.map(normalize_text).filter(|q| !q.is_empty());
-        let mut results: Vec<(f64, WorkSummary)> = guard
+        let norm_q = filter.query.map(normalize_text).filter(|q| !q.is_empty());
+        let norm_tag = filter
+            .tag
+            .map(|t| t.trim().to_ascii_lowercase())
+            .filter(|t| !t.is_empty());
+        let norm_status = filter.status.and_then(|s| sanitize_status(Some(s)));
+        let sort_mode = filter
+            .sort
+            .map(|s| s.trim().to_ascii_lowercase())
+            .unwrap_or_default();
+
+        let mut results: Vec<(f64, i64, WorkSummary)> = guard
             .values()
             .filter_map(|w| {
+                if let Some(st) = norm_status.as_deref() {
+                    if w.status.as_deref() != Some(st) {
+                        return None;
+                    }
+                }
+                if let Some(tg) = norm_tag.as_deref() {
+                    let has_tag = w.tags.iter().any(|t| t.eq_ignore_ascii_case(tg));
+                    if !has_tag {
+                        return None;
+                    }
+                }
                 let score = match &norm_q {
                     None => 1.0,
                     Some(q) => {
-                        if w.normalized_title.contains(q) || w.aliases.iter().any(|a| a.contains(q))
+                        let author_match = w
+                            .normalized_author
+                            .as_deref()
+                            .is_some_and(|a| a.contains(q));
+                        if w.normalized_title.contains(q)
+                            || author_match
+                            || w.aliases.iter().any(|a| a.contains(q))
                         {
                             1.0
                         } else {
@@ -559,23 +596,66 @@ impl CatalogStore {
                         }
                     }
                 };
-                Some((score, summarize(w, viewer_sub)))
+                let latest_activity_ms = w
+                    .chapters
+                    .values()
+                    .filter_map(|c| c.published_at_ms)
+                    .max()
+                    .unwrap_or(0)
+                    .max(
+                        w.comments
+                            .iter()
+                            .map(|c| c.created_at_ms)
+                            .max()
+                            .unwrap_or(0),
+                    );
+                Some((score, latest_activity_ms, summarize(w, viewer_sub)))
             })
             .collect();
+
         results.sort_by(|a, b| {
-            b.0.partial_cmp(&a.0)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| b.1.rating_count.cmp(&a.1.rating_count))
-                .then_with(|| a.1.work_id.cmp(&b.1.work_id))
+            let score_ord = if norm_q.is_some() {
+                b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal)
+            } else {
+                std::cmp::Ordering::Equal
+            };
+            score_ord
+                .then_with(|| match sort_mode.as_str() {
+                    "comments" => {
+                        b.2.comment_count
+                            .cmp(&a.2.comment_count)
+                            .then_with(|| b.2.rating_count.cmp(&a.2.rating_count))
+                    }
+                    "updated" => {
+                        b.1.cmp(&a.1)
+                            .then_with(|| {
+                                b.2.latest_chapter
+                                    .unwrap_or(-1.0)
+                                    .partial_cmp(&a.2.latest_chapter.unwrap_or(-1.0))
+                                    .unwrap_or(std::cmp::Ordering::Equal)
+                            })
+                            .then_with(|| b.2.chapter_count.cmp(&a.2.chapter_count))
+                    }
+                    _ => {
+                        b.2.average_rating
+                            .partial_cmp(&a.2.average_rating)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                            .then_with(|| b.2.rating_count.cmp(&a.2.rating_count))
+                    }
+                })
+                .then_with(|| a.2.work_id.cmp(&b.2.work_id))
         });
+
         results
             .into_iter()
-            .skip(offset)
-            .take(limit.clamp(1, 200))
-            .map(|(_, s)| s)
+            .skip(filter.offset)
+            .take(filter.limit.clamp(1, 200))
+            .map(|(_, _, s)| s)
             .collect()
     }
+}
 
+impl CatalogStore {
     pub fn get_work(&self, work_id: &str, viewer_sub: Option<&str>) -> Option<WorkSummary> {
         let guard = self.works.read().expect("catalog lock");
         guard.get(work_id).map(|w| summarize(w, viewer_sub))
@@ -927,7 +1007,81 @@ impl CatalogStore {
         viewer_sub: Option<&str>,
     ) -> Option<WorkSummary> {
         let mut guard = self.works.write().expect("catalog lock");
-        let record = guard.get_mut(work_id)?;
+        if !guard.contains_key(work_id) {
+            return None;
+        }
+
+        // Auto-dedup: if enrichment reveals an AniList/MAL ID already owned by another work,
+        // merge this duplicate into the existing canonical work instead of leaving two entries.
+        let existing_primary = guard
+            .iter()
+            .find(|(other_id, w)| {
+                other_id.as_str() != work_id
+                    && external_ids_match(&w.external_ids, &enrichment.external_ids)
+            })
+            .map(|(id, _)| id.clone());
+
+        let target_id = if let Some(primary_id) = existing_primary {
+            if let Some(dup) = guard.remove(work_id) {
+                if let Some(primary) = guard.get_mut(&primary_id) {
+                    if !dup.normalized_title.is_empty()
+                        && dup.normalized_title != primary.normalized_title
+                        && !primary.aliases.contains(&dup.normalized_title)
+                    {
+                        primary.aliases.push(dup.normalized_title.clone());
+                        primary.alias_records.entry(dup.normalized_title).or_insert(
+                            WorkAliasRecord {
+                                title: dup.canonical_title,
+                                kind: "merged".to_string(),
+                            },
+                        );
+                    }
+                    for a in dup.aliases {
+                        if !primary.aliases.contains(&a) {
+                            primary.aliases.push(a);
+                        }
+                    }
+                    for (k, v) in dup.alias_records {
+                        primary.alias_records.entry(k).or_insert(v);
+                    }
+                    for (k, v) in dup.ratings {
+                        primary.ratings.entry(k).or_insert(v);
+                    }
+                    for mut c in dup.comments {
+                        c.work_id = primary_id.clone();
+                        primary.comments.push(c);
+                    }
+                    for (k, v) in dup.chapters {
+                        primary.chapters.entry(k).or_insert(v);
+                    }
+                    for (k, v) in dup.tracker_listings {
+                        primary.tracker_listings.entry(k).or_insert(v);
+                    }
+                    for (k, v) in dup.official_links {
+                        primary.official_links.entry(k).or_insert(v);
+                    }
+                    for (k, v) in dup.source_availability {
+                        primary
+                            .source_availability
+                            .entry(k)
+                            .and_modify(|cur| {
+                                cur.report_count += v.report_count;
+                                if let Some(ch) = v.latest_chapter {
+                                    cur.latest_chapter =
+                                        Some(cur.latest_chapter.map_or(ch, |c| c.max(ch)));
+                                }
+                            })
+                            .or_insert(v);
+                    }
+                    merge_external_ids(&mut primary.external_ids, &dup.external_ids);
+                }
+            }
+            primary_id
+        } else {
+            work_id.to_string()
+        };
+
+        let record = guard.get_mut(&target_id)?;
         merge_external_ids(&mut record.external_ids, &enrichment.external_ids);
         if record.author.is_none() {
             if let Some(author) = sanitize_author(enrichment.author.as_deref()) {
@@ -1210,11 +1364,29 @@ impl CatalogStore {
             .values()
             .map(|w| w.comments.iter().filter(|c| c.is_visible()).count())
             .sum();
+        let mirrored_cover_count = guard
+            .values()
+            .filter(|w| {
+                w.cover_url
+                    .as_deref()
+                    .is_some_and(|u| u.starts_with("/v1/media/covers/"))
+            })
+            .count();
+        let enriched_work_count = guard
+            .values()
+            .filter(|w| w.external_ids.anilist.is_some() || !w.tracker_listings.is_empty())
+            .count();
+        let alias_count: usize = guard.values().map(|w| w.alias_records.len()).sum();
+        let source_signal_count: usize = guard.values().map(|w| w.source_availability.len()).sum();
         CatalogStatsResponse {
             work_count,
             rating_count,
             comment_count,
             storage_backend: "memory".to_string(),
+            mirrored_cover_count,
+            enriched_work_count,
+            alias_count,
+            source_signal_count,
         }
     }
 }
@@ -1246,14 +1418,12 @@ impl CatalogBackend {
 
     pub async fn list_works(
         &self,
-        query: Option<&str>,
+        filter: &ListWorksFilter<'_>,
         viewer_sub: Option<&str>,
-        limit: usize,
-        offset: usize,
     ) -> Result<Vec<WorkSummary>, sqlx::Error> {
         match self {
-            Self::Memory(s) => Ok(s.list_works(query, viewer_sub, limit, offset)),
-            Self::Postgres(pg) => pg.list_works(query, viewer_sub, limit, offset).await,
+            Self::Memory(s) => Ok(s.list_works(filter, viewer_sub)),
+            Self::Postgres(pg) => pg.list_works(filter, viewer_sub).await,
         }
     }
 

@@ -108,6 +108,9 @@ pub struct AppState {
 #[derive(Debug, Deserialize)]
 pub struct ListWorksQuery {
     pub q: Option<String>,
+    pub tag: Option<String>,
+    pub status: Option<String>,
+    pub sort: Option<String>,
     pub limit: Option<usize>,
     pub offset: Option<usize>,
 }
@@ -263,16 +266,17 @@ async fn list_works(
     Query(query): Query<ListWorksQuery>,
 ) -> Result<Json<WorkListResponse>, StatusCode> {
     let viewer = state.auth.authenticate(&headers).await;
-    let limit = query.limit.unwrap_or(60).clamp(1, 200);
-    let offset = query.offset.unwrap_or(0);
+    let filter = crate::store::ListWorksFilter {
+        query: query.q.as_deref(),
+        tag: query.tag.as_deref(),
+        status: query.status.as_deref(),
+        sort: query.sort.as_deref(),
+        limit: query.limit.unwrap_or(60).clamp(1, 200),
+        offset: query.offset.unwrap_or(0),
+    };
     let works = state
         .store
-        .list_works(
-            query.q.as_deref(),
-            viewer.as_ref().map(|v| v.sub.as_str()),
-            limit,
-            offset,
-        )
+        .list_works(&filter, viewer.as_ref().map(|v| v.sub.as_str()))
         .await
         .map_err(|err| {
             tracing::error!(error = %err, "list_works failed");
@@ -2691,5 +2695,139 @@ mod tests {
         assert_eq!(det.source_availability.len(), 1);
         assert_eq!(det.source_availability[0].source_key, "mihon:987654321");
         assert_eq!(det.source_availability[0].latest_chapter, Some(200.0));
+    }
+
+    #[tokio::test]
+    async fn discovery_filters_alias_search_auto_dedup_and_extended_stats() {
+        let state = test_state(OidcConfig::dev_only());
+        let store = state.store.clone();
+        let app = build_router(state);
+
+        // Seed two separate works that later prove to be the same AniList ID
+        let contrib = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/works/contribute-batch")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "items": [
+                                {
+                                    "title": "Solo Leveling",
+                                    "author": "Chugong",
+                                    "status": "completed",
+                                    "fingerprint": {
+                                        "normalizedTitle": "solo leveling",
+                                        "canonicalTags": ["Action", "Manhwa"],
+                                        "externalIds": { "anilist": 105398 }
+                                    },
+                                    "chapters": [{ "chapterNumber": 100.0, "chapterTitle": "Jeju" }],
+                                    "sourceSignals": [{ "sourceKey": "mihon:111", "latestChapter": 100.0 }]
+                                },
+                                {
+                                    "title": "Na Honjaman Level Up",
+                                    "status": "ongoing",
+                                    "fingerprint": {
+                                        "normalizedTitle": "na honjaman level up",
+                                        "canonicalTags": ["Fantasy"]
+                                    },
+                                    "chapters": [{ "chapterNumber": 179.0, "chapterTitle": "Finale" }]
+                                },
+                                {
+                                    "title": "Frieren",
+                                    "author": "Kanehito Yamada",
+                                    "status": "ongoing",
+                                    "fingerprint": {
+                                        "normalizedTitle": "frieren",
+                                        "canonicalTags": ["Adventure", "Fantasy"]
+                                    },
+                                    "chapters": [{ "chapterNumber": 135.0, "chapterTitle": "Journey" }]
+                                }
+                            ]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(contrib.status(), StatusCode::OK);
+        let contrib_body: BatchContributeResponse =
+            serde_json::from_slice(&contrib.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(contrib_body.work_ids.len(), 3);
+        let primary_id = contrib_body.work_ids[0].clone();
+        let dup_id = contrib_body.work_ids[1].clone();
+
+        // Enriching the duplicate with matching anilist=105398 merges it into primary_id!
+        let merged = store
+            .enrich_work_metadata(
+                &dup_id,
+                crate::anilist::AnilistEnrichment {
+                    author: Some("Chugong".into()),
+                    synopsis: Some("Weakest hunter rises.".into()),
+                    status: Some("completed".into()),
+                    release_year: Some(2018),
+                    cover_url: None,
+                    tags: vec!["Action".into()],
+                    external_ids: crate::models::WireExternalIds {
+                        anilist: Some(105398),
+                        ..Default::default()
+                    },
+                    aliases: vec![crate::models::WorkAliasRecord {
+                        title: "Ore dake Level Up na Ken".into(),
+                        kind: "romaji".into(),
+                    }],
+                    tracker_listings: vec![],
+                    official_links: vec![],
+                },
+                None,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(merged.work_id, primary_id);
+        assert_eq!(merged.latest_chapter, Some(179.0));
+
+        // Search by alias & filter by tag/status
+        let alias_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/v1/works?q=ore+dake&status=completed&tag=manhwa")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(alias_resp.status(), StatusCode::OK);
+        let alias_list: WorkListResponse =
+            serde_json::from_slice(&alias_resp.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(alias_list.works.len(), 1);
+        assert_eq!(alias_list.works[0].work_id, primary_id);
+
+        // Stats reflect merged count (2 works, not 3), enriched count, alias count, and source signal count
+        let stats_resp = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/v1/stats")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(stats_resp.status(), StatusCode::OK);
+        let stats: CatalogStatsResponse =
+            serde_json::from_slice(&stats_resp.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(stats.work_count, 2);
+        assert_eq!(stats.enriched_work_count, 1);
+        assert!(stats.alias_count >= 2);
+        assert_eq!(stats.source_signal_count, 1);
     }
 }

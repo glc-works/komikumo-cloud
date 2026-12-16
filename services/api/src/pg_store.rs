@@ -247,16 +247,30 @@ impl PgCatalogStore {
 
     pub async fn list_works(
         &self,
-        query: Option<&str>,
+        filter: &crate::store::ListWorksFilter<'_>,
         viewer_sub: Option<&str>,
-        limit: usize,
-        offset: usize,
     ) -> Result<Vec<WorkSummary>, sqlx::Error> {
-        let norm_q = query.map(normalize_text).filter(|q| !q.is_empty());
-        let limit_i64 = (limit.clamp(1, 200)) as i64;
-        let offset_i64 = offset as i64;
-        let rows = if let Some(q) = norm_q {
-            sqlx::query(
+        let norm_q = filter.query.map(normalize_text).filter(|q| !q.is_empty());
+        let norm_tag = filter
+            .tag
+            .map(|t| t.trim().to_ascii_lowercase())
+            .filter(|t| !t.is_empty());
+        let norm_status = filter.status.and_then(|s| sanitize_status(Some(s)));
+        let sort_mode = filter
+            .sort
+            .map(|s| s.trim().to_ascii_lowercase())
+            .unwrap_or_default();
+        let limit_i64 = (filter.limit.clamp(1, 200)) as i64;
+        let offset_i64 = filter.offset as i64;
+
+        let order_clause = match sort_mode.as_str() {
+            "comments" => "comment_count DESC, rating_count DESC, w.work_id ASC",
+            "updated" => "w.updated_at_ms DESC, latest_chapter DESC NULLS LAST, w.work_id ASC",
+            _ => "average_rating DESC, rating_count DESC, w.updated_at_ms DESC, w.work_id ASC",
+        };
+
+        let sql = if norm_q.is_some() {
+            format!(
                 r#"
                 SELECT
                     w.work_id,
@@ -280,25 +294,26 @@ impl PgCatalogStore {
                     (SELECT MAX(wc.chapter_number) FROM work_chapters wc WHERE wc.work_id = w.work_id) AS latest_chapter
                 FROM canonical_works w
                 LEFT JOIN work_ratings r ON r.work_id = w.work_id
-                WHERE w.normalized_title LIKE '%' || $1 || '%'
-                   OR (w.normalized_title % $1 AND similarity(w.normalized_title, $1) >= 0.35)
-                   OR EXISTS (
-                       SELECT 1 FROM work_aliases a
-                       WHERE a.work_id = w.work_id AND a.normalized_alias LIKE '%' || $1 || '%'
-                   )
+                WHERE (
+                    w.normalized_title LIKE '%' || $1 || '%'
+                    OR (w.normalized_author IS NOT NULL AND w.normalized_author LIKE '%' || $1 || '%')
+                    OR (w.normalized_title % $1 AND similarity(w.normalized_title, $1) >= 0.35)
+                    OR EXISTS (
+                        SELECT 1 FROM work_aliases a
+                        WHERE a.work_id = w.work_id AND a.normalized_alias LIKE '%' || $1 || '%'
+                    )
+                )
+                  AND ($3::TEXT IS NULL OR w.status = $3)
+                  AND ($4::TEXT IS NULL OR EXISTS (
+                      SELECT 1 FROM unnest(w.canonical_tags) AS t WHERE lower(t) = $4
+                  ))
                 GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id
-                ORDER BY similarity(w.normalized_title, $1) DESC, rating_count DESC, w.work_id ASC
-                LIMIT $3 OFFSET $4
+                ORDER BY similarity(w.normalized_title, $1) DESC, {order_clause}
+                LIMIT $5 OFFSET $6
                 "#,
             )
-            .bind(&q)
-            .bind(viewer_sub)
-            .bind(limit_i64)
-            .bind(offset_i64)
-            .fetch_all(&self.pool)
-            .await?
         } else {
-            sqlx::query(
+            format!(
                 r#"
                 SELECT
                     w.work_id,
@@ -322,16 +337,36 @@ impl PgCatalogStore {
                     (SELECT MAX(wc.chapter_number) FROM work_chapters wc WHERE wc.work_id = w.work_id) AS latest_chapter
                 FROM canonical_works w
                 LEFT JOIN work_ratings r ON r.work_id = w.work_id
+                WHERE ($2::TEXT IS NULL OR w.status = $2)
+                  AND ($3::TEXT IS NULL OR EXISTS (
+                      SELECT 1 FROM unnest(w.canonical_tags) AS t WHERE lower(t) = $3
+                  ))
                 GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id
-                ORDER BY rating_count DESC, w.updated_at_ms DESC, w.work_id ASC
-                LIMIT $2 OFFSET $3
+                ORDER BY {order_clause}
+                LIMIT $4 OFFSET $5
                 "#,
             )
-            .bind(viewer_sub)
-            .bind(limit_i64)
-            .bind(offset_i64)
-            .fetch_all(&self.pool)
-            .await?
+        };
+
+        let rows = if let Some(q) = norm_q {
+            sqlx::query(&sql)
+                .bind(&q)
+                .bind(viewer_sub)
+                .bind(norm_status.as_deref())
+                .bind(norm_tag.as_deref())
+                .bind(limit_i64)
+                .bind(offset_i64)
+                .fetch_all(&self.pool)
+                .await?
+        } else {
+            sqlx::query(&sql)
+                .bind(viewer_sub)
+                .bind(norm_status.as_deref())
+                .bind(norm_tag.as_deref())
+                .bind(limit_i64)
+                .bind(offset_i64)
+                .fetch_all(&self.pool)
+                .await?
         };
 
         Ok(rows.into_iter().map(row_to_summary).collect())
@@ -1045,14 +1080,155 @@ impl PgCatalogStore {
         enrichment: AnilistEnrichment,
         viewer_sub: Option<&str>,
     ) -> Result<Option<WorkSummary>, sqlx::Error> {
-        let existing: Option<(Option<String>,)> =
-            sqlx::query_as("SELECT cover_url FROM canonical_works WHERE work_id = $1")
-                .bind(work_id)
-                .fetch_optional(&self.pool)
-                .await?;
-        let Some((existing_cover,)) = existing else {
+        let existing: Option<(String, String, Option<String>)> = sqlx::query_as(
+            "SELECT canonical_title, normalized_title, cover_url FROM canonical_works WHERE work_id = $1",
+        )
+        .bind(work_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some((dup_title, dup_norm_title, mut existing_cover)) = existing else {
             return Ok(None);
         };
+
+        // Auto-dedup: if enrichment's AniList or MAL ID already belongs to another canonical work,
+        // merge this duplicate's aliases, chapters, ratings, comments, trackers, and sources into it.
+        let colliding_primary: Option<String> =
+            if enrichment.external_ids.anilist.is_some() || enrichment.external_ids.mal.is_some() {
+                sqlx::query_scalar(
+                    r#"
+                    SELECT work_id FROM canonical_works
+                    WHERE work_id <> $1
+                      AND (
+                          ($2::BIGINT IS NOT NULL AND anilist_id = $2)
+                          OR ($3::BIGINT IS NOT NULL AND mal_id = $3)
+                      )
+                    ORDER BY created_at_ms ASC
+                    LIMIT 1
+                    "#,
+                )
+                .bind(work_id)
+                .bind(enrichment.external_ids.anilist)
+                .bind(enrichment.external_ids.mal)
+                .fetch_optional(&self.pool)
+                .await?
+            } else {
+                None
+            };
+
+        let target_work_id = if let Some(primary_id) = colliding_primary {
+            let mut tx = self.pool.begin().await?;
+            if !dup_norm_title.is_empty() {
+                let _ = sqlx::query(
+                    r#"
+                    INSERT INTO work_aliases (work_id, normalized_alias, raw_title, source_kind)
+                    VALUES ($1, $2, $3, 'merged')
+                    ON CONFLICT (work_id, normalized_alias) DO NOTHING
+                    "#,
+                )
+                .bind(&primary_id)
+                .bind(&dup_norm_title)
+                .bind(&dup_title)
+                .execute(&mut *tx)
+                .await;
+            }
+            let _ = sqlx::query(
+                r#"
+                INSERT INTO work_aliases (work_id, normalized_alias, raw_title, source_kind)
+                SELECT $1, normalized_alias, raw_title, source_kind
+                FROM work_aliases WHERE work_id = $2
+                ON CONFLICT (work_id, normalized_alias) DO NOTHING
+                "#,
+            )
+            .bind(&primary_id)
+            .bind(work_id)
+            .execute(&mut *tx)
+            .await;
+            let _ = sqlx::query(
+                r#"
+                INSERT INTO work_chapters (work_id, chapter_key, chapter_number, volume_number, chapter_title, published_at_ms, created_at_ms, updated_at_ms)
+                SELECT $1, chapter_key, chapter_number, volume_number, chapter_title, published_at_ms, created_at_ms, updated_at_ms
+                FROM work_chapters WHERE work_id = $2
+                ON CONFLICT (work_id, chapter_key) DO NOTHING
+                "#,
+            )
+            .bind(&primary_id)
+            .bind(work_id)
+            .execute(&mut *tx)
+            .await;
+            let _ = sqlx::query(
+                r#"
+                INSERT INTO work_ratings (work_id, user_sub, author_handle, stars, review, updated_at_ms)
+                SELECT $1, user_sub, author_handle, stars, review, updated_at_ms
+                FROM work_ratings WHERE work_id = $2
+                ON CONFLICT (work_id, user_sub) DO NOTHING
+                "#,
+            )
+            .bind(&primary_id)
+            .bind(work_id)
+            .execute(&mut *tx)
+            .await;
+            let _ = sqlx::query("UPDATE work_comments SET work_id = $1 WHERE work_id = $2")
+                .bind(&primary_id)
+                .bind(work_id)
+                .execute(&mut *tx)
+                .await;
+            let _ = sqlx::query(
+                r#"
+                INSERT INTO work_tracker_listings (work_id, tracker, remote_id, listed_title, url, updated_at_ms)
+                SELECT $1, tracker, remote_id, listed_title, url, updated_at_ms
+                FROM work_tracker_listings WHERE work_id = $2
+                ON CONFLICT (work_id, tracker) DO NOTHING
+                "#,
+            )
+            .bind(&primary_id)
+            .bind(work_id)
+            .execute(&mut *tx)
+            .await;
+            let _ = sqlx::query(
+                r#"
+                INSERT INTO work_official_links (work_id, url, site, lang)
+                SELECT $1, url, site, lang
+                FROM work_official_links WHERE work_id = $2
+                ON CONFLICT (work_id, url) DO NOTHING
+                "#,
+            )
+            .bind(&primary_id)
+            .bind(work_id)
+            .execute(&mut *tx)
+            .await;
+            let _ = sqlx::query(
+                r#"
+                INSERT INTO work_source_availability (work_id, source_key, lang, latest_chapter, report_count, updated_at_ms)
+                SELECT $1, source_key, lang, latest_chapter, report_count, updated_at_ms
+                FROM work_source_availability WHERE work_id = $2
+                ON CONFLICT (work_id, source_key) DO UPDATE SET
+                    report_count = work_source_availability.report_count + EXCLUDED.report_count,
+                    latest_chapter = GREATEST(
+                        COALESCE(work_source_availability.latest_chapter, 0),
+                        COALESCE(EXCLUDED.latest_chapter, 0)
+                    )
+                "#,
+            )
+            .bind(&primary_id)
+            .bind(work_id)
+            .execute(&mut *tx)
+            .await;
+            let _ = sqlx::query("DELETE FROM canonical_works WHERE work_id = $1")
+                .bind(work_id)
+                .execute(&mut *tx)
+                .await;
+            tx.commit().await?;
+            existing_cover =
+                sqlx::query_scalar("SELECT cover_url FROM canonical_works WHERE work_id = $1")
+                    .bind(&primary_id)
+                    .fetch_optional(&self.pool)
+                    .await?
+                    .flatten();
+            primary_id
+        } else {
+            work_id.to_string()
+        };
+        let work_id = target_work_id.as_str();
 
         let author = sanitize_author(enrichment.author.as_deref());
         let norm_author = author
@@ -1559,11 +1735,36 @@ impl PgCatalogStore {
         )
         .fetch_one(&self.pool)
         .await?;
+        let mirrored_cover_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM canonical_works WHERE cover_url LIKE '/v1/media/covers/%'",
+        )
+        .fetch_one(&self.pool)
+        .await
+        .unwrap_or(0);
+        let enriched_work_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM canonical_works WHERE anilist_id IS NOT NULL OR mal_id IS NOT NULL",
+        )
+        .fetch_one(&self.pool)
+        .await
+        .unwrap_or(0);
+        let alias_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM work_aliases")
+            .fetch_one(&self.pool)
+            .await
+            .unwrap_or(0);
+        let source_signal_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM work_source_availability")
+                .fetch_one(&self.pool)
+                .await
+                .unwrap_or(0);
         Ok(CatalogStatsResponse {
             work_count: work_count.max(0) as usize,
             rating_count: rating_count.max(0) as usize,
             comment_count: comment_count.max(0) as usize,
             storage_backend: "postgres".to_string(),
+            mirrored_cover_count: mirrored_cover_count.max(0) as usize,
+            enriched_work_count: enriched_work_count.max(0) as usize,
+            alias_count: alias_count.max(0) as usize,
+            source_signal_count: source_signal_count.max(0) as usize,
         })
     }
 }
@@ -1815,7 +2016,14 @@ mod pg_tests {
 
         // Search via pg_trgm % operator
         let listed = store
-            .list_works(Some("Solo Leveling"), Some("user-sub-1"), 50, 0)
+            .list_works(
+                &crate::store::ListWorksFilter {
+                    query: Some("Solo Leveling"),
+                    limit: 50,
+                    ..Default::default()
+                },
+                Some("user-sub-1"),
+            )
             .await
             .expect("list works");
         assert!(listed

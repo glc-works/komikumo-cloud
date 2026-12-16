@@ -98,7 +98,9 @@ export function App() {
   const [apiOffline, setApiOffline] = useState(false);
 
   const [query, setQuery] = useState("");
-  const [sortBy, setSortBy] = useState<"rating" | "comments">("rating");
+  const [sortBy, setSortBy] = useState<"rating" | "comments" | "updated">("rating");
+  const [statusFilter, setStatusFilter] = useState<string>("");
+  const [tagFilter, setTagFilter] = useState<string>("");
   const [works, setWorks] = useState<WorkSummary[]>([]);
   const [selected, setSelected] = useState<WorkSummary | null>(null);
   const [reviews, setReviews] = useState<ReviewRecord[]>([]);
@@ -231,13 +233,21 @@ export function App() {
   const [hasMoreWorks, setHasMoreWorks] = useState(false);
   const [loadingMoreWorks, setLoadingMoreWorks] = useState(false);
 
-  const refreshWorks = (searchQuery = query, signal?: AbortSignal) => {
+  const refreshWorks = (
+    searchQuery = query,
+    signal?: AbortSignal,
+    opts?: { status?: string; tag?: string; sort?: "rating" | "comments" | "updated" },
+  ) => {
+    const activeStatus = opts?.status ?? statusFilter;
+    const activeTag = opts?.tag ?? tagFilter;
+    const activeSort = opts?.sort ?? sortBy;
     const params = new URLSearchParams();
     params.set("limit", String(WORKS_PAGE_SIZE));
     params.set("offset", "0");
-    if (searchQuery.trim()) {
-      params.set("q", searchQuery.trim());
-    }
+    if (searchQuery.trim()) params.set("q", searchQuery.trim());
+    if (activeStatus) params.set("status", activeStatus);
+    if (activeTag) params.set("tag", activeTag);
+    if (activeSort) params.set("sort", activeSort);
     const url = `${API_BASE}/v1/works?${params.toString()}`;
     return fetch(url, { headers: authHeaders, signal })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
@@ -261,9 +271,10 @@ export function App() {
       const params = new URLSearchParams();
       params.set("limit", String(WORKS_PAGE_SIZE));
       params.set("offset", String(works.length));
-      if (query.trim()) {
-        params.set("q", query.trim());
-      }
+      if (query.trim()) params.set("q", query.trim());
+      if (statusFilter) params.set("status", statusFilter);
+      if (tagFilter) params.set("tag", tagFilter);
+      if (sortBy) params.set("sort", sortBy);
       const resp = await fetch(`${API_BASE}/v1/works?${params.toString()}`, {
         headers: authHeaders,
       });
@@ -300,26 +311,36 @@ export function App() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query, token]);
+  }, [query, statusFilter, tagFilter, sortBy, token]);
 
-  const showingShowcase = apiOffline || (works.length === 0 && !query.trim());
+  const hasActiveFilters = Boolean(query.trim() || statusFilter || tagFilter);
+  const showingShowcase = apiOffline || (works.length === 0 && !hasActiveFilters);
 
   const visibleWorks = useMemo<WorkSummary[]>(() => {
     if (!showingShowcase) return works;
     const q = query.trim().toLowerCase();
-    if (!q) return SHOWCASE_WORKS;
-    return SHOWCASE_WORKS.filter(
-      (w) =>
+    return SHOWCASE_WORKS.filter((w) => {
+      if (statusFilter && (w.status || "").toLowerCase() !== statusFilter) return false;
+      if (tagFilter && !w.tags.some((tg) => tg.toLowerCase() === tagFilter.toLowerCase())) return false;
+      if (!q) return true;
+      return (
         w.canonicalTitle.toLowerCase().includes(q) ||
         w.author.toLowerCase().includes(q) ||
-        w.tags.some((tag) => tag.toLowerCase().includes(q)),
-    );
-  }, [showingShowcase, works, query]);
+        w.tags.some((tag) => tag.toLowerCase().includes(q))
+      );
+    });
+  }, [showingShowcase, works, query, statusFilter, tagFilter]);
 
   const sortedWorks = useMemo(() => {
     const copy = [...visibleWorks];
     if (sortBy === "comments") {
       copy.sort((a, b) => b.commentCount - a.commentCount || b.averageRating - a.averageRating);
+    } else if (sortBy === "updated") {
+      copy.sort(
+        (a, b) =>
+          (b.latestChapter ?? -1) - (a.latestChapter ?? -1) ||
+          (b.chapterCount ?? 0) - (a.chapterCount ?? 0),
+      );
     } else {
       copy.sort((a, b) => b.averageRating - a.averageRating || b.ratingCount - a.ratingCount);
     }
@@ -1058,6 +1079,13 @@ export function App() {
                     >
                       {t.sortDiscussed}
                     </button>
+                    <button
+                      type="button"
+                      className={sortBy === "updated" ? "chip active" : "chip"}
+                      onClick={() => setSortBy("updated")}
+                    >
+                      {t.sortUpdated}
+                    </button>
                     {!apiOffline && (
                       <button
                         type="button"
@@ -1068,6 +1096,62 @@ export function App() {
                       </button>
                     )}
                   </div>
+                </div>
+
+                <div
+                  className="discovery-filters"
+                  style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    gap: "6px",
+                    alignItems: "center",
+                    marginTop: "-4px",
+                    marginBottom: "12px",
+                  }}
+                >
+                  {[
+                    { id: "", label: t.filterAll },
+                    { id: "ongoing", label: "Ongoing" },
+                    { id: "completed", label: "Completed" },
+                    { id: "hiatus", label: "Hiatus" },
+                  ].map((st) => (
+                    <button
+                      key={`st-${st.id || "all"}`}
+                      type="button"
+                      className={statusFilter === st.id ? "chip active" : "chip"}
+                      onClick={() => setStatusFilter(st.id)}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                  <span style={{ width: 1, height: 16, background: "var(--border)", margin: "0 2px" }} />
+                  {["Action", "Fantasy", "Manhwa", "Adventure", "Romance", "Comedy", "Drama", "Sci-Fi"].map(
+                    (tg) => (
+                      <button
+                        key={`tg-${tg}`}
+                        type="button"
+                        className={tagFilter.toLowerCase() === tg.toLowerCase() ? "chip active" : "chip"}
+                        onClick={() =>
+                          setTagFilter((prev) => (prev.toLowerCase() === tg.toLowerCase() ? "" : tg))
+                        }
+                      >
+                        #{tg}
+                      </button>
+                    ),
+                  )}
+                  {(statusFilter || tagFilter || query.trim()) && (
+                    <button
+                      type="button"
+                      className="link-inline"
+                      onClick={() => {
+                        setQuery("");
+                        setStatusFilter("");
+                        setTagFilter("");
+                      }}
+                    >
+                      ✕
+                    </button>
+                  )}
                 </div>
 
                 {showResolve && !apiOffline && (
@@ -1101,12 +1185,12 @@ export function App() {
                   <section className="panel">
                     <h2>
                       {t.worksHeading} (
-                      {!query.trim() && !showingShowcase && stats?.workCount
+                      {!hasActiveFilters && !showingShowcase && stats?.workCount
                         ? stats.workCount
                         : sortedWorks.length}
                       )
                     </h2>
-                    {!query.trim() &&
+                    {!hasActiveFilters &&
                       !showingShowcase &&
                       stats &&
                       stats.workCount > sortedWorks.length && (
