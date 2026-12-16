@@ -23,6 +23,7 @@ import { FaqPage } from "./components/FaqPage";
 import { ChangelogsPage } from "./components/ChangelogsPage";
 import { PluginBuilderPage } from "./components/PluginBuilderPage";
 import { CreatorsPage } from "./components/CreatorsPage";
+import { SupportPage } from "./components/SupportPage";
 import { CommandPalette } from "./components/CommandPalette";
 import { parseSnapshotBytes, type SyncLibraryEntry } from "./lib/snapshot";
 import { parseRoute, routeToPath, type PageRoute } from "./lib/routing";
@@ -1173,12 +1174,25 @@ export function App() {
         {page === "faq" && <FaqPage lang={lang} />}
 
         {page === "changelogs" && <ChangelogsPage lang={lang} feed={releaseFeed} />}
+
+        {page === "support" && (
+          <SupportPage lang={lang} onNavigateCreators={() => navigate("creators")} />
+        )}
       </div>
 
       <footer className="site-footer">
         <div className="footer-inner">
           <p className="muted">{t.footerFork}</p>
           <div className="footer-links">
+            <a
+              href="/support"
+              onClick={(e) => {
+                e.preventDefault();
+                navigate("support");
+              }}
+            >
+              {lang === "id" ? "Dukung MSync" : "Support MSync"}
+            </a>
             <a href={WEB_READER_URL} target="_blank" rel="noopener noreferrer">
               {t.footerReader} ↗
             </a>

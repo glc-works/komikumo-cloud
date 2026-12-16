@@ -5,7 +5,8 @@ export type PageRoute =
   | "plugin-builder"
   | "docs"
   | "faq"
-  | "changelogs";
+  | "changelogs"
+  | "support";
 
 export interface ParsedRoute {
   page: PageRoute;
@@ -50,6 +51,14 @@ export function parseRoute(pathname: string, hash = ""): ParsedRoute {
   if (normalized === "/changelogs" || normalized === "/changelogs.html") {
     return { page: "changelogs", workId: null, hash: cleanHash };
   }
+  if (
+    normalized === "/support" ||
+    normalized === "/support.html" ||
+    normalized === "/donate" ||
+    normalized === "/donate.html"
+  ) {
+    return { page: "support", workId: null, hash: cleanHash };
+  }
 
   const workMatch = normalized.match(/^\/work\/([^/]+)$/);
   if (workMatch) {
@@ -64,6 +73,9 @@ export function parseRoute(pathname: string, hash = ""): ParsedRoute {
   if (normalized === "/") {
     if (cleanHash === "faq") {
       return { page: "faq", workId: null, hash: cleanHash };
+    }
+    if (cleanHash === "support" || cleanHash === "donate") {
+      return { page: "support", workId: null, hash: cleanHash };
     }
     if (cleanHash === "guide" || cleanHash === "migrate" || cleanHash === "privacy" || cleanHash === "getting-started") {
       return { page: "docs", workId: null, hash: cleanHash };

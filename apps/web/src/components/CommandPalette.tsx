@@ -170,6 +170,14 @@ export function CommandPalette({
                 >
                   <span>{isId ? "Changelog Rilis" : "Release Changelogs"}</span>
                 </CommandItem>
+                <CommandItem
+                  value="page:support"
+                  keywords={["donate", "donasi", "saweria", "trakteer", "patreon", "sponsor", "dukung"]}
+                  className={(s) => (s.highlighted ? "cmd-item active" : "cmd-item")}
+                >
+                  <span>{isId ? "Dukung MSync (Donasi & Sponsor)" : "Support MSync (Donate & Sponsors)"}</span>
+                  <CommandShortcut className="cmd-kbd">/support</CommandShortcut>
+                </CommandItem>
               </CommandGroup>
 
               {works.length > 0 && (
