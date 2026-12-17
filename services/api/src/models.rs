@@ -185,6 +185,10 @@ pub struct WorkMetadataDetailsResponse {
     pub official_links: Vec<OfficialLinkRecord>,
     #[serde(default)]
     pub source_availability: Vec<SourceAvailabilityRecord>,
+    #[serde(default)]
+    pub score_distribution: [usize; 5],
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub similar_works: Vec<WorkSummary>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

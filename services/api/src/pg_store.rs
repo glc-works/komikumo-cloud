@@ -256,6 +256,12 @@ impl PgCatalogStore {
             .map(|t| t.trim().to_ascii_lowercase())
             .filter(|t| !t.is_empty());
         let norm_status = filter.status.and_then(|s| sanitize_status(Some(s)));
+        let norm_format = filter
+            .format
+            .map(|f| f.trim().to_ascii_lowercase())
+            .filter(|f| matches!(f.as_str(), "manga" | "manhwa" | "manhua"));
+        let eff_year_min = filter.year.or(filter.year_min);
+        let eff_year_max = filter.year.or(filter.year_max);
         let sort_mode = filter
             .sort
             .map(|s| s.trim().to_ascii_lowercase())
@@ -265,8 +271,22 @@ impl PgCatalogStore {
 
         let order_clause = match sort_mode.as_str() {
             "comments" => "comment_count DESC, rating_count DESC, w.work_id ASC",
+            "trending" => "trending_score DESC, w.updated_at_ms DESC, average_rating DESC, w.work_id ASC",
             "updated" => "w.updated_at_ms DESC, latest_chapter DESC NULLS LAST, w.work_id ASC",
             _ => "average_rating DESC, rating_count DESC, w.updated_at_ms DESC, w.work_id ASC",
+        };
+
+        let format_clause = match norm_format.as_deref() {
+            Some("manhwa") => {
+                "AND EXISTS (SELECT 1 FROM unnest(w.canonical_tags) AS ft WHERE lower(ft) IN ('manhwa', 'webtoon', 'korean', 'long strip'))"
+            }
+            Some("manhua") => {
+                "AND EXISTS (SELECT 1 FROM unnest(w.canonical_tags) AS ft WHERE lower(ft) IN ('manhua', 'chinese'))"
+            }
+            Some("manga") => {
+                "AND NOT EXISTS (SELECT 1 FROM unnest(w.canonical_tags) AS ft WHERE lower(ft) IN ('manhwa', 'webtoon', 'korean', 'long strip', 'manhua', 'chinese'))"
+            }
+            _ => "",
         };
 
         let sql = if norm_q.is_some() {
@@ -291,7 +311,12 @@ impl PgCatalogStore {
                     (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) AS comment_count,
                     (SELECT r2.stars FROM work_ratings r2 WHERE r2.work_id = w.work_id AND r2.user_sub = $2) AS user_rating,
                     (SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id) AS chapter_count,
-                    (SELECT MAX(wc.chapter_number) FROM work_chapters wc WHERE wc.work_id = w.work_id) AS latest_chapter
+                    (SELECT MAX(wc.chapter_number) FROM work_chapters wc WHERE wc.work_id = w.work_id) AS latest_chapter,
+                    (
+                        (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) * 3
+                        + COUNT(DISTINCT r.user_sub)::bigint * 2
+                        + CASE WHEN EXISTS (SELECT 1 FROM work_chapters wc WHERE wc.work_id = w.work_id) THEN 1 ELSE 0 END
+                    ) AS trending_score
                 FROM canonical_works w
                 LEFT JOIN work_ratings r ON r.work_id = w.work_id
                 WHERE (
@@ -307,9 +332,12 @@ impl PgCatalogStore {
                   AND ($4::TEXT IS NULL OR EXISTS (
                       SELECT 1 FROM unnest(w.canonical_tags) AS t WHERE lower(t) = $4
                   ))
+                  AND ($5::SMALLINT IS NULL OR w.release_year >= $5)
+                  AND ($6::SMALLINT IS NULL OR w.release_year <= $6)
+                  {format_clause}
                 GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id
                 ORDER BY similarity(w.normalized_title, $1) DESC, {order_clause}
-                LIMIT $5 OFFSET $6
+                LIMIT $7 OFFSET $8
                 "#,
             )
         } else {
@@ -334,16 +362,24 @@ impl PgCatalogStore {
                     (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) AS comment_count,
                     (SELECT r2.stars FROM work_ratings r2 WHERE r2.work_id = w.work_id AND r2.user_sub = $1) AS user_rating,
                     (SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id) AS chapter_count,
-                    (SELECT MAX(wc.chapter_number) FROM work_chapters wc WHERE wc.work_id = w.work_id) AS latest_chapter
+                    (SELECT MAX(wc.chapter_number) FROM work_chapters wc WHERE wc.work_id = w.work_id) AS latest_chapter,
+                    (
+                        (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) * 3
+                        + COUNT(DISTINCT r.user_sub)::bigint * 2
+                        + CASE WHEN EXISTS (SELECT 1 FROM work_chapters wc WHERE wc.work_id = w.work_id) THEN 1 ELSE 0 END
+                    ) AS trending_score
                 FROM canonical_works w
                 LEFT JOIN work_ratings r ON r.work_id = w.work_id
                 WHERE ($2::TEXT IS NULL OR w.status = $2)
                   AND ($3::TEXT IS NULL OR EXISTS (
                       SELECT 1 FROM unnest(w.canonical_tags) AS t WHERE lower(t) = $3
                   ))
+                  AND ($4::SMALLINT IS NULL OR w.release_year >= $4)
+                  AND ($5::SMALLINT IS NULL OR w.release_year <= $5)
+                  {format_clause}
                 GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id
                 ORDER BY {order_clause}
-                LIMIT $4 OFFSET $5
+                LIMIT $6 OFFSET $7
                 "#,
             )
         };
@@ -354,6 +390,8 @@ impl PgCatalogStore {
                 .bind(viewer_sub)
                 .bind(norm_status.as_deref())
                 .bind(norm_tag.as_deref())
+                .bind(eff_year_min)
+                .bind(eff_year_max)
                 .bind(limit_i64)
                 .bind(offset_i64)
                 .fetch_all(&self.pool)
@@ -363,6 +401,8 @@ impl PgCatalogStore {
                 .bind(viewer_sub)
                 .bind(norm_status.as_deref())
                 .bind(norm_tag.as_deref())
+                .bind(eff_year_min)
+                .bind(eff_year_max)
                 .bind(limit_i64)
                 .bind(offset_i64)
                 .fetch_all(&self.pool)
@@ -1668,12 +1708,79 @@ impl PgCatalogStore {
             )
             .collect();
 
+        let score_rows: Vec<(i16, i64)> = sqlx::query_as(
+            "SELECT stars, COUNT(*)::bigint FROM work_ratings WHERE work_id = $1 GROUP BY stars",
+        )
+        .bind(work_id)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut score_distribution = [0usize; 5];
+        for (stars, cnt) in score_rows {
+            if (1..=5).contains(&stars) {
+                score_distribution[(stars - 1) as usize] = cnt.max(0) as usize;
+            }
+        }
+
+        let similar_rows = sqlx::query(
+            r#"
+            WITH target_tags AS (
+                SELECT ARRAY(
+                    SELECT DISTINCT lower(t)
+                    FROM canonical_works cw, unnest(cw.canonical_tags) AS t
+                    WHERE cw.work_id = $1
+                ) AS tags
+            )
+            SELECT
+                w.work_id,
+                w.canonical_title,
+                w.author,
+                w.synopsis,
+                w.status,
+                w.release_year,
+                w.cover_url,
+                w.canonical_tags,
+                w.mal_id,
+                w.anilist_id,
+                w.kitsu_id,
+                w.mangadex_id,
+                w.mangaupdates_id,
+                COALESCE(ROUND(AVG(r.stars)::numeric, 1)::float8, 0.0) AS average_rating,
+                COUNT(DISTINCT r.user_sub)::bigint AS rating_count,
+                (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) AS comment_count,
+                NULL::SMALLINT AS user_rating,
+                (SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id) AS chapter_count,
+                (SELECT MAX(wc.chapter_number) FROM work_chapters wc WHERE wc.work_id = w.work_id) AS latest_chapter,
+                (
+                    SELECT COUNT(*)::bigint
+                    FROM unnest(w.canonical_tags) AS wt
+                    WHERE lower(wt) = ANY((SELECT tags FROM target_tags))
+                ) AS tag_overlap
+            FROM canonical_works w
+            LEFT JOIN work_ratings r ON r.work_id = w.work_id
+            WHERE w.work_id <> $1
+              AND EXISTS (
+                  SELECT 1
+                  FROM unnest(w.canonical_tags) AS wt
+                  WHERE lower(wt) = ANY((SELECT tags FROM target_tags))
+              )
+            GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id
+            ORDER BY tag_overlap DESC, average_rating DESC, rating_count DESC, w.work_id ASC
+            LIMIT 6
+            "#,
+        )
+        .bind(work_id)
+        .fetch_all(&self.pool)
+        .await?;
+        let similar_works: Vec<WorkSummary> = similar_rows.into_iter().map(row_to_summary).collect();
+
         Ok(Some(WorkMetadataDetailsResponse {
             work_id: work_id.to_string(),
             aliases,
             tracker_listings,
             official_links,
             source_availability,
+            score_distribution,
+            similar_works,
         }))
     }
 

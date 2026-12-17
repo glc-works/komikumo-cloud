@@ -99,13 +99,19 @@ export function App() {
   const [apiOffline, setApiOffline] = useState(false);
 
   const [query, setQuery] = useState("");
-  const [sortBy, setSortBy] = useState<"rating" | "comments" | "updated">("rating");
+  const [sortBy, setSortBy] = useState<"trending" | "rating" | "comments" | "updated">("rating");
   const [statusFilter, setStatusFilter] = useState<string>("");
+  const [formatFilter, setFormatFilter] = useState<"" | "manga" | "manhwa" | "manhua">("");
+  const [yearEra, setYearEra] = useState<"" | "2020s" | "2010s" | "classic">("");
   const [tagFilter, setTagFilter] = useState<string>("");
   const [works, setWorks] = useState<WorkSummary[]>([]);
+  const [trendingShelf, setTrendingShelf] = useState<WorkSummary[]>([]);
+  const [updatedShelf, setUpdatedShelf] = useState<WorkSummary[]>([]);
+  const [hoveredCard, setHoveredCard] = useState<{ key: string; side: "left" | "right" } | null>(null);
   const [selected, setSelected] = useState<WorkSummary | null>(null);
   const [reviews, setReviews] = useState<ReviewRecord[]>([]);
   const [comments, setComments] = useState<CommentRecord[]>([]);
+  const [commentSort, setCommentSort] = useState<"new" | "top">("new");
   const [chapters, setChapters] = useState<WorkChapterMetadata[]>([]);
   const [workDetails, setWorkDetails] = useState<WorkMetadataDetails | null>(null);
   const [chapterFilter, setChapterFilter] = useState("");
@@ -238,12 +244,49 @@ export function App() {
   const [hasMoreWorks, setHasMoreWorks] = useState(false);
   const [loadingMoreWorks, setLoadingMoreWorks] = useState(false);
 
+  function appendYearEraParams(params: URLSearchParams, era: "" | "2020s" | "2010s" | "classic") {
+    if (era === "2020s") {
+      params.set("yearMin", "2020");
+    } else if (era === "2010s") {
+      params.set("yearMin", "2010");
+      params.set("yearMax", "2019");
+    } else if (era === "classic") {
+      params.set("yearMax", "2009");
+    }
+  }
+
+  function matchesFormatLocal(tags: string[] | undefined, fmt: "" | "manga" | "manhwa" | "manhua"): boolean {
+    if (!fmt) return true;
+    const lowered = (tags || []).map((tg) => tg.trim().toLowerCase());
+    const isManhwa = lowered.some((t) => t === "manhwa" || t === "webtoon" || t === "korean" || t === "long strip");
+    const isManhua = lowered.some((t) => t === "manhua" || t === "chinese");
+    if (fmt === "manhwa") return isManhwa;
+    if (fmt === "manhua") return isManhua;
+    return !isManhwa && !isManhua;
+  }
+
+  function matchesYearEraLocal(year: number | null | undefined, era: "" | "2020s" | "2010s" | "classic"): boolean {
+    if (!era) return true;
+    if (year == null) return false;
+    if (era === "2020s") return year >= 2020;
+    if (era === "2010s") return year >= 2010 && year <= 2019;
+    return year <= 2009;
+  }
+
   const refreshWorks = (
     searchQuery = query,
     signal?: AbortSignal,
-    opts?: { status?: string; tag?: string; sort?: "rating" | "comments" | "updated" },
+    opts?: {
+      status?: string;
+      format?: "" | "manga" | "manhwa" | "manhua";
+      year?: "" | "2020s" | "2010s" | "classic";
+      tag?: string;
+      sort?: "trending" | "rating" | "comments" | "updated";
+    },
   ) => {
     const activeStatus = opts?.status ?? statusFilter;
+    const activeFormat = opts?.format ?? formatFilter;
+    const activeYear = opts?.year ?? yearEra;
     const activeTag = opts?.tag ?? tagFilter;
     const activeSort = opts?.sort ?? sortBy;
     const params = new URLSearchParams();
@@ -251,6 +294,8 @@ export function App() {
     params.set("offset", "0");
     if (searchQuery.trim()) params.set("q", searchQuery.trim());
     if (activeStatus) params.set("status", activeStatus);
+    if (activeFormat) params.set("format", activeFormat);
+    appendYearEraParams(params, activeYear);
     if (activeTag) params.set("tag", activeTag);
     if (activeSort) params.set("sort", activeSort);
     const url = `${API_BASE}/v1/works?${params.toString()}`;
@@ -278,6 +323,8 @@ export function App() {
       params.set("offset", String(works.length));
       if (query.trim()) params.set("q", query.trim());
       if (statusFilter) params.set("status", statusFilter);
+      if (formatFilter) params.set("format", formatFilter);
+      appendYearEraParams(params, yearEra);
       if (tagFilter) params.set("tag", tagFilter);
       if (sortBy) params.set("sort", sortBy);
       const resp = await fetch(`${API_BASE}/v1/works?${params.toString()}`, {
@@ -304,6 +351,14 @@ export function App() {
   useEffect(() => {
     const controller = new AbortController();
     refreshStats(controller.signal);
+    fetch(`${API_BASE}/v1/works?sort=trending&limit=6`, { signal: controller.signal })
+      .then((r) => (r.ok ? r.json() : { works: [] }))
+      .then((d: { works: WorkSummary[] }) => setTrendingShelf(Array.isArray(d.works) ? d.works : []))
+      .catch(() => setTrendingShelf([]));
+    fetch(`${API_BASE}/v1/works?sort=updated&limit=6`, { signal: controller.signal })
+      .then((r) => (r.ok ? r.json() : { works: [] }))
+      .then((d: { works: WorkSummary[] }) => setUpdatedShelf(Array.isArray(d.works) ? d.works : []))
+      .catch(() => setUpdatedShelf([]));
     return () => controller.abort();
   }, []);
 
@@ -316,9 +371,11 @@ export function App() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query, statusFilter, tagFilter, sortBy, token]);
+  }, [query, statusFilter, formatFilter, yearEra, tagFilter, sortBy, token]);
 
-  const hasActiveFilters = Boolean(query.trim() || statusFilter || tagFilter);
+  const hasActiveFilters = Boolean(
+    query.trim() || statusFilter || formatFilter || yearEra || tagFilter,
+  );
   const showingShowcase = apiOffline || (works.length === 0 && !hasActiveFilters);
 
   const visibleWorks = useMemo<WorkSummary[]>(() => {
@@ -326,6 +383,8 @@ export function App() {
     const q = query.trim().toLowerCase();
     return SHOWCASE_WORKS.filter((w) => {
       if (statusFilter && (w.status || "").toLowerCase() !== statusFilter) return false;
+      if (!matchesFormatLocal(w.tags, formatFilter)) return false;
+      if (!matchesYearEraLocal(w.releaseYear, yearEra)) return false;
       if (tagFilter && !w.tags.some((tg) => tg.toLowerCase() === tagFilter.toLowerCase())) return false;
       if (!q) return true;
       return (
@@ -334,12 +393,18 @@ export function App() {
         w.tags.some((tag) => tag.toLowerCase().includes(q))
       );
     });
-  }, [showingShowcase, works, query, statusFilter, tagFilter]);
+  }, [showingShowcase, works, query, statusFilter, formatFilter, yearEra, tagFilter]);
 
   const sortedWorks = useMemo(() => {
     const copy = [...visibleWorks];
     if (sortBy === "comments") {
       copy.sort((a, b) => b.commentCount - a.commentCount || b.averageRating - a.averageRating);
+    } else if (sortBy === "trending") {
+      copy.sort(
+        (a, b) =>
+          b.commentCount * 3 + b.ratingCount * 2 - (a.commentCount * 3 + a.ratingCount * 2) ||
+          b.averageRating - a.averageRating,
+      );
     } else if (sortBy === "updated") {
       copy.sort(
         (a, b) =>
@@ -352,19 +417,48 @@ export function App() {
     return copy;
   }, [visibleWorks, sortBy]);
 
+  const fallbackSimilarWorks = useMemo<WorkSummary[]>(() => {
+    if (!selected || !selected.tags || selected.tags.length === 0) return [];
+    const target = new Set(selected.tags.map((tg) => tg.trim().toLowerCase()));
+    const pool = showingShowcase ? SHOWCASE_WORKS : works;
+    return pool
+      .filter((w) => w.workId !== selected.workId)
+      .map((w) => ({
+        work: w,
+        overlap: (w.tags || []).filter((tg) => target.has(tg.trim().toLowerCase())).length,
+      }))
+      .filter((item) => item.overlap > 0)
+      .sort(
+        (a, b) =>
+          b.overlap - a.overlap ||
+          b.work.averageRating - a.work.averageRating ||
+          b.work.ratingCount - a.work.ratingCount,
+      )
+      .slice(0, 6)
+      .map((item) => item.work);
+  }, [selected, showingShowcase, works]);
+
   // Keep selected work in sync with deep link (/work/:workId) — default to pure grid view
   useEffect(() => {
     if (!routeWorkId) {
       setSelected(null);
       return;
     }
-    const found = sortedWorks.find((w) => w.workId === routeWorkId);
+    const found =
+      sortedWorks.find((w) => w.workId === routeWorkId) ||
+      trendingShelf.find((w) => w.workId === routeWorkId) ||
+      updatedShelf.find((w) => w.workId === routeWorkId);
     if (found) {
       setSelected(found);
     }
-  }, [sortedWorks, routeWorkId]);
+  }, [sortedWorks, trendingShelf, updatedShelf, routeWorkId]);
 
-  const loadWorkDetails = (work: WorkSummary, chFilter = chapterFilter, signal?: AbortSignal) => {
+  const loadWorkDetails = (
+    work: WorkSummary,
+    chFilter = chapterFilter,
+    cSort = commentSort,
+    signal?: AbortSignal,
+  ) => {
     if (work.isPreview || apiOffline) {
       const sampleReviews = SHOWCASE_REVIEWS[work.workId] || [];
       const sampleComments = (SHOWCASE_COMMENTS[work.workId] || []).filter((c) => {
@@ -380,8 +474,11 @@ export function App() {
     }
 
     const safeId = encodeURIComponent(work.workId);
-    const chParam = chFilter.trim() ? `?chapter=${encodeURIComponent(chFilter.trim())}` : "";
-    fetch(`${API_BASE}/v1/works/${safeId}/comments${chParam}`, { signal })
+    const commentParams = new URLSearchParams();
+    if (chFilter.trim()) commentParams.set("chapter", chFilter.trim());
+    if (cSort === "top") commentParams.set("sort", "top");
+    const qs = commentParams.toString() ? `?${commentParams.toString()}` : "";
+    fetch(`${API_BASE}/v1/works/${safeId}/comments${qs}`, { headers: authHeaders, signal })
       .then((r) => (r.ok ? r.json() : { comments: [] }))
       .then((data: { comments: CommentRecord[] }) => setComments(data.comments))
       .catch((err: unknown) => {
@@ -407,7 +504,7 @@ export function App() {
         setChapters([]);
       });
 
-    fetch(`${API_BASE}/v1/works/${safeId}/details`, { signal })
+    fetch(`${API_BASE}/v1/works/${safeId}/details`, { headers: authHeaders, signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((data: WorkMetadataDetails | null) => {
         if (data && data.workId === work.workId) {
@@ -416,6 +513,10 @@ export function App() {
             aliases: Array.isArray(data.aliases) ? data.aliases : [],
             trackerListings: Array.isArray(data.trackerListings) ? data.trackerListings : [],
             officialLinks: Array.isArray(data.officialLinks) ? data.officialLinks : [],
+            scoreDistribution: Array.isArray(data.scoreDistribution)
+              ? data.scoreDistribution
+              : undefined,
+            similarWorks: Array.isArray(data.similarWorks) ? data.similarWorks : [],
           });
         } else {
           setWorkDetails(null);
@@ -439,9 +540,9 @@ export function App() {
       setStars(selected.userRating);
     }
     const controller = new AbortController();
-    loadWorkDetails(selected, chapterFilter, controller.signal);
+    loadWorkDetails(selected, chapterFilter, commentSort, controller.signal);
     return () => controller.abort();
-  }, [selected, chapterFilter, apiOffline]);
+  }, [selected, chapterFilter, commentSort, apiOffline, token]);
 
   async function handleRateSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -462,7 +563,7 @@ export function App() {
       setReviewText("");
       setStatusMsg(`Saved ★ ${stars}`);
       await refreshWorks(query);
-      loadWorkDetails(updated, chapterFilter);
+      loadWorkDetails(updated, chapterFilter, commentSort);
       refreshStats();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save rating");
@@ -490,10 +591,33 @@ export function App() {
       setCommentSpoiler(false);
       setStatusMsg("Comment posted");
       await refreshWorks(query);
-      loadWorkDetails(selected, chapterFilter);
+      loadWorkDetails(selected, chapterFilter, commentSort);
       refreshStats();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to post comment");
+    }
+  }
+
+  async function handleVoteComment(commentId: string) {
+    if (!selected || !token || selected.isPreview) return;
+    try {
+      const safeId = encodeURIComponent(selected.workId);
+      const safeCid = encodeURIComponent(commentId);
+      const res = await fetch(`${API_BASE}/v1/works/${safeId}/comments/${safeCid}/vote`, {
+        method: "POST",
+        headers: authHeaders,
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const vote = (await res.json()) as { commentId: string; liked: boolean; likeCount: number };
+      setComments((prev) =>
+        prev.map((c) =>
+          c.id === vote.commentId
+            ? { ...c, viewerLiked: vote.liked, likeCount: vote.likeCount }
+            : c,
+        ),
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to vote");
     }
   }
 
@@ -728,6 +852,15 @@ export function App() {
                   <button
                     type="button"
                     role="tab"
+                    aria-selected={sortBy === "trending"}
+                    className={sortBy === "trending" ? "seg-btn active" : "seg-btn"}
+                    onClick={() => setSortBy("trending")}
+                  >
+                    {t.sortTrending}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
                     aria-selected={sortBy === "rating"}
                     className={sortBy === "rating" ? "seg-btn active" : "seg-btn"}
                     onClick={() => setSortBy("rating")}
@@ -784,29 +917,61 @@ export function App() {
             {statusMsg && <div className="notice compact-notice success">{statusMsg}</div>}
 
             <div className="catalog-controls">
-              <label className="search-field">
-                <svg
-                  className="search-field-icon"
-                  width="15"
-                  height="15"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  aria-hidden="true"
-                >
-                  <circle cx="11" cy="11" r="7.5" />
-                  <line x1="20.5" y1="20.5" x2="16.4" y2="16.4" />
-                </svg>
-                <input
-                  className="search-field-input"
-                  type="search"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder={t.searchPlaceholder}
-                />
-              </label>
+              <div className="catalog-controls-primary">
+                <label className="search-field">
+                  <svg
+                    className="search-field-icon"
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    aria-hidden="true"
+                  >
+                    <circle cx="11" cy="11" r="7.5" />
+                    <line x1="20.5" y1="20.5" x2="16.4" y2="16.4" />
+                  </svg>
+                  <input
+                    className="search-field-input"
+                    type="search"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder={t.searchPlaceholder}
+                  />
+                </label>
+
+                <div className="filter-select-group">
+                  <select
+                    className="filter-select"
+                    aria-label={t.formatAll}
+                    value={formatFilter}
+                    onChange={(e) =>
+                      setFormatFilter(e.target.value as "" | "manga" | "manhwa" | "manhua")
+                    }
+                  >
+                    <option value="">{t.formatAll}</option>
+                    <option value="manga">{t.formatManga}</option>
+                    <option value="manhwa">{t.formatManhwa}</option>
+                    <option value="manhua">{t.formatManhua}</option>
+                  </select>
+
+                  <select
+                    className="filter-select"
+                    aria-label={t.yearAll}
+                    value={yearEra}
+                    onChange={(e) =>
+                      setYearEra(e.target.value as "" | "2020s" | "2010s" | "classic")
+                    }
+                  >
+                    <option value="">{t.yearAll}</option>
+                    <option value="2020s">{t.year2020s}</option>
+                    <option value="2010s">{t.year2010s}</option>
+                    <option value="classic">{t.yearClassic}</option>
+                  </select>
+                </div>
+              </div>
 
               <div className="filter-rail" role="group" aria-label="Filter status and genre">
                 {[
@@ -839,13 +1004,15 @@ export function App() {
                     </button>
                   ),
                 )}
-                {(statusFilter || tagFilter || query.trim()) && (
+                {hasActiveFilters && (
                   <button
                     type="button"
                     className="filter-reset-btn"
                     onClick={() => {
                       setQuery("");
                       setStatusFilter("");
+                      setFormatFilter("");
+                      setYearEra("");
                       setTagFilter("");
                     }}
                     aria-label="Reset filters"
@@ -857,7 +1024,235 @@ export function App() {
               </div>
             </div>
 
-            <main className="catalog-stage">
+            {!hasActiveFilters && !showingShowcase && (trendingShelf.length > 0 || updatedShelf.length > 0) && (
+              <div className="discovery-shelves">
+                {trendingShelf.length > 0 && (
+                  <section className="discovery-shelf">
+                    <div className="shelf-head">
+                      <h2 className="shelf-title">{t.shelfTrending}</h2>
+                      <button
+                        type="button"
+                        className="shelf-more-btn"
+                        onClick={() => {
+                          setSortBy("trending");
+                          document.getElementById("catalog-all-grid")?.scrollIntoView({ behavior: "smooth" });
+                        }}
+                      >
+                        {t.shelfSeeAll}
+                      </button>
+                    </div>
+                    <div className="shelf-row">
+                      {trendingShelf.slice(0, 6).map((w) => {
+                        const cardKey = `tr-${w.workId}`;
+                        const chLabel =
+                          w.latestChapter != null
+                            ? `Ch. ${w.latestChapter}`
+                            : w.chapterCount
+                              ? `${w.chapterCount} ch`
+                              : null;
+                        const hoverSide = hoveredCard?.key === cardKey ? hoveredCard.side : null;
+                        return (
+                          <div
+                            key={cardKey}
+                            className="catalog-card-shell"
+                            onMouseEnter={(e) => {
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              setHoveredCard({
+                                key: cardKey,
+                                side: rect.right + 286 > window.innerWidth ? "left" : "right",
+                              });
+                            }}
+                            onMouseLeave={() =>
+                              setHoveredCard((prev) => (prev?.key === cardKey ? null : prev))
+                            }
+                          >
+                            <button
+                              type="button"
+                              className={
+                                selected?.workId === w.workId ? "catalog-card active" : "catalog-card"
+                              }
+                              onClick={() => {
+                                setSelected(w);
+                                setChapterFilter("");
+                                navigate("community", w.workId);
+                              }}
+                            >
+                              <div className="catalog-cover-wrap">
+                                <WorkCover
+                                  className="catalog-cover"
+                                  title={w.canonicalTitle}
+                                  coverUrl={w.coverUrl}
+                                  apiBase={API_BASE}
+                                />
+                                <div className="catalog-cover-scrim" aria-hidden="true" />
+                                {chLabel && <span className="cover-badge-ch">{chLabel}</span>}
+                                {w.ratingCount > 0 && (
+                                  <span className="cover-badge-rating">★ {w.averageRating.toFixed(1)}</span>
+                                )}
+                              </div>
+                              <div className="catalog-card-meta">
+                                <strong className="catalog-card-title">{w.canonicalTitle}</strong>
+                                <div className="catalog-card-sub">
+                                  <span className="catalog-card-author">
+                                    {w.author || (w.status ? w.status : "—")}
+                                  </span>
+                                  {w.commentCount > 0 && (
+                                    <span className="catalog-card-comments">
+                                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                                      </svg>
+                                      {w.commentCount}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </button>
+                            {hoverSide && (
+                              <div className={`card-hover-popover side-${hoverSide}`} role="tooltip">
+                                <div className="hover-pop-top">
+                                  <span className="hover-pop-meta">
+                                    {[w.status, w.releaseYear].filter(Boolean).join(" · ") || "Catalog"}
+                                  </span>
+                                  {w.ratingCount > 0 && (
+                                    <span className="hover-pop-rating">★ {w.averageRating.toFixed(1)}</span>
+                                  )}
+                                </div>
+                                <strong className="hover-pop-title">{w.canonicalTitle}</strong>
+                                {w.author && <span className="hover-pop-author">{w.author}</span>}
+                                {w.synopsis && <p className="hover-pop-synopsis">{w.synopsis}</p>}
+                                {w.tags && w.tags.length > 0 && (
+                                  <div className="hover-pop-tags">
+                                    {w.tags.slice(0, 3).map((tg) => (
+                                      <span key={tg} className="hover-pop-tag">
+                                        {tg}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                {updatedShelf.length > 0 && (
+                  <section className="discovery-shelf">
+                    <div className="shelf-head">
+                      <h2 className="shelf-title">{t.shelfUpdated}</h2>
+                      <button
+                        type="button"
+                        className="shelf-more-btn"
+                        onClick={() => {
+                          setSortBy("updated");
+                          document.getElementById("catalog-all-grid")?.scrollIntoView({ behavior: "smooth" });
+                        }}
+                      >
+                        {t.shelfSeeAll}
+                      </button>
+                    </div>
+                    <div className="shelf-row">
+                      {updatedShelf.slice(0, 6).map((w) => {
+                        const cardKey = `up-${w.workId}`;
+                        const chLabel =
+                          w.latestChapter != null
+                            ? `Ch. ${w.latestChapter}`
+                            : w.chapterCount
+                              ? `${w.chapterCount} ch`
+                              : null;
+                        const hoverSide = hoveredCard?.key === cardKey ? hoveredCard.side : null;
+                        return (
+                          <div
+                            key={cardKey}
+                            className="catalog-card-shell"
+                            onMouseEnter={(e) => {
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              setHoveredCard({
+                                key: cardKey,
+                                side: rect.right + 286 > window.innerWidth ? "left" : "right",
+                              });
+                            }}
+                            onMouseLeave={() =>
+                              setHoveredCard((prev) => (prev?.key === cardKey ? null : prev))
+                            }
+                          >
+                            <button
+                              type="button"
+                              className={
+                                selected?.workId === w.workId ? "catalog-card active" : "catalog-card"
+                              }
+                              onClick={() => {
+                                setSelected(w);
+                                setChapterFilter("");
+                                navigate("community", w.workId);
+                              }}
+                            >
+                              <div className="catalog-cover-wrap">
+                                <WorkCover
+                                  className="catalog-cover"
+                                  title={w.canonicalTitle}
+                                  coverUrl={w.coverUrl}
+                                  apiBase={API_BASE}
+                                />
+                                <div className="catalog-cover-scrim" aria-hidden="true" />
+                                {chLabel && <span className="cover-badge-ch">{chLabel}</span>}
+                                {w.ratingCount > 0 && (
+                                  <span className="cover-badge-rating">★ {w.averageRating.toFixed(1)}</span>
+                                )}
+                              </div>
+                              <div className="catalog-card-meta">
+                                <strong className="catalog-card-title">{w.canonicalTitle}</strong>
+                                <div className="catalog-card-sub">
+                                  <span className="catalog-card-author">
+                                    {w.author || (w.status ? w.status : "—")}
+                                  </span>
+                                  {w.commentCount > 0 && (
+                                    <span className="catalog-card-comments">
+                                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                                      </svg>
+                                      {w.commentCount}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </button>
+                            {hoverSide && (
+                              <div className={`card-hover-popover side-${hoverSide}`} role="tooltip">
+                                <div className="hover-pop-top">
+                                  <span className="hover-pop-meta">
+                                    {[w.status, w.releaseYear].filter(Boolean).join(" · ") || "Catalog"}
+                                  </span>
+                                  {w.ratingCount > 0 && (
+                                    <span className="hover-pop-rating">★ {w.averageRating.toFixed(1)}</span>
+                                  )}
+                                </div>
+                                <strong className="hover-pop-title">{w.canonicalTitle}</strong>
+                                {w.author && <span className="hover-pop-author">{w.author}</span>}
+                                {w.synopsis && <p className="hover-pop-synopsis">{w.synopsis}</p>}
+                                {w.tags && w.tags.length > 0 && (
+                                  <div className="hover-pop-tags">
+                                    {w.tags.slice(0, 3).map((tg) => (
+                                      <span key={tg} className="hover-pop-tag">
+                                        {tg}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+              </div>
+            )}
+
+            <main id="catalog-all-grid" className="catalog-stage">
               {sortedWorks.length === 0 ? (
                 <div className="empty-catalog-state">
                   <p className="muted">{t.emptyWorks}</p>
@@ -866,59 +1261,100 @@ export function App() {
                 <>
                   <div className="catalog-grid">
                     {sortedWorks.map((w) => {
+                      const cardKey = `grid-${w.workId}`;
                       const chLabel =
                         w.latestChapter != null
                           ? `Ch. ${w.latestChapter}`
                           : w.chapterCount
                             ? `${w.chapterCount} ch`
                             : null;
+                      const hoverSide = hoveredCard?.key === cardKey ? hoveredCard.side : null;
                       return (
-                        <button
-                          key={w.workId}
-                          type="button"
-                          className={
-                            selected?.workId === w.workId
-                              ? "catalog-card active"
-                              : "catalog-card"
-                          }
-                          onClick={() => {
-                            setSelected(w);
-                            setChapterFilter("");
-                            navigate("community", w.workId);
+                        <div
+                          key={cardKey}
+                          className="catalog-card-shell"
+                          onMouseEnter={(e) => {
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            setHoveredCard({
+                              key: cardKey,
+                              side: rect.right + 286 > window.innerWidth ? "left" : "right",
+                            });
                           }}
+                          onMouseLeave={() =>
+                            setHoveredCard((prev) => (prev?.key === cardKey ? null : prev))
+                          }
                         >
-                          <div className="catalog-cover-wrap">
-                            <WorkCover
-                              className="catalog-cover"
-                              title={w.canonicalTitle}
-                              coverUrl={w.coverUrl}
-                              apiBase={API_BASE}
-                            />
-                            <div className="catalog-cover-scrim" aria-hidden="true" />
-                            {chLabel && <span className="cover-badge-ch">{chLabel}</span>}
-                            {w.ratingCount > 0 && (
-                              <span className="cover-badge-rating">
-                                ★ {w.averageRating.toFixed(1)}
-                              </span>
-                            )}
-                          </div>
-                          <div className="catalog-card-meta">
-                            <strong className="catalog-card-title">{w.canonicalTitle}</strong>
-                            <div className="catalog-card-sub">
-                              <span className="catalog-card-author">
-                                {w.author || (w.status ? w.status : "—")}
-                              </span>
-                              {w.commentCount > 0 && (
-                                <span className="catalog-card-comments" aria-label={`${w.commentCount} ${t.statComments}`}>
-                                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                                  </svg>
-                                  {w.commentCount}
+                          <button
+                            type="button"
+                            className={
+                              selected?.workId === w.workId
+                                ? "catalog-card active"
+                                : "catalog-card"
+                            }
+                            onClick={() => {
+                              setSelected(w);
+                              setChapterFilter("");
+                              navigate("community", w.workId);
+                            }}
+                          >
+                            <div className="catalog-cover-wrap">
+                              <WorkCover
+                                className="catalog-cover"
+                                title={w.canonicalTitle}
+                                coverUrl={w.coverUrl}
+                                apiBase={API_BASE}
+                              />
+                              <div className="catalog-cover-scrim" aria-hidden="true" />
+                              {chLabel && <span className="cover-badge-ch">{chLabel}</span>}
+                              {w.ratingCount > 0 && (
+                                <span className="cover-badge-rating">
+                                  ★ {w.averageRating.toFixed(1)}
                                 </span>
                               )}
                             </div>
-                          </div>
-                        </button>
+                            <div className="catalog-card-meta">
+                              <strong className="catalog-card-title">{w.canonicalTitle}</strong>
+                              <div className="catalog-card-sub">
+                                <span className="catalog-card-author">
+                                  {w.author || (w.status ? w.status : "—")}
+                                </span>
+                                {w.commentCount > 0 && (
+                                  <span className="catalog-card-comments" aria-label={`${w.commentCount} ${t.statComments}`}>
+                                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                                    </svg>
+                                    {w.commentCount}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </button>
+
+                          {hoverSide && (
+                            <div className={`card-hover-popover side-${hoverSide}`} role="tooltip">
+                              <div className="hover-pop-top">
+                                <span className="hover-pop-meta">
+                                  {[w.status, w.releaseYear].filter(Boolean).join(" · ") || "Catalog"}
+                                </span>
+                                {w.ratingCount > 0 && (
+                                  <span className="hover-pop-rating">★ {w.averageRating.toFixed(1)}</span>
+                                )}
+                              </div>
+                              <strong className="hover-pop-title">{w.canonicalTitle}</strong>
+                              {w.author && <span className="hover-pop-author">{w.author}</span>}
+                              {w.synopsis && <p className="hover-pop-synopsis">{w.synopsis}</p>}
+                              {w.tags && w.tags.length > 0 && (
+                                <div className="hover-pop-tags">
+                                  {w.tags.slice(0, 3).map((tg) => (
+                                    <span key={tg} className="hover-pop-tag">
+                                      {tg}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
                       );
                     })}
                   </div>
@@ -957,6 +1393,12 @@ export function App() {
                   setSelected(null);
                   navigate("community", null);
                 }}
+                onSelectWork={(nextWork) => {
+                  setSelected(nextWork);
+                  setChapterFilter("");
+                  navigate("community", nextWork.workId);
+                }}
+                fallbackSimilarWorks={fallbackSimilarWorks}
                 details={workDetails}
                 token={token}
                 isPreviewMode={apiOffline}
@@ -969,6 +1411,9 @@ export function App() {
                 setReviewText={setReviewText}
                 reviews={reviews}
                 comments={comments}
+                commentSort={commentSort}
+                setCommentSort={setCommentSort}
+                onVoteComment={(cid) => void handleVoteComment(cid)}
                 chapterFilter={chapterFilter}
                 setChapterFilter={setChapterFilter}
                 commentBody={commentBody}

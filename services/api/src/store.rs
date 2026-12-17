@@ -537,9 +537,30 @@ pub struct ListWorksFilter<'a> {
     pub query: Option<&'a str>,
     pub tag: Option<&'a str>,
     pub status: Option<&'a str>,
+    pub format: Option<&'a str>,
+    pub year: Option<i16>,
+    pub year_min: Option<i16>,
+    pub year_max: Option<i16>,
     pub sort: Option<&'a str>,
     pub limit: usize,
     pub offset: usize,
+}
+
+fn matches_format_tags(tags: &[String], format: &str) -> bool {
+    let is_manhwa = tags.iter().any(|t| {
+        let lower = t.trim().to_ascii_lowercase();
+        matches!(lower.as_str(), "manhwa" | "webtoon" | "korean" | "long strip")
+    });
+    let is_manhua = tags.iter().any(|t| {
+        let lower = t.trim().to_ascii_lowercase();
+        matches!(lower.as_str(), "manhua" | "chinese")
+    });
+    match format {
+        "manhwa" => is_manhwa,
+        "manhua" => is_manhua,
+        "manga" => !is_manhwa && !is_manhua,
+        _ => true,
+    }
 }
 
 impl CatalogStore {
@@ -555,6 +576,12 @@ impl CatalogStore {
             .map(|t| t.trim().to_ascii_lowercase())
             .filter(|t| !t.is_empty());
         let norm_status = filter.status.and_then(|s| sanitize_status(Some(s)));
+        let norm_format = filter
+            .format
+            .map(|f| f.trim().to_ascii_lowercase())
+            .filter(|f| matches!(f.as_str(), "manga" | "manhwa" | "manhua"));
+        let eff_year_min = filter.year.or(filter.year_min);
+        let eff_year_max = filter.year.or(filter.year_max);
         let sort_mode = filter
             .sort
             .map(|s| s.trim().to_ascii_lowercase())
@@ -572,6 +599,23 @@ impl CatalogStore {
                     let has_tag = w.tags.iter().any(|t| t.eq_ignore_ascii_case(tg));
                     if !has_tag {
                         return None;
+                    }
+                }
+                if let Some(fmt) = norm_format.as_deref() {
+                    if !matches_format_tags(&w.tags, fmt) {
+                        return None;
+                    }
+                }
+                if let Some(ymin) = eff_year_min {
+                    match w.release_year {
+                        Some(y) if y >= ymin => {}
+                        _ => return None,
+                    }
+                }
+                if let Some(ymax) = eff_year_max {
+                    match w.release_year {
+                        Some(y) if y <= ymax => {}
+                        _ => return None,
                     }
                 }
                 let score = match &norm_q {
@@ -608,6 +652,13 @@ impl CatalogStore {
                             .map(|c| c.created_at_ms)
                             .max()
                             .unwrap_or(0),
+                    )
+                    .max(
+                        w.ratings
+                            .values()
+                            .map(|r| r.updated_at_ms)
+                            .max()
+                            .unwrap_or(0),
                     );
                 Some((score, latest_activity_ms, summarize(w, viewer_sub)))
             })
@@ -625,6 +676,22 @@ impl CatalogStore {
                         b.2.comment_count
                             .cmp(&a.2.comment_count)
                             .then_with(|| b.2.rating_count.cmp(&a.2.rating_count))
+                    }
+                    "trending" => {
+                        let a_eng = (a.2.comment_count * 3)
+                            + (a.2.rating_count * 2)
+                            + usize::from(a.2.chapter_count > 0);
+                        let b_eng = (b.2.comment_count * 3)
+                            + (b.2.rating_count * 2)
+                            + usize::from(b.2.chapter_count > 0);
+                        b_eng
+                            .cmp(&a_eng)
+                            .then_with(|| b.1.cmp(&a.1))
+                            .then_with(|| {
+                                b.2.average_rating
+                                    .partial_cmp(&a.2.average_rating)
+                                    .unwrap_or(std::cmp::Ordering::Equal)
+                            })
                     }
                     "updated" => {
                         b.1.cmp(&a.1)
@@ -1312,12 +1379,64 @@ impl CatalogStore {
         let mut source_availability: Vec<SourceAvailabilityRecord> =
             record.source_availability.values().cloned().collect();
         source_availability.sort_by_key(|a| std::cmp::Reverse(a.report_count));
+
+        let mut score_distribution = [0usize; 5];
+        for rating in record.ratings.values() {
+            if (1..=5).contains(&rating.stars) {
+                score_distribution[(rating.stars - 1) as usize] += 1;
+            }
+        }
+
+        let target_tags: std::collections::HashSet<String> = record
+            .tags
+            .iter()
+            .map(|t| t.trim().to_ascii_lowercase())
+            .filter(|t| !t.is_empty())
+            .collect();
+        let mut scored_similar: Vec<(usize, WorkSummary)> = if target_tags.is_empty() {
+            Vec::new()
+        } else {
+            guard
+                .values()
+                .filter(|other| other.work_id != work_id)
+                .filter_map(|other| {
+                    let overlap = other
+                        .tags
+                        .iter()
+                        .filter(|t| target_tags.contains(&t.trim().to_ascii_lowercase()))
+                        .count();
+                    if overlap == 0 {
+                        None
+                    } else {
+                        Some((overlap, summarize(other, None)))
+                    }
+                })
+                .collect()
+        };
+        scored_similar.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then_with(|| {
+                    b.1.average_rating
+                        .partial_cmp(&a.1.average_rating)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .then_with(|| b.1.rating_count.cmp(&a.1.rating_count))
+                .then_with(|| a.1.work_id.cmp(&b.1.work_id))
+        });
+        let similar_works = scored_similar
+            .into_iter()
+            .take(6)
+            .map(|(_, s)| s)
+            .collect();
+
         Some(WorkMetadataDetailsResponse {
             work_id: work_id.to_string(),
             aliases,
             tracker_listings,
             official_links,
             source_availability,
+            score_distribution,
+            similar_works,
         })
     }
 

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Rating, RatingItem } from "@ui-sdk/react/rating";
+import { parseInlineSpoilers } from "../lib/spoiler";
 import { resolveSafeCoverSrc, WorkCover } from "./WorkCover";
 
 export interface WorkSummary {
@@ -51,6 +52,8 @@ export interface WorkMetadataDetails {
   aliases: WorkAliasRecord[];
   trackerListings: TrackerListingRecord[];
   officialLinks: OfficialLinkRecord[];
+  scoreDistribution?: number[];
+  similarWorks?: WorkSummary[];
 }
 
 export interface ReviewRecord {
@@ -69,11 +72,16 @@ export interface CommentRecord {
   body: string;
   isSpoiler: boolean;
   createdAtMs: number;
+  likeCount?: number;
+  viewerLiked?: boolean;
+  isOwn?: boolean;
 }
 
 interface CommunityDetailProps {
   selected: WorkSummary | null;
   onClose: () => void;
+  onSelectWork: (work: WorkSummary) => void;
+  fallbackSimilarWorks?: WorkSummary[];
   details?: WorkMetadataDetails | null;
   token: string;
   isPreviewMode: boolean;
@@ -86,6 +94,9 @@ interface CommunityDetailProps {
   setReviewText: (v: string) => void;
   reviews: ReviewRecord[];
   comments: CommentRecord[];
+  commentSort: "new" | "top";
+  setCommentSort: (s: "new" | "top") => void;
+  onVoteComment: (commentId: string) => void;
   chapterFilter: string;
   setChapterFilter: (v: string) => void;
   commentBody: string;
@@ -105,6 +116,8 @@ interface CommunityDetailProps {
     tabChapters: string;
     tabDiscussions: string;
     closeDetail: string;
+    scoreDistHeading: string;
+    similarWorksHeading: string;
     rateHeading: string;
     reviewPlaceholder: string;
     saveRating: string;
@@ -112,6 +125,9 @@ interface CommunityDetailProps {
     previewReadOnly: string;
     reviewsHeading: string;
     discussionsHeading: string;
+    commentSortNew: string;
+    commentSortTop: string;
+    inlineSpoilerHint: string;
     chaptersHeading: string;
     chaptersSearchPlaceholder: string;
     chaptersSortNewest: string;
@@ -131,6 +147,36 @@ interface CommunityDetailProps {
     spoilerBtn: string;
     statComments: string;
   };
+}
+
+function InlineSpoilerText({ text }: { text: string }) {
+  const segments = useMemo(() => parseInlineSpoilers(text), [text]);
+  const [openIndices, setOpenIndices] = useState<Record<number, boolean>>({});
+
+  return (
+    <>
+      {segments.map((seg, idx) =>
+        seg.type === "text" ? (
+          <React.Fragment key={idx}>{seg.content}</React.Fragment>
+        ) : (
+          <button
+            key={idx}
+            type="button"
+            className={openIndices[idx] ? "inline-spoiler revealed" : "inline-spoiler"}
+            aria-pressed={Boolean(openIndices[idx])}
+            onClick={() =>
+              setOpenIndices((prev) => ({
+                ...prev,
+                [idx]: !prev[idx],
+              }))
+            }
+          >
+            {seg.content}
+          </button>
+        ),
+      )}
+    </>
+  );
 }
 
 function formatChapterDate(tsMs?: number | null): string {
@@ -202,6 +248,8 @@ type DetailTab = "overview" | "chapters" | "discussions";
 export function CommunityDetail({
   selected,
   onClose,
+  onSelectWork,
+  fallbackSimilarWorks = [],
   details,
   token,
   isPreviewMode,
@@ -214,6 +262,9 @@ export function CommunityDetail({
   setReviewText,
   reviews,
   comments,
+  commentSort,
+  setCommentSort,
+  onVoteComment,
   chapterFilter,
   setChapterFilter,
   commentBody,
@@ -278,6 +329,42 @@ export function CommunityDetail({
     if (!details || !selected || details.workId !== selected.workId) return [];
     return details.officialLinks || [];
   }, [details, selected]);
+
+  const scoreDistribution = useMemo<[number, number, number, number, number]>(() => {
+    if (
+      details &&
+      selected &&
+      details.workId === selected.workId &&
+      Array.isArray(details.scoreDistribution) &&
+      details.scoreDistribution.length === 5
+    ) {
+      return [
+        details.scoreDistribution[0] || 0,
+        details.scoreDistribution[1] || 0,
+        details.scoreDistribution[2] || 0,
+        details.scoreDistribution[3] || 0,
+        details.scoreDistribution[4] || 0,
+      ];
+    }
+    const buckets: [number, number, number, number, number] = [0, 0, 0, 0, 0];
+    for (const r of reviews) {
+      if (r.stars >= 1 && r.stars <= 5) buckets[r.stars - 1] += 1;
+    }
+    return buckets;
+  }, [details, selected, reviews]);
+
+  const similarWorks = useMemo<WorkSummary[]>(() => {
+    if (
+      details &&
+      selected &&
+      details.workId === selected.workId &&
+      Array.isArray(details.similarWorks) &&
+      details.similarWorks.length > 0
+    ) {
+      return details.similarWorks;
+    }
+    return fallbackSimilarWorks;
+  }, [details, selected, fallbackSimilarWorks]);
 
   const filteredChapters = useMemo(() => {
     const q = chapterQuery.trim().toLowerCase();
@@ -516,6 +603,35 @@ export function CommunityDetail({
                 </div>
               )}
 
+              {(() => {
+                const totalScores = scoreDistribution.reduce((a, b) => a + b, 0);
+                const maxBucket = Math.max(1, ...scoreDistribution);
+                if (totalScores === 0) return null;
+                return (
+                  <div className="sheet-card">
+                    <h3>{labels.scoreDistHeading}</h3>
+                    <div className="score-dist-list">
+                      {[5, 4, 3, 2, 1].map((starNum) => {
+                        const count = scoreDistribution[starNum - 1];
+                        const pct = Math.round((count / totalScores) * 100);
+                        const barWidth = count > 0 ? Math.max(6, Math.round((count / maxBucket) * 100)) : 0;
+                        return (
+                          <div key={starNum} className="score-dist-row">
+                            <span className="score-dist-label">{starNum}★</span>
+                            <div className="score-dist-track" aria-hidden="true">
+                              <div className="score-dist-fill" style={{ width: `${barWidth}%` }} />
+                            </div>
+                            <span className="score-dist-val">
+                              {count} <span className="score-dist-pct">({pct}%)</span>
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+
               <div className="sheet-card">
                 <h3>{labels.rateHeading}</h3>
                 {readOnly ? (
@@ -570,10 +686,41 @@ export function CommunityDetail({
                           <strong>{r.authorHandle}</strong>
                           <span className="pill gold-pill">{"★".repeat(r.stars)}</span>
                         </div>
-                        <p>{r.review}</p>
+                        <p>
+                          <InlineSpoilerText text={r.review} />
+                        </p>
                       </li>
                     ))}
                   </ul>
+                </div>
+              )}
+
+              {similarWorks.length > 0 && (
+                <div>
+                  <h3 className="sheet-subhead">{labels.similarWorksHeading}</h3>
+                  <div className="similar-grid">
+                    {similarWorks.slice(0, 6).map((sim) => (
+                      <button
+                        key={sim.workId}
+                        type="button"
+                        className="similar-card"
+                        onClick={() => onSelectWork(sim)}
+                      >
+                        <div className="similar-cover-wrap">
+                          <WorkCover
+                            className="similar-cover"
+                            title={sim.canonicalTitle}
+                            coverUrl={sim.coverUrl}
+                            apiBase={apiBase}
+                          />
+                          {sim.ratingCount > 0 && (
+                            <span className="similar-rating">★ {sim.averageRating.toFixed(1)}</span>
+                          )}
+                        </div>
+                        <span className="similar-title">{sim.canonicalTitle}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -652,7 +799,27 @@ export function CommunityDetail({
             <div className="sheet-section-stack">
               <div className="section-head wrap-head" style={{ marginBottom: 0 }}>
                 <div className="inline-form">
-                  {chapterFilter.trim() ? (
+                  <div className="segmented-control compact-seg" role="tablist" aria-label="Sort discussions">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={commentSort === "new"}
+                      className={commentSort === "new" ? "seg-btn active" : "seg-btn"}
+                      onClick={() => setCommentSort("new")}
+                    >
+                      {labels.commentSortNew}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={commentSort === "top"}
+                      className={commentSort === "top" ? "seg-btn active" : "seg-btn"}
+                      onClick={() => setCommentSort("top")}
+                    >
+                      {labels.commentSortTop}
+                    </button>
+                  </div>
+                  {chapterFilter.trim() && (
                     <button
                       type="button"
                       className="chip active"
@@ -660,8 +827,6 @@ export function CommunityDetail({
                     >
                       Ch. {chapterFilter.trim()} ×
                     </button>
-                  ) : (
-                    <span className="meta">{labels.clearChapterFilter}</span>
                   )}
                 </div>
                 <input
@@ -683,6 +848,9 @@ export function CommunityDetail({
                     placeholder={labels.commentPlaceholder}
                     required
                   />
+                  <span className="meta" style={{ fontSize: "0.75rem" }}>
+                    {labels.inlineSpoilerHint}
+                  </span>
                   <div className="inline-form">
                     <input
                       className="input-sm"
@@ -717,13 +885,29 @@ export function CommunityDetail({
                 <ul className="comment-list">
                   {comments.map((c) => {
                     const isHidden = c.isSpoiler && !revealed[c.id];
+                    const likes = c.likeCount ?? 0;
                     return (
                       <li key={c.id} className="comment-card">
                         <div className="comment-head">
-                          <strong>{c.authorHandle}</strong>
-                          {c.chapterNumber != null && (
-                            <span className="pill">Ch. {c.chapterNumber}</span>
-                          )}
+                          <div className="inline-form" style={{ gap: 6 }}>
+                            <strong>{c.authorHandle}</strong>
+                            {c.chapterNumber != null && (
+                              <span className="pill">Ch. {c.chapterNumber}</span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            className={c.viewerLiked ? "upvote-btn active" : "upvote-btn"}
+                            disabled={readOnly || !token}
+                            onClick={() => onVoteComment(c.id)}
+                            title={readOnly || !token ? labels.signInPrompt : "Upvote"}
+                            aria-pressed={Boolean(c.viewerLiked)}
+                          >
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill={c.viewerLiked ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <path d="M12 4l-7 8h4v8h6v-8h4z" />
+                            </svg>
+                            <span>{likes}</span>
+                          </button>
                         </div>
                         {isHidden ? (
                           <button
@@ -734,7 +918,9 @@ export function CommunityDetail({
                             {labels.spoilerBtn}
                           </button>
                         ) : (
-                          <p>{c.body}</p>
+                          <p>
+                            <InlineSpoilerText text={c.body} />
+                          </p>
                         )}
                       </li>
                     );

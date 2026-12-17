@@ -161,10 +161,15 @@ pub struct AppState {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ListWorksQuery {
     pub q: Option<String>,
     pub tag: Option<String>,
     pub status: Option<String>,
+    pub format: Option<String>,
+    pub year: Option<i16>,
+    pub year_min: Option<i16>,
+    pub year_max: Option<i16>,
     pub sort: Option<String>,
     pub limit: Option<usize>,
     pub offset: Option<usize>,
@@ -362,6 +367,10 @@ async fn list_works(
         query: capped_q.as_deref(),
         tag: query.tag.as_deref(),
         status: query.status.as_deref(),
+        format: query.format.as_deref(),
+        year: query.year,
+        year_min: query.year_min,
+        year_max: query.year_max,
         sort: query.sort.as_deref(),
         limit: query.limit.unwrap_or(60).clamp(1, LIST_WORKS_MAX_LIMIT),
         offset,
@@ -3213,5 +3222,122 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(same_ip_auth.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn discovery_format_year_score_distribution_and_similar_works() {
+        let app = build_router(test_state(OidcConfig::dev_only()));
+
+        let create_work = |title: &str, year: i16, tags: &[&str]| {
+            serde_json::json!({
+                "title": title,
+                "releaseYear": year,
+                "status": "ongoing",
+                "fingerprint": {
+                    "normalizedTitle": title.to_lowercase(),
+                    "canonicalTags": tags
+                }
+            })
+        };
+
+        let mut ids = Vec::new();
+        for payload in [
+            create_work("Classic Blade", 1998, &["Action", "Historical"]),
+            create_work("Solo Tower", 2021, &["Action", "Fantasy", "Manhwa"]),
+            create_work("Modern Blade", 2023, &["Action", "Fantasy"]),
+        ] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/v1/works/resolve")
+                        .header("content-type", "application/json")
+                        .header("authorization", "Bearer dev:u1:alice")
+                        .body(Body::from(payload.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            let body = res.into_body().collect().await.unwrap().to_bytes();
+            let w: WorkSummary = serde_json::from_slice(&body).unwrap();
+            ids.push(w.work_id);
+        }
+
+        // Rate "Solo Tower" with 5★ and 4★ from two users
+        for (user, stars) in [("dev:u1:alice", 5), ("dev:u2:bob", 4)] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("PUT")
+                        .uri(format!("/v1/works/{}/rating", ids[1]))
+                        .header("content-type", "application/json")
+                        .header("authorization", format!("Bearer {user}"))
+                        .body(Body::from(serde_json::json!({ "stars": stars }).to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+        }
+
+        // Format filter: manhwa returns only Solo Tower
+        let manhwa_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/works?format=manhwa")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(manhwa_res.status(), StatusCode::OK);
+        let manhwa_list: WorkListResponse = serde_json::from_slice(
+            &manhwa_res.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .unwrap();
+        assert_eq!(manhwa_list.works.len(), 1);
+        assert_eq!(manhwa_list.works[0].canonical_title, "Solo Tower");
+
+        // Year range filter: yearMin=2020 returns Solo Tower + Modern Blade
+        let modern_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/works?yearMin=2020&sort=trending")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(modern_res.status(), StatusCode::OK);
+        let modern_list: WorkListResponse = serde_json::from_slice(
+            &modern_res.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .unwrap();
+        assert_eq!(modern_list.works.len(), 2);
+        assert_eq!(modern_list.works[0].canonical_title, "Solo Tower");
+
+        // Details returns scoreDistribution [0,0,0,1,1] and similarWorks starting with Modern Blade (2 shared tags)
+        let details_res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/v1/works/{}/details", ids[1]))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(details_res.status(), StatusCode::OK);
+        let details: WorkMetadataDetailsResponse = serde_json::from_slice(
+            &details_res.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .unwrap();
+        assert_eq!(details.score_distribution, [0, 0, 0, 1, 1]);
+        assert_eq!(details.similar_works.len(), 2);
+        assert_eq!(details.similar_works[0].canonical_title, "Modern Blade");
     }
 }
