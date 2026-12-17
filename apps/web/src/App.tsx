@@ -9,15 +9,12 @@ import {
 } from "./oidc";
 import {
   CommunityDetail,
-  type AddChapterInput,
   type CommentRecord,
-  type MetadataPatchInput,
   type ReviewRecord,
   type WorkChapterMetadata,
   type WorkMetadataDetails,
   type WorkSummary,
 } from "./components/CommunityDetail";
-import { LibraryTab } from "./components/LibraryTab";
 import { DownloadPage } from "./components/DownloadPage";
 import { DocsPage } from "./components/DocsPage";
 import { FaqPage } from "./components/FaqPage";
@@ -27,7 +24,6 @@ import { CreatorsPage } from "./components/CreatorsPage";
 import { SupportPage } from "./components/SupportPage";
 import { WorkCover } from "./components/WorkCover";
 import { CommandPalette } from "./components/CommandPalette";
-import { parseSnapshotBytes, type SyncLibraryEntry } from "./lib/snapshot";
 import { parseRoute, routeToPath, type PageRoute } from "./lib/routing";
 import {
   FALLBACK_STABLE_FEED,
@@ -89,9 +85,7 @@ export function App() {
   const [creatorSlug, setCreatorSlug] = useState<string | null>(initialRoute.creatorSlug ?? null);
   const [lang, setLang] = useState<Lang>(readInitialLang);
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
-  const [heroCollapsed, setHeroCollapsed] = useState(false);
 
-  const [tab, setTab] = useState<"community" | "library">("community");
   const [token, setToken] = useState<string>(() => getStoredToken());
   const [devTokenInput, setDevTokenInput] = useState("");
   const [stats, setStats] = useState<CatalogStats | null>(null);
@@ -112,17 +106,11 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
-  const [showResolve, setShowResolve] = useState(false);
-  const [resolveTitle, setResolveTitle] = useState("");
-  const [resolveAuthor, setResolveAuthor] = useState("");
-
   const [stars, setStars] = useState<number>(5);
   const [reviewText, setReviewText] = useState("");
   const [commentBody, setCommentBody] = useState("");
   const [commentChapter, setCommentChapter] = useState("");
   const [commentSpoiler, setCommentSpoiler] = useState(false);
-
-  const [libraryEntries, setLibraryEntries] = useState<SyncLibraryEntry[]>([]);
 
   const [releaseChannel, setReleaseChannel] = useState<"stable" | "nightly">("stable");
   const [releaseFeed, setReleaseFeed] = useState<ReleaseFeed>(FALLBACK_STABLE_FEED);
@@ -444,154 +432,6 @@ export function App() {
     return () => controller.abort();
   }, [selected, chapterFilter, apiOffline]);
 
-  async function handleResolveWork(
-    title: string,
-    author?: string | null,
-    extra?: {
-      synopsis?: string | null;
-      status?: string | null;
-      releaseYear?: number | null;
-      coverUrl?: string | null;
-      tags?: string[];
-      seedChapters?: WorkChapterMetadata[];
-    },
-  ) {
-    const clean = title.trim();
-    if (!clean) return;
-    try {
-      const res = await fetch(`${API_BASE}/v1/works/resolve`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...authHeaders },
-        body: JSON.stringify({
-          title: clean,
-          author: author?.trim() || null,
-          synopsis: extra?.synopsis?.trim() || null,
-          status: extra?.status || null,
-          releaseYear: extra?.releaseYear ?? null,
-          coverUrl: extra?.coverUrl || null,
-          fingerprint: {
-            normalizedTitle: clean.toLowerCase(),
-            normalizedAuthor: author?.trim().toLowerCase() || null,
-            canonicalTags: extra?.tags && extra.tags.length > 0 ? extra.tags : null,
-          },
-        }),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      let work = (await res.json()) as WorkSummary;
-
-      if (extra?.seedChapters && extra.seedChapters.length > 0) {
-        await fetch(`${API_BASE}/v1/works/${encodeURIComponent(work.workId)}/chapters/sync`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...authHeaders },
-          body: JSON.stringify({
-            chapters: extra.seedChapters.map((c) => ({
-              chapterNumber: c.chapterNumber,
-              volumeNumber: c.volumeNumber ?? null,
-              chapterTitle: c.chapterTitle,
-              publishedAtMs: c.publishedAtMs ?? null,
-            })),
-          }),
-        }).catch(() => {});
-        const refreshed = await fetch(`${API_BASE}/v1/works/${encodeURIComponent(work.workId)}`, {
-          headers: authHeaders,
-        });
-        if (refreshed.ok) {
-          work = (await refreshed.json()) as WorkSummary;
-        }
-      }
-
-      setSelected(work);
-      setTab("community");
-      setShowResolve(false);
-      setResolveTitle("");
-      setResolveAuthor("");
-      setStatusMsg(`Resolved: ${work.canonicalTitle}`);
-      await refreshWorks(query);
-      refreshStats();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to resolve title");
-    }
-  }
-
-  async function handleAddChapter(input: AddChapterInput): Promise<boolean> {
-    if (!selected || selected.isPreview || apiOffline) return false;
-    try {
-      const safeId = encodeURIComponent(selected.workId);
-      const res = await fetch(`${API_BASE}/v1/works/${safeId}/chapters/sync`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...authHeaders },
-        body: JSON.stringify({
-          chapters: [
-            {
-              chapterNumber: input.chapterNumber,
-              volumeNumber: input.volumeNumber ?? null,
-              chapterTitle: input.chapterTitle,
-              publishedAtMs: Date.now(),
-            },
-          ],
-        }),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      setStatusMsg(`Saved Ch. ${input.chapterNumber}`);
-      await refreshWorks(query);
-      loadWorkDetails(selected, chapterFilter);
-      return true;
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save chapter");
-      return false;
-    }
-  }
-
-  async function handleUpdateMetadata(patch: MetadataPatchInput): Promise<boolean> {
-    if (!selected || !token || selected.isPreview || apiOffline) return false;
-    try {
-      const safeId = encodeURIComponent(selected.workId);
-      const res = await fetch(`${API_BASE}/v1/works/${safeId}/metadata`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json", ...authHeaders },
-        body: JSON.stringify(patch),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const updated = (await res.json()) as WorkSummary;
-      setSelected(updated);
-      setStatusMsg("Metadata updated");
-      await refreshWorks(query);
-      return true;
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update metadata");
-      return false;
-    }
-  }
-
-  async function handleEnrichMetadata(): Promise<boolean> {
-    if (!selected || !token || selected.isPreview || apiOffline) return false;
-    try {
-      const safeId = encodeURIComponent(selected.workId);
-      const res = await fetch(`${API_BASE}/v1/works/${safeId}/enrich`, {
-        method: "POST",
-        headers: authHeaders,
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as { work: WorkSummary; enriched: boolean };
-      setSelected(data.work);
-      setStatusMsg(
-        data.enriched
-          ? lang === "id"
-            ? "Metadata dilengkapi dari AniList!"
-            : "Metadata enriched from AniList!"
-          : lang === "id"
-            ? "Tidak ditemukan kecocokan tambahan di AniList."
-            : "No additional match found on AniList.",
-      );
-      await refreshWorks(query);
-      loadWorkDetails(data.work, chapterFilter);
-      return data.enriched;
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to enrich metadata");
-      return false;
-    }
-  }
-
   async function handleRateSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!selected || !token || selected.isPreview) return;
@@ -645,22 +485,6 @@ export function App() {
       setError(err instanceof Error ? err.message : "Failed to post comment");
     }
   }
-
-  async function handleSnapshotFile(file: File) {
-    try {
-      const buf = new Uint8Array(await file.arrayBuffer());
-      const entries = await parseSnapshotBytes(buf);
-      setLibraryEntries(entries);
-      setError(null);
-    } catch {
-      setError("Invalid Sync snapshot file (.jsonl.gz, .jsonl, or .json).");
-    }
-  }
-
-  const totalReadChapters = useMemo(
-    () => libraryEntries.reduce((acc, item) => acc + item.chaptersRead, 0),
-    [libraryEntries],
-  );
 
   const primaryApk = useMemo(() => pickApkVariants(releaseFeed).arm64, [releaseFeed]);
 
@@ -848,478 +672,285 @@ export function App() {
       <div className="shell">
         {page === "community" && (
           <>
-            <section className={heroCollapsed ? "hero-banner compact" : "hero-banner"}>
-              {!heroCollapsed ? (
-                <>
-                  <div className="hero-top-row">
-                    <p className="kicker">{t.heroKicker}</p>
-                    <button
-                      type="button"
-                      className="link-inline"
-                      onClick={() => setHeroCollapsed(true)}
-                    >
-                      {t.heroToggleHide}
-                    </button>
-                  </div>
+            <section className="hero-banner">
+              <div className="hero-copy-stack">
+                <h1>{t.heroTitle}</h1>
+                <p className="hero-lead">{t.heroLead}</p>
+                <div className="hero-actions">
+                  <a className="btn-primary btn-lg" href={primaryApk.browser_download_url}>
+                    {t.ctaDownloadApk} · {releaseFeed.tag_name}
+                  </a>
+                  <a
+                    className="btn-secondary btn-lg"
+                    href={WEB_READER_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {t.ctaWebReader}
+                  </a>
+                  <button
+                    type="button"
+                    className="btn-ghost btn-lg"
+                    onClick={() => navigate("download")}
+                  >
+                    {t.ctaAllBuilds}
+                  </button>
+                </div>
+              </div>
 
-                  <div className="hero-copy-stack">
-                    <h1>{t.heroTitle}</h1>
-                    <p className="hero-lead">{t.heroLead}</p>
-                    <div className="hero-actions">
-                      <a className="btn-primary btn-lg" href={primaryApk.browser_download_url}>
-                        {t.ctaDownloadApk} · {releaseFeed.tag_name}
-                      </a>
-                      <a
-                        className="btn-secondary btn-lg"
-                        href={WEB_READER_URL}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        {t.ctaWebReader}
-                      </a>
-                      <button
-                        type="button"
-                        className="btn-ghost btn-lg"
-                        onClick={() => navigate("download")}
-                      >
-                        {t.ctaAllBuilds}
-                      </button>
-                    </div>
-                    <div className="hero-meta-line">
-                      <span>{t.trustZeroServer}</span>
-                      <span className="hero-meta-dot">/</span>
-                      <span>{t.trustDelta}</span>
-                      <span className="hero-meta-dot">/</span>
-                      <span>{t.trustMihonExt}</span>
-                      <span className="hero-meta-dot">/</span>
-                      <span>{t.trustNoChapters}</span>
-                    </div>
-                  </div>
-
-                  <div className="hero-stage">
-                    <div className="hero-stage-bar">
-                      <span className="hero-stage-dots" aria-hidden="true">
-                        <span />
-                        <span />
-                        <span />
-                      </span>
-                      <span>msync-app.glcode.id · Desktop, Android &amp; Web</span>
-                      <span>E2E · .mse2</span>
-                    </div>
-                    <div className="hero-stage-media">
-                      <img
-                        src="/assets/msync-flagship.webp"
-                        alt="MSync Desktop and Web Reader interface"
-                        className="hero-shot"
-                      />
-                      <div className="hero-phone-frame">
-                        <img
-                          src="/assets/msync-mobile.webp"
-                          alt="MSync Android mobile reader interface"
-                          className="hero-phone-shot"
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="spec-strip">
-                    <div className="spec-cell">
-                      <span className="spec-num">01</span>
-                      <h3>{t.spec01Title}</h3>
-                      <p>{t.spec01Desc}</p>
-                    </div>
-                    <div
-                      className="spec-cell clickable"
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => navigate("download")}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") navigate("download");
-                      }}
-                    >
-                      <span className="spec-num">02</span>
-                      <h3>{t.spec02Title} →</h3>
-                      <p>{t.spec02Desc}</p>
-                    </div>
-                    <div
-                      className="spec-cell clickable"
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => navigate("creators")}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") navigate("creators");
-                      }}
-                    >
-                      <span className="spec-num">03</span>
-                      <h3>{t.spec03Title} →</h3>
-                      <p>{t.spec03Desc}</p>
-                    </div>
-                    <div
-                      className="spec-cell clickable"
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => navigate("plugin-builder")}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") navigate("plugin-builder");
-                      }}
-                    >
-                      <span className="spec-num">04</span>
-                      <h3>{t.spec04Title} →</h3>
-                      <p>{t.spec04Desc}</p>
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <div className="hero-compact-bar">
-                  <strong>Mihon Sync · {releaseFeed.tag_name}</strong>
-                  <div className="hero-actions">
-                    <a className="btn-primary btn-sm" href={primaryApk.browser_download_url}>
-                      {t.ctaDownloadApk}
-                    </a>
-                    <a
-                      className="btn-secondary btn-sm"
-                      href={WEB_READER_URL}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      {t.ctaWebReader}
-                    </a>
-                    <button
-                      type="button"
-                      className="link-inline"
-                      onClick={() => setHeroCollapsed(false)}
-                    >
-                      {t.heroToggleShow}
-                    </button>
+              <div className="hero-stage">
+                <div className="hero-stage-media">
+                  <img
+                    src="/assets/msync-flagship.webp"
+                    alt="MSync Desktop and Web Reader"
+                    className="hero-shot"
+                  />
+                  <div className="hero-phone-frame">
+                    <img
+                      src="/assets/msync-mobile.webp"
+                      alt="MSync Android"
+                      className="hero-phone-shot"
+                    />
                   </div>
                 </div>
-              )}
+              </div>
             </section>
 
             <div className="hub-bar">
-              <div className="tabs">
-                <button
-                  type="button"
-                  className={tab === "community" ? "tab active" : "tab"}
-                  onClick={() => setTab("community")}
-                >
-                  {t.tabCommunity}
-                </button>
-                <button
-                  type="button"
-                  className={tab === "library" ? "tab active" : "tab"}
-                  onClick={() => setTab("library")}
-                >
-                  {t.tabLibrary} ({libraryEntries.length})
-                </button>
-              </div>
-
-              <div className="hub-status">
-                <span className={apiOffline ? "badge gold" : "badge teal"}>
-                  {apiOffline ? t.previewBadge : t.liveBadge}
-                </span>
+              <div className="hub-heading">
+                <h2 style={{ margin: 0, fontSize: "1.12rem", letterSpacing: "-0.02em" }}>
+                  {t.worksHeading}
+                </h2>
                 {stats && (
-                  <span className="pill">
+                  <span className="meta">
                     {stats.workCount} {t.statWorks} · {stats.ratingCount} {t.statRatings} ·{" "}
                     {stats.commentCount} {t.statComments}
                   </span>
                 )}
-                {!token && !isOidcConfigured() && !apiOffline && (
-                  <form
-                    className="inline-form"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      setStoredToken(devTokenInput);
-                      setToken(devTokenInput.trim());
-                      setDevTokenInput("");
-                    }}
-                  >
-                    <input
-                      className="input-sm"
-                      type="password"
-                      value={devTokenInput}
-                      onChange={(e) => setDevTokenInput(e.target.value)}
-                      placeholder={t.devTokenPlaceholder}
-                    />
-                    <button className="btn-primary btn-sm" type="submit">
-                      {t.applyToken}
-                    </button>
-                  </form>
-                )}
               </div>
+
+              {import.meta.env.DEV && !token && !isOidcConfigured() && !apiOffline && (
+                <form
+                  className="inline-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    setStoredToken(devTokenInput);
+                    setToken(devTokenInput.trim());
+                    setDevTokenInput("");
+                  }}
+                >
+                  <input
+                    className="input-sm"
+                    type="password"
+                    value={devTokenInput}
+                    onChange={(e) => setDevTokenInput(e.target.value)}
+                    placeholder={t.devTokenPlaceholder}
+                  />
+                  <button className="btn-primary btn-sm" type="submit">
+                    {t.applyToken}
+                  </button>
+                </form>
+              )}
             </div>
 
             {apiOffline && <div className="notice">{t.previewBanner}</div>}
-            {!apiOffline && showingShowcase && <div className="notice">{t.liveEmptyBanner}</div>}
             {error && <div className="notice">{error}</div>}
             {statusMsg && <div className="notice success">{statusMsg}</div>}
 
-            {tab === "community" ? (
-              <>
-                <div className="toolbar">
-                  <input
-                    className="search"
-                    type="search"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder={t.searchPlaceholder}
-                  />
-                  <div className="toolbar-right">
-                    <button
-                      type="button"
-                      className={sortBy === "rating" ? "chip active" : "chip"}
-                      onClick={() => setSortBy("rating")}
-                    >
-                      {t.sortRating}
-                    </button>
-                    <button
-                      type="button"
-                      className={sortBy === "comments" ? "chip active" : "chip"}
-                      onClick={() => setSortBy("comments")}
-                    >
-                      {t.sortDiscussed}
-                    </button>
-                    <button
-                      type="button"
-                      className={sortBy === "updated" ? "chip active" : "chip"}
-                      onClick={() => setSortBy("updated")}
-                    >
-                      {t.sortUpdated}
-                    </button>
-                    {!apiOffline && (
-                      <button
-                        type="button"
-                        className="btn-primary"
-                        onClick={() => setShowResolve((s) => !s)}
-                      >
-                        {t.addTitle}
-                      </button>
-                    )}
-                  </div>
-                </div>
+            <div className="toolbar">
+              <input
+                className="search"
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t.searchPlaceholder}
+              />
+              <div className="toolbar-right">
+                <button
+                  type="button"
+                  className={sortBy === "rating" ? "chip active" : "chip"}
+                  onClick={() => setSortBy("rating")}
+                >
+                  {t.sortRating}
+                </button>
+                <button
+                  type="button"
+                  className={sortBy === "comments" ? "chip active" : "chip"}
+                  onClick={() => setSortBy("comments")}
+                >
+                  {t.sortDiscussed}
+                </button>
+                <button
+                  type="button"
+                  className={sortBy === "updated" ? "chip active" : "chip"}
+                  onClick={() => setSortBy("updated")}
+                >
+                  {t.sortUpdated}
+                </button>
+              </div>
+            </div>
 
-                <div
-                  className="discovery-filters"
-                  style={{
-                    display: "flex",
-                    flexWrap: "wrap",
-                    gap: "6px",
-                    alignItems: "center",
-                    marginTop: "-4px",
-                    marginBottom: "12px",
+            <div
+              className="discovery-filters"
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: "6px",
+                alignItems: "center",
+                marginTop: "-4px",
+                marginBottom: "12px",
+              }}
+            >
+              {[
+                { id: "", label: t.filterAll },
+                { id: "ongoing", label: "Ongoing" },
+                { id: "completed", label: "Completed" },
+                { id: "hiatus", label: "Hiatus" },
+              ].map((st) => (
+                <button
+                  key={`st-${st.id || "all"}`}
+                  type="button"
+                  className={statusFilter === st.id ? "chip active" : "chip"}
+                  onClick={() => setStatusFilter(st.id)}
+                >
+                  {st.label}
+                </button>
+              ))}
+              <span style={{ width: 1, height: 16, background: "var(--border)", margin: "0 2px" }} />
+              {["Action", "Fantasy", "Manhwa", "Adventure", "Romance", "Comedy", "Drama", "Sci-Fi"].map(
+                (tg) => (
+                  <button
+                    key={`tg-${tg}`}
+                    type="button"
+                    className={tagFilter.toLowerCase() === tg.toLowerCase() ? "chip active" : "chip"}
+                    onClick={() =>
+                      setTagFilter((prev) => (prev.toLowerCase() === tg.toLowerCase() ? "" : tg))
+                    }
+                  >
+                    #{tg}
+                  </button>
+                ),
+              )}
+              {(statusFilter || tagFilter || query.trim()) && (
+                <button
+                  type="button"
+                  className="link-inline"
+                  onClick={() => {
+                    setQuery("");
+                    setStatusFilter("");
+                    setTagFilter("");
                   }}
                 >
-                  {[
-                    { id: "", label: t.filterAll },
-                    { id: "ongoing", label: "Ongoing" },
-                    { id: "completed", label: "Completed" },
-                    { id: "hiatus", label: "Hiatus" },
-                  ].map((st) => (
-                    <button
-                      key={`st-${st.id || "all"}`}
-                      type="button"
-                      className={statusFilter === st.id ? "chip active" : "chip"}
-                      onClick={() => setStatusFilter(st.id)}
-                    >
-                      {st.label}
-                    </button>
-                  ))}
-                  <span style={{ width: 1, height: 16, background: "var(--border)", margin: "0 2px" }} />
-                  {["Action", "Fantasy", "Manhwa", "Adventure", "Romance", "Comedy", "Drama", "Sci-Fi"].map(
-                    (tg) => (
-                      <button
-                        key={`tg-${tg}`}
-                        type="button"
-                        className={tagFilter.toLowerCase() === tg.toLowerCase() ? "chip active" : "chip"}
-                        onClick={() =>
-                          setTagFilter((prev) => (prev.toLowerCase() === tg.toLowerCase() ? "" : tg))
-                        }
-                      >
-                        #{tg}
-                      </button>
-                    ),
-                  )}
-                  {(statusFilter || tagFilter || query.trim()) && (
-                    <button
-                      type="button"
-                      className="link-inline"
-                      onClick={() => {
-                        setQuery("");
-                        setStatusFilter("");
-                        setTagFilter("");
-                      }}
-                    >
-                      ✕
-                    </button>
-                  )}
-                </div>
+                  ✕
+                </button>
+              )}
+            </div>
 
-                {showResolve && !apiOffline && (
-                  <form
-                    className="panel resolve-box"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void handleResolveWork(resolveTitle, resolveAuthor);
-                    }}
-                  >
-                    <input
-                      className="input"
-                      value={resolveTitle}
-                      onChange={(e) => setResolveTitle(e.target.value)}
-                      placeholder="Canonical title (e.g. Solo Leveling)"
-                      required
-                    />
-                    <input
-                      className="input"
-                      value={resolveAuthor}
-                      onChange={(e) => setResolveAuthor(e.target.value)}
-                      placeholder="Author (optional)"
-                    />
-                    <button className="btn-primary" type="submit">
-                      Resolve
-                    </button>
-                  </form>
-                )}
-
-                <main className="grid">
-                  <section className="panel">
-                    <h2>
-                      {t.worksHeading} (
-                      {!hasActiveFilters && !showingShowcase && stats?.workCount
-                        ? stats.workCount
-                        : sortedWorks.length}
-                      )
-                    </h2>
-                    {!hasActiveFilters &&
-                      !showingShowcase &&
-                      stats &&
-                      stats.workCount > sortedWorks.length && (
-                        <p className="muted" style={{ marginTop: -6, marginBottom: 10, fontSize: "0.82rem" }}>
-                          {lang === "id"
-                            ? `Menampilkan ${sortedWorks.length} dari ${stats.workCount} judul — ketik di kotak cari untuk mencari judul apa pun.`
-                            : `Showing ${sortedWorks.length} of ${stats.workCount} titles — use search to jump to any title.`}
-                        </p>
-                      )}
-                    {sortedWorks.length === 0 ? (
-                      <p className="muted">{t.emptyWorks}</p>
-                    ) : (
-                      <>
-                        <ul className="work-list">
-                          {sortedWorks.map((w) => (
-                            <li
-                              key={w.workId}
-                              className={
-                                selected?.workId === w.workId ? "work-item active" : "work-item"
-                              }
-                              onClick={() => {
-                                setSelected(w);
-                                setChapterFilter("");
-                                navigate("community", w.workId);
-                              }}
-                            >
-                              <div className="work-row">
-                                <WorkCover
-                                  className="work-thumb"
-                                  title={w.canonicalTitle}
-                                  coverUrl={w.coverUrl}
-                                  apiBase={API_BASE}
-                                />
-                                <div className="work-info">
-                                  <strong>{w.canonicalTitle}</strong>
-                                  {w.author && <span className="meta">{w.author}</span>}
-                                  <span className="meta">
-                                    ★ {w.averageRating.toFixed(1)} ({w.ratingCount})
-                                    {w.latestChapter != null
-                                      ? ` · Ch. ${w.latestChapter}`
-                                      : w.chapterCount
-                                        ? ` · ${w.chapterCount} ch`
-                                        : ""}
-                                    {" · "}
-                                    {w.commentCount} {t.statComments.toLowerCase()}
-                                  </span>
-                                </div>
-                              </div>
-                            </li>
-                          ))}
-                        </ul>
-                        {!showingShowcase && hasMoreWorks && (
-                          <div style={{ marginTop: 12, textAlign: "center" }}>
-                            <button
-                              type="button"
-                              className="btn-ghost btn-sm"
-                              disabled={loadingMoreWorks}
-                              onClick={() => void loadMoreWorks()}
-                            >
-                              {loadingMoreWorks
-                                ? lang === "id"
-                                  ? "Memuat…"
-                                  : "Loading…"
-                                : lang === "id"
-                                  ? "Muat Lebih Banyak"
-                                  : "Load More Titles"}
-                            </button>
+            <main className="grid">
+              <section className="panel">
+                {!hasActiveFilters &&
+                  !showingShowcase &&
+                  stats &&
+                  stats.workCount > sortedWorks.length && (
+                    <p className="muted" style={{ marginTop: 0, marginBottom: 10, fontSize: "0.82rem" }}>
+                      {lang === "id"
+                        ? `Menampilkan ${sortedWorks.length} dari ${stats.workCount} judul.`
+                        : `Showing ${sortedWorks.length} of ${stats.workCount} titles.`}
+                    </p>
+                  )}
+                {sortedWorks.length === 0 ? (
+                  <p className="muted">{t.emptyWorks}</p>
+                ) : (
+                  <>
+                    <ul className="work-list">
+                      {sortedWorks.map((w) => (
+                        <li
+                          key={w.workId}
+                          className={
+                            selected?.workId === w.workId ? "work-item active" : "work-item"
+                          }
+                          onClick={() => {
+                            setSelected(w);
+                            setChapterFilter("");
+                            navigate("community", w.workId);
+                          }}
+                        >
+                          <div className="work-row">
+                            <WorkCover
+                              className="work-thumb"
+                              title={w.canonicalTitle}
+                              coverUrl={w.coverUrl}
+                              apiBase={API_BASE}
+                            />
+                            <div className="work-info">
+                              <strong>{w.canonicalTitle}</strong>
+                              {w.author && <span className="meta">{w.author}</span>}
+                              <span className="meta">
+                                ★ {w.averageRating.toFixed(1)} ({w.ratingCount})
+                                {w.latestChapter != null
+                                  ? ` · Ch. ${w.latestChapter}`
+                                  : w.chapterCount
+                                    ? ` · ${w.chapterCount} ch`
+                                    : ""}
+                                {" · "}
+                                {w.commentCount} {t.statComments}
+                              </span>
+                            </div>
                           </div>
-                        )}
-                      </>
+                        </li>
+                      ))}
+                    </ul>
+                    {!showingShowcase && hasMoreWorks && (
+                      <div style={{ marginTop: 12, textAlign: "center" }}>
+                        <button
+                          type="button"
+                          className="btn-ghost btn-sm"
+                          disabled={loadingMoreWorks}
+                          onClick={() => void loadMoreWorks()}
+                        >
+                          {loadingMoreWorks
+                            ? lang === "id"
+                              ? "Memuat…"
+                              : "Loading…"
+                            : lang === "id"
+                              ? "Muat Lebih Banyak"
+                              : "Load More Titles"}
+                        </button>
+                      </div>
                     )}
-                  </section>
+                  </>
+                )}
+              </section>
 
-                  <CommunityDetail
-                    selected={selected}
-                    details={workDetails}
-                    token={token}
-                    isPreviewMode={apiOffline}
-                    webReaderUrl={WEB_READER_URL}
-                    apiBase={API_BASE}
-                    chapters={chapters}
-                    stars={stars}
-                    setStars={setStars}
-                    reviewText={reviewText}
-                    setReviewText={setReviewText}
-                    reviews={reviews}
-                    comments={comments}
-                    chapterFilter={chapterFilter}
-                    setChapterFilter={setChapterFilter}
-                    commentBody={commentBody}
-                    setCommentBody={setCommentBody}
-                    commentChapter={commentChapter}
-                    setCommentChapter={setCommentChapter}
-                    commentSpoiler={commentSpoiler}
-                    setCommentSpoiler={setCommentSpoiler}
-                    revealed={revealed}
-                    onReveal={(id) => setRevealed((prev) => ({ ...prev, [id]: true }))}
-                    onRateSubmit={(e) => void handleRateSubmit(e)}
-                    onCommentSubmit={(e) => void handleCommentSubmit(e)}
-                    onAddChapter={handleAddChapter}
-                    onUpdateMetadata={handleUpdateMetadata}
-                    onEnrichMetadata={handleEnrichMetadata}
-                    onPromotePreview={(work) =>
-                      void handleResolveWork(work.canonicalTitle, work.author, {
-                        synopsis: work.synopsis,
-                        status: work.status,
-                        releaseYear: work.releaseYear,
-                        coverUrl: work.coverUrl,
-                        tags: work.tags,
-                        seedChapters: SHOWCASE_CHAPTERS[work.workId] || [],
-                      })
-                    }
-                    labels={t}
-                  />
-                </main>
-              </>
-            ) : (
-              <LibraryTab
-                title={t.tabLibrary}
-                intro={t.libraryIntro}
-                pickSnapshotLabel={t.pickSnapshot}
-                discussLabel={t.discussBtn}
-                nsfwBlockedLabel={t.nsfwBlocked}
-                entries={libraryEntries}
-                totalReadChapters={totalReadChapters}
-                onSelectFile={(file) => void handleSnapshotFile(file)}
-                onResolveWork={(title, author) => void handleResolveWork(title, author)}
+              <CommunityDetail
+                selected={selected}
+                details={workDetails}
+                token={token}
+                isPreviewMode={apiOffline}
+                webReaderUrl={WEB_READER_URL}
+                apiBase={API_BASE}
+                chapters={chapters}
+                stars={stars}
+                setStars={setStars}
+                reviewText={reviewText}
+                setReviewText={setReviewText}
+                reviews={reviews}
+                comments={comments}
+                chapterFilter={chapterFilter}
+                setChapterFilter={setChapterFilter}
+                commentBody={commentBody}
+                setCommentBody={setCommentBody}
+                commentChapter={commentChapter}
+                setCommentChapter={setCommentChapter}
+                commentSpoiler={commentSpoiler}
+                setCommentSpoiler={setCommentSpoiler}
+                revealed={revealed}
+                onReveal={(id) => setRevealed((prev) => ({ ...prev, [id]: true }))}
+                onRateSubmit={(e) => void handleRateSubmit(e)}
+                onCommentSubmit={(e) => void handleCommentSubmit(e)}
+                labels={t}
               />
-            )}
+            </main>
           </>
         )}
 
@@ -1370,7 +1001,7 @@ export function App() {
                 navigate("support");
               }}
             >
-              {lang === "id" ? "Dukung MSync" : "Support MSync"}
+              {lang === "id" ? "Dukung kami" : "Support us"}
             </a>
             <a href={WEB_READER_URL} target="_blank" rel="noopener noreferrer">
               {t.footerReader} ↗
@@ -1380,13 +1011,7 @@ export function App() {
               target="_blank"
               rel="noopener noreferrer"
             >
-              GitHub (mihon-sync) ↗
-            </a>
-            <a href="/obtainium.json" target="_blank" rel="noopener noreferrer">
-              obtainium.json
-            </a>
-            <a href="/.well-known/assetlinks.json" target="_blank" rel="noopener noreferrer">
-              assetlinks.json
+              GitHub ↗
             </a>
           </div>
         </div>

@@ -71,20 +71,6 @@ export interface CommentRecord {
   createdAtMs: number;
 }
 
-export interface MetadataPatchInput {
-  author?: string;
-  synopsis?: string;
-  status?: string;
-  releaseYear?: number | null;
-  tags?: string[];
-}
-
-export interface AddChapterInput {
-  chapterNumber: number;
-  volumeNumber?: number | null;
-  chapterTitle: string;
-}
-
 interface CommunityDetailProps {
   selected: WorkSummary | null;
   details?: WorkMetadataDetails | null;
@@ -111,10 +97,6 @@ interface CommunityDetailProps {
   onReveal: (id: string) => void;
   onRateSubmit: (e: React.FormEvent) => void;
   onCommentSubmit: (e: React.FormEvent) => void;
-  onAddChapter?: (input: AddChapterInput) => Promise<boolean>;
-  onUpdateMetadata?: (patch: MetadataPatchInput) => Promise<boolean>;
-  onEnrichMetadata?: () => Promise<boolean>;
-  onPromotePreview?: (work: WorkSummary) => void;
   labels: {
     worksHeading: string;
     emptyWorks: string;
@@ -123,7 +105,6 @@ interface CommunityDetailProps {
     saveRating: string;
     signInPrompt: string;
     previewReadOnly: string;
-    addToLiveCatalog: string;
     reviewsHeading: string;
     discussionsHeading: string;
     chaptersHeading: string;
@@ -132,15 +113,6 @@ interface CommunityDetailProps {
     chaptersSortOldest: string;
     chaptersEmpty: string;
     chaptersNotice: string;
-    addChapterBtn: string;
-    addChapterTitlePlaceholder: string;
-    addChapterVolPlaceholder: string;
-    saveChapterBtn: string;
-    editMetadataBtn: string;
-    autoFillBtn: string;
-    autoFillingBtn: string;
-    saveMetadataBtn: string;
-    synopsisPlaceholder: string;
     openInMsyncBtn: string;
     aliasesHeading: string;
     trackersHeading: string;
@@ -245,42 +217,17 @@ export function CommunityDetail({
   onReveal,
   onRateSubmit,
   onCommentSubmit,
-  onAddChapter,
-  onUpdateMetadata,
-  onEnrichMetadata,
-  onPromotePreview,
   labels,
 }: CommunityDetailProps) {
   const readOnly = isPreviewMode || Boolean(selected?.isPreview);
 
   const [chapterQuery, setChapterQuery] = useState("");
   const [chapterSort, setChapterSort] = useState<"desc" | "asc">("desc");
-  const [showAddChapter, setShowAddChapter] = useState(false);
-  const [newChNum, setNewChNum] = useState("");
-  const [newChVol, setNewChVol] = useState("");
-  const [newChTitle, setNewChTitle] = useState("");
-  const [savingChapter, setSavingChapter] = useState(false);
-
-  const [showEditMeta, setShowEditMeta] = useState(false);
-  const [metaAuthor, setMetaAuthor] = useState("");
-  const [metaStatus, setMetaStatus] = useState("");
-  const [metaYear, setMetaYear] = useState("");
-  const [metaSynopsis, setMetaSynopsis] = useState("");
-  const [metaTags, setMetaTags] = useState("");
-  const [savingMeta, setSavingMeta] = useState(false);
-  const [enriching, setEnriching] = useState(false);
   const [showAllAliases, setShowAllAliases] = useState(false);
 
   useEffect(() => {
     setChapterQuery("");
-    setShowAddChapter(false);
-    setShowEditMeta(false);
     setShowAllAliases(false);
-    setMetaAuthor(selected?.author || "");
-    setMetaStatus(selected?.status || "");
-    setMetaYear(selected?.releaseYear ? String(selected.releaseYear) : "");
-    setMetaSynopsis(selected?.synopsis || "");
-    setMetaTags((selected?.tags || []).join(", "));
   }, [selected?.workId]);
 
   const distinctAliases = useMemo(() => {
@@ -333,65 +280,6 @@ export function CommunityDetail({
     }
   };
 
-  const handleSubmitNewChapter = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!onAddChapter || readOnly) return;
-    const num = Number(newChNum.trim());
-    if (!Number.isFinite(num) || num < 0) return;
-    const vol = newChVol.trim() ? Number(newChVol.trim()) : null;
-    setSavingChapter(true);
-    try {
-      const ok = await onAddChapter({
-        chapterNumber: num,
-        volumeNumber: vol != null && Number.isFinite(vol) ? vol : null,
-        chapterTitle: newChTitle.trim(),
-      });
-      if (ok) {
-        setNewChNum("");
-        setNewChVol("");
-        setNewChTitle("");
-        setShowAddChapter(false);
-      }
-    } finally {
-      setSavingChapter(false);
-    }
-  };
-
-  const handleSubmitMeta = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!onUpdateMetadata || readOnly || !token) return;
-    const yr = metaYear.trim() ? Number(metaYear.trim()) : null;
-    const tags = metaTags
-      .split(",")
-      .map((t) => t.trim())
-      .filter(Boolean);
-    setSavingMeta(true);
-    try {
-      const ok = await onUpdateMetadata({
-        author: metaAuthor.trim() || undefined,
-        synopsis: metaSynopsis.trim() || undefined,
-        status: metaStatus || undefined,
-        releaseYear: yr != null && Number.isFinite(yr) ? yr : null,
-        tags: tags.length > 0 ? tags : undefined,
-      });
-      if (ok) {
-        setShowEditMeta(false);
-      }
-    } finally {
-      setSavingMeta(false);
-    }
-  };
-
-  const handleEnrichClick = async () => {
-    if (!onEnrichMetadata || readOnly || !token || enriching) return;
-    setEnriching(true);
-    try {
-      await onEnrichMetadata();
-    } finally {
-      setEnriching(false);
-    }
-  };
-
   const msyncSearchUrl = selected
     ? `${webReaderUrl.replace(/\/+$/, "")}/?q=${encodeURIComponent(selected.canonicalTitle)}`
     : webReaderUrl;
@@ -436,25 +324,6 @@ export function CommunityDetail({
                 >
                   {labels.openInMsyncBtn}
                 </a>
-                {!readOnly && token && onEnrichMetadata && (
-                  <button
-                    type="button"
-                    className="btn-ghost btn-sm"
-                    disabled={enriching}
-                    onClick={() => void handleEnrichClick()}
-                  >
-                    {enriching ? labels.autoFillingBtn : labels.autoFillBtn}
-                  </button>
-                )}
-                {!readOnly && token && onUpdateMetadata && (
-                  <button
-                    type="button"
-                    className="btn-ghost btn-sm"
-                    onClick={() => setShowEditMeta((v) => !v)}
-                  >
-                    {labels.editMetadataBtn}
-                  </button>
-                )}
               </div>
             </div>
           </div>
@@ -547,58 +416,6 @@ export function CommunityDetail({
             </div>
           )}
 
-          {showEditMeta && !readOnly && token && (
-            <form className="inline-editor stack" onSubmit={(e) => void handleSubmitMeta(e)}>
-              <div className="inline-form">
-                <input
-                  className="input-sm"
-                  value={metaAuthor}
-                  onChange={(e) => setMetaAuthor(e.target.value)}
-                  placeholder="Author / Artist"
-                />
-                <select
-                  className="input-sm"
-                  value={metaStatus}
-                  onChange={(e) => setMetaStatus(e.target.value)}
-                >
-                  <option value="">Status…</option>
-                  <option value="ongoing">Ongoing</option>
-                  <option value="completed">Completed</option>
-                  <option value="hiatus">Hiatus</option>
-                  <option value="cancelled">Cancelled</option>
-                </select>
-                <input
-                  className="input-sm"
-                  type="number"
-                  min={1900}
-                  max={2100}
-                  value={metaYear}
-                  onChange={(e) => setMetaYear(e.target.value)}
-                  placeholder="Year"
-                  style={{ width: "88px" }}
-                />
-              </div>
-              <input
-                className="input"
-                value={metaTags}
-                onChange={(e) => setMetaTags(e.target.value)}
-                placeholder="Tags (comma separated, e.g. Action, Fantasy)"
-              />
-              <textarea
-                className="input"
-                rows={3}
-                value={metaSynopsis}
-                onChange={(e) => setMetaSynopsis(e.target.value)}
-                placeholder={labels.synopsisPlaceholder}
-              />
-              <div className="inline-form">
-                <button className="btn-primary btn-sm" type="submit" disabled={savingMeta}>
-                  {labels.saveMetadataBtn}
-                </button>
-              </div>
-            </form>
-          )}
-
           <div className="divider" />
           <div className="section-head wrap-head">
             <div>
@@ -628,54 +445,8 @@ export function CommunityDetail({
                   {chapterSort === "desc" ? labels.chaptersSortNewest : labels.chaptersSortOldest}
                 </button>
               )}
-              {!readOnly && onAddChapter && (
-                <button
-                  type="button"
-                  className="btn-secondary btn-sm"
-                  onClick={() => setShowAddChapter((v) => !v)}
-                >
-                  {labels.addChapterBtn}
-                </button>
-              )}
             </div>
           </div>
-
-          {showAddChapter && !readOnly && (
-            <form className="inline-editor inline-form" onSubmit={(e) => void handleSubmitNewChapter(e)}>
-              <input
-                className="input-sm"
-                type="number"
-                step="0.1"
-                min={0}
-                value={newChNum}
-                onChange={(e) => setNewChNum(e.target.value)}
-                placeholder="Ch. #"
-                style={{ width: "86px" }}
-                required
-              />
-              <input
-                className="input-sm"
-                type="number"
-                step="0.5"
-                min={0}
-                value={newChVol}
-                onChange={(e) => setNewChVol(e.target.value)}
-                placeholder={labels.addChapterVolPlaceholder}
-                style={{ width: "74px" }}
-              />
-              <input
-                className="input-sm"
-                type="text"
-                value={newChTitle}
-                onChange={(e) => setNewChTitle(e.target.value)}
-                placeholder={labels.addChapterTitlePlaceholder}
-                style={{ flex: "1 1 180px" }}
-              />
-              <button className="btn-primary btn-sm" type="submit" disabled={savingChapter}>
-                {labels.saveChapterBtn}
-              </button>
-            </form>
-          )}
 
           {filteredChapters.length === 0 ? (
             <p className="muted">{labels.chaptersEmpty}</p>
@@ -716,19 +487,7 @@ export function CommunityDetail({
           <div className="divider" />
           <h3>{labels.rateHeading}</h3>
           {readOnly ? (
-            <div className="stack">
-              {!isPreviewMode && selected.isPreview && onPromotePreview ? (
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={() => onPromotePreview(selected)}
-                >
-                  {labels.addToLiveCatalog}
-                </button>
-              ) : (
-                <p className="muted">{labels.previewReadOnly}</p>
-              )}
-            </div>
+            <p className="muted">{labels.previewReadOnly}</p>
           ) : token ? (
             <form className="stack" onSubmit={onRateSubmit}>
               <div className="star-row">

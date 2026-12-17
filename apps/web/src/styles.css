@@ -417,32 +417,11 @@ textarea::placeholder {
   flex: 1;
 }
 
-/* Linear-Style Hero Stage */
+/* Hero */
 .hero-banner {
   position: relative;
-  padding: 52px 0 36px;
-  margin-bottom: 40px;
-}
-
-.hero-banner.compact {
-  padding: 14px 18px;
-  margin-bottom: 24px;
-  border-radius: 12px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-}
-
-.hero-top-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 20px;
-}
-
-.hero-top-row .link-inline {
-  flex-shrink: 0;
-  white-space: nowrap;
+  padding: 36px 0 28px;
+  margin-bottom: 32px;
 }
 
 @media (max-width: 640px) {
@@ -451,12 +430,8 @@ textarea::placeholder {
   }
 
   .hero-banner {
-    padding: 18px 0 28px;
-    margin-bottom: 28px;
-  }
-
-  .hero-top-row {
-    margin-bottom: 14px;
+    padding: 16px 0 24px;
+    margin-bottom: 24px;
   }
 
   .hero-actions {
@@ -472,7 +447,7 @@ textarea::placeholder {
 }
 
 .hero-copy-stack {
-  max-width: 740px;
+  max-width: 720px;
 }
 
 .kicker {
@@ -486,20 +461,20 @@ textarea::placeholder {
 }
 
 .hero-banner h1 {
-  margin: 0 0 18px;
+  margin: 0 0 16px;
   font-family: var(--font-display);
-  font-size: clamp(2.15rem, 4.8vw, 3.65rem);
+  font-size: clamp(2.1rem, 4.6vw, 3.45rem);
   font-weight: 600;
-  line-height: 1.06;
+  line-height: 1.07;
   letter-spacing: -0.04em;
   color: var(--ink);
 }
 
 .hero-lead {
-  margin: 0 0 28px;
-  max-width: 600px;
+  margin: 0 0 24px;
+  max-width: 580px;
   color: var(--ink-secondary);
-  font-size: clamp(0.98rem, 1.5vw, 1.12rem);
+  font-size: clamp(0.98rem, 1.45vw, 1.08rem);
   line-height: 1.6;
   font-weight: 400;
   letter-spacing: -0.01em;
@@ -512,43 +487,10 @@ textarea::placeholder {
   align-items: center;
 }
 
-.hero-meta-line {
-  margin-top: 18px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 14px;
-  font-size: 0.8rem;
-  color: var(--ink-muted);
-  font-family: var(--font-mono);
-}
-
-.hero-meta-dot {
-  opacity: 0.35;
-}
-
-@media (max-width: 600px) {
-  .hero-meta-line {
-    gap: 6px 14px;
-  }
-
-  .hero-meta-dot {
-    display: none;
-  }
-}
-
-.hero-compact-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-/* Dramatic Linear Product Window Stage */
+/* Framed Product Preview */
 .hero-stage {
   position: relative;
-  margin-top: 44px;
+  margin-top: 34px;
   border-radius: 16px;
   padding: 12px;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0.015) 100%);
@@ -558,28 +500,6 @@ textarea::placeholder {
 
 :root[data-theme="light"] .hero-stage {
   background: linear-gradient(180deg, rgba(15, 23, 42, 0.035) 0%, rgba(15, 23, 42, 0.01) 100%);
-}
-
-.hero-stage-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 4px 10px 12px;
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  color: var(--ink-muted);
-}
-
-.hero-stage-dots {
-  display: inline-flex;
-  gap: 6px;
-}
-
-.hero-stage-dots span {
-  width: 9px;
-  height: 9px;
-  border-radius: 999px;
-  background: var(--border-strong);
 }
 
 .hero-stage-media {
@@ -621,80 +541,6 @@ textarea::placeholder {
   height: auto;
   display: block;
   border-radius: 9px;
-}
-
-/* Architectural 4-Column Capability Strip (Linear-style hairline dividers) */
-.spec-strip {
-  margin-top: 40px;
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
-}
-
-@media (max-width: 900px) {
-  .spec-strip {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-
-@media (max-width: 560px) {
-  .spec-strip {
-    grid-template-columns: 1fr;
-  }
-}
-
-.spec-cell {
-  padding: 22px 20px;
-  border-right: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  transition: background 0.18s ease;
-}
-
-.spec-cell:last-child {
-  border-right: none;
-}
-
-@media (max-width: 900px) {
-  .spec-cell {
-    border-right: none;
-    border-bottom: 1px solid var(--border);
-  }
-  .spec-cell:last-child {
-    border-bottom: none;
-  }
-}
-
-.spec-cell.clickable {
-  cursor: pointer;
-}
-
-.spec-cell.clickable:hover {
-  background: var(--bg-subtle);
-}
-
-.spec-num {
-  font-family: var(--font-mono);
-  font-size: 0.7rem;
-  color: var(--ink-muted);
-  letter-spacing: 0.06em;
-}
-
-.spec-cell h3 {
-  margin: 2px 0 0;
-  font-size: 0.94rem;
-  font-weight: 600;
-  letter-spacing: -0.015em;
-  color: var(--ink);
-}
-
-.spec-cell p {
-  margin: 0;
-  font-size: 0.83rem;
-  line-height: 1.5;
-  color: var(--ink-muted);
 }
 
 /* Buttons — Linear Tactile Precision */
@@ -841,6 +687,13 @@ textarea::placeholder {
   margin-bottom: 18px;
   border-bottom: 1px solid var(--border);
   padding-bottom: 12px;
+}
+
+.hub-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 14px;
 }
 
 .tabs {
