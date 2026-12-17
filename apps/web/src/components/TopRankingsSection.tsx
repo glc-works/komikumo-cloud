@@ -95,20 +95,23 @@ export function TopRankingsSection({
   const [activeFormat, setActiveFormat] = useState<"" | "manga" | "manhwa" | "manhua">("");
   const [liveSubTags, setLiveSubTags] = useState<GenreCount[]>([]);
   const [entries, setEntries] = useState<RankedWorkEntry[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(!apiOffline);
+  const [initialized, setInitialized] = useState(apiOffline);
 
   const cacheRef = useRef<Map<string, RankedWorkEntry[]>>(new Map());
   const subGenreCacheRef = useRef<Map<string, GenreCount[]>>(new Map());
 
-  // Merge live catalog genres with curated parent genres so users can always jump to Sports, Romance, etc.
+  // Only list genres that actually have titles in the catalog so users never hit 0-result dead ends.
   const allGenreOptions = useMemo(() => {
     const map = new Map<string, number>();
     for (const g of genres) {
       const k = normalizeTagKey(g.tag);
-      if (k) map.set(k, (map.get(k) || 0) + g.count);
+      if (k && g.count > 0) map.set(k, (map.get(k) || 0) + g.count);
     }
-    for (const parent of Object.keys(GENRE_SUBGENRES)) {
-      if (!map.has(parent)) map.set(parent, 0);
+    if (map.size === 0) {
+      for (const parent of Object.keys(GENRE_SUBGENRES)) {
+        map.set(parent, 0);
+      }
     }
     return Array.from(map.entries())
       .map(([tag, count]) => ({ tag, count }))
@@ -116,7 +119,7 @@ export function TopRankingsSection({
   }, [genres]);
 
   const visibleGenres = useMemo(() => {
-    const top = genres.slice(0, 10);
+    const top = genres.filter((g) => g.count > 0).slice(0, 10);
     if (activeGenre && !top.some((g) => normalizeTagKey(g.tag) === normalizeTagKey(activeGenre))) {
       const found = allGenreOptions.find(
         (g) => normalizeTagKey(g.tag) === normalizeTagKey(activeGenre),
@@ -191,6 +194,8 @@ export function TopRankingsSection({
         .slice(0, 10)
         .map((work, idx) => ({ rank: idx + 1, work }));
       setEntries(local);
+      setLoading(false);
+      setInitialized(true);
       return;
     }
 
@@ -198,6 +203,8 @@ export function TopRankingsSection({
     const cached = cacheRef.current.get(cacheKey);
     if (cached) {
       setEntries(cached);
+      setLoading(false);
+      setInitialized(true);
       return;
     }
 
@@ -223,12 +230,15 @@ export function TopRankingsSection({
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        setLoading(false);
+        setInitialized(true);
+      });
 
     return () => controller.abort();
   }, [activeGenre, activeSubGenre, activeFormat, apiBase, authHeaders, apiOffline, fallbackWorks]);
 
-  if (!loading && entries.length === 0 && !activeGenre && !activeFormat) {
+  if (initialized && !loading && entries.length === 0 && !activeGenre && !activeFormat) {
     return null;
   }
 
@@ -360,17 +370,30 @@ export function TopRankingsSection({
       )}
 
       {entries.length === 0 ? (
-        <div className="rankings-empty">
-          <p className="muted">
-            {loading
-              ? isId
-                ? "Memuat peringkat…"
-                : "Loading rankings…"
-              : isId
+        loading ? (
+          <ol className="rankings-grid" aria-busy="true" aria-label={isId ? "Memuat peringkat" : "Loading rankings"}>
+            {Array.from({ length: 10 }).map((_, idx) => (
+              <li key={`sk-${idx}`} className="rankings-row-wrap">
+                <div className="rankings-row rankings-skeleton-row" aria-hidden="true">
+                  <span className="rankings-num">#{idx + 1}</span>
+                  <div className="rankings-thumb skeleton-block" />
+                  <div className="rankings-main">
+                    <div className="skeleton-line skeleton-line-title" />
+                    <div className="skeleton-line skeleton-line-sub" />
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <div className="rankings-empty">
+            <p className="muted">
+              {isId
                 ? "Belum ada judul untuk kombinasi genre & sub-genre ini."
                 : "No titles match this genre and sub-genre yet."}
-          </p>
-        </div>
+            </p>
+          </div>
+        )
       ) : (
         <ol className={`rankings-grid${loading ? " is-loading" : ""}`}>
           {entries.map((item) => {
@@ -408,6 +431,7 @@ export function TopRankingsSection({
                     title={w.canonicalTitle}
                     coverUrl={w.coverUrl}
                     apiBase={apiBase}
+                    eager
                   />
                   <div className="rankings-main">
                     <strong className="rankings-work-title">

@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Select,
   SelectContent,
@@ -49,6 +49,25 @@ function decodeVal(v: string): string {
   return v === EMPTY_SENTINEL ? "" : v;
 }
 
+/** Lower score = better match (exact > prefix > word-prefix > substring > keyword prefix > keyword substring). */
+function scoreOptionMatch(opt: UiSelectOption, q: string): number {
+  const label = (opt.label || "").toLowerCase();
+  if (label === q) return 0;
+  if (label.startsWith(q)) return 1;
+  if (label.split(/[\s\-_/]+/).some((w) => w.startsWith(q))) return 2;
+  if (label.includes(q)) return 3;
+  const kws = opt.keywords || [];
+  for (const kw of kws) {
+    const low = kw.toLowerCase();
+    if (low === q) return 4;
+    if (low.startsWith(q)) return 5;
+  }
+  for (const kw of kws) {
+    if (kw.toLowerCase().includes(q)) return 6;
+  }
+  return 99;
+}
+
 export function UiSelect({
   value,
   onChange,
@@ -64,7 +83,37 @@ export function UiSelect({
   emptyText,
   className = "",
 }: UiSelectProps) {
+  const [open, setOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const selectedOpt = options.find((o) => o.value === value);
+
+  // Close the floating popup when the page scrolls outside the dropdown list
+  // so it never detaches and floats over unrelated content.
+  useEffect(() => {
+    if (!open) return;
+    const handleScroll = (ev: Event) => {
+      const target = ev.target as Node | null;
+      if (target && contentRef.current && contentRef.current.contains(target)) {
+        return;
+      }
+      setOpen(false);
+    };
+    window.addEventListener("scroll", handleScroll, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener("scroll", handleScroll, true);
+    };
+  }, [open]);
+
+  const orderedOptions = useMemo(() => {
+    if (!searchable) return options;
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return options;
+    return options
+      .map((opt, idx) => ({ opt, idx, score: scoreOptionMatch(opt, q) }))
+      .sort((a, b) => a.score - b.score || a.idx - b.idx)
+      .map((entry) => entry.opt);
+  }, [options, searchable, searchQuery]);
 
   const keywordsMap = useMemo(() => {
     const map = new Map<string, string[]>();
@@ -77,9 +126,11 @@ export function UiSelect({
   }, [options]);
 
   const renderItems = () =>
-    options.map((opt) => (
+    orderedOptions.map((opt) => (
       <React.Fragment key={opt.value || EMPTY_SENTINEL}>
-        {opt.separatorBefore && <SelectSeparator className="ui-select-sep" />}
+        {opt.separatorBefore && !searchQuery.trim() && (
+          <SelectSeparator className="ui-select-sep" />
+        )}
         <SelectItem
           value={encodeVal(opt.value)}
           label={opt.label}
@@ -130,6 +181,13 @@ export function UiSelect({
 
   return (
     <Select<string>
+      open={open}
+      onOpenChange={(nextOpen) => {
+        setOpen(nextOpen);
+        if (!nextOpen) setSearchQuery("");
+      }}
+      query={searchable ? searchQuery : undefined}
+      onQueryChange={searchable ? (nextQuery) => setSearchQuery(nextQuery) : undefined}
       value={encodeVal(value)}
       disabled={disabled}
       filter={
@@ -147,6 +205,8 @@ export function UiSelect({
         if (next != null) {
           onChange(decodeVal(next));
         }
+        setOpen(false);
+        setSearchQuery("");
       }}
     >
       <SelectTrigger
@@ -193,6 +253,7 @@ export function UiSelect({
       </SelectTrigger>
 
       <SelectContent
+        ref={contentRef}
         side="bottom"
         align="start"
         sideOffset={6}
@@ -220,6 +281,14 @@ export function UiSelect({
                 className="ui-select-search-input"
                 aria-label={searchPlaceholder || ariaLabel || "Filter options"}
                 placeholder={searchPlaceholder || "Cari…"}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setOpen(false);
+                    setSearchQuery("");
+                  }
+                }}
               />
             </div>
             <SelectList className="ui-select-list">{renderItems()}</SelectList>

@@ -112,6 +112,7 @@
 
 html {
   background: var(--bg);
+  scrollbar-gutter: stable;
 }
 
 body {
@@ -3987,6 +3988,10 @@ select.filter-select:focus {
 }
 
 .rankings-empty {
+  min-height: 240px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   padding: 18px 0;
   text-align: center;
 }
@@ -4002,16 +4007,21 @@ select.filter-select:focus {
 
   .filter-select-group {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     width: 100%;
     gap: 6px;
+  }
+
+  .filter-select-group.has-subgenre {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .filter-select-group .ui-select-trigger {
     min-width: 0;
     width: 100%;
-    padding: 0 8px 0 9px;
-    font-size: 0.77rem;
+    padding: 0 7px 0 8px;
+    gap: 4px;
+    font-size: 0.75rem;
   }
 
   .catalog-intro-strip {
@@ -4072,6 +4082,8 @@ select.filter-select:focus {
   padding: 5px;
   max-height: 248px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
 }
@@ -4095,13 +4107,24 @@ select.filter-select:focus {
   align-items: center;
   gap: 5px;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
-  padding: 2px 0 2px;
+  padding: 2px 16px 2px 0;
   margin-top: -4px;
+  mask-image: linear-gradient(to right, #000 92%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 92%, transparent 100%);
 }
 
 .rankings-subgenre-rail::-webkit-scrollbar {
   display: none;
+}
+
+.rankings-genre-rail,
+.filter-rail {
+  -webkit-overflow-scrolling: touch;
+  padding-right: 16px;
+  mask-image: linear-gradient(to right, #000 94%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 94%, transparent 100%);
 }
 
 .rankings-subgenre-label {
@@ -4137,6 +4160,85 @@ select.filter-select:focus {
   border-color: rgba(45, 212, 191, 0.55);
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+/* Smoothness: Skeletons, Refetching Transitions & Detail Polish */
+.catalog-grid {
+  transition: opacity 0.16s ease;
+}
+
+.catalog-grid.is-refetching {
+  opacity: 0.58;
+}
+
+.hub-count-pill.is-filtered {
+  border-color: rgba(45, 212, 191, 0.45);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.catalog-skeleton-card,
+.rankings-skeleton-row {
+  pointer-events: none;
+  cursor: default;
+}
+
+.skeleton-block,
+.skeleton-line {
+  position: relative;
+  overflow: hidden;
+  background: var(--bg-subtle);
+  border-radius: 6px;
+}
+
+.skeleton-block::after,
+.skeleton-line::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.065) 48%,
+    transparent 76%
+  );
+  background-size: 220% 100%;
+  animation: msync-cover-shimmer 1.3s linear infinite;
+}
+
+.skeleton-line-title {
+  height: 13px;
+  width: 78%;
+  margin-top: 2px;
+}
+
+.skeleton-line-sub {
+  height: 10px;
+  width: 48%;
+  margin-top: 6px;
+}
+
+.detail-synopsis {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.detail-synopsis p {
+  margin: 0;
+}
+
+.tag-pill-more {
+  cursor: pointer;
+  background: var(--accent-soft);
+  border-color: rgba(45, 212, 191, 0.4);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.tag-pill-more:hover {
+  border-color: var(--accent);
 }
 
 

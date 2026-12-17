@@ -1782,11 +1782,9 @@ impl PgCatalogStore {
         let similar_rows = sqlx::query(
             r#"
             WITH target_tags AS (
-                SELECT ARRAY(
-                    SELECT DISTINCT lower(t)
-                    FROM canonical_works cw, unnest(cw.canonical_tags) AS t
-                    WHERE cw.work_id = $1
-                ) AS tags
+                SELECT DISTINCT replace(replace(lower(trim(t)), '-', ' '), '_', ' ') AS tag
+                FROM canonical_works cw, unnest(cw.canonical_tags) AS t
+                WHERE cw.work_id = $1 AND trim(t) <> ''
             )
             SELECT
                 w.work_id,
@@ -1811,7 +1809,7 @@ impl PgCatalogStore {
                 (
                     SELECT COUNT(*)::bigint
                     FROM unnest(w.canonical_tags) AS wt
-                    WHERE lower(wt) = ANY((SELECT tags FROM target_tags))
+                    WHERE replace(replace(lower(trim(wt)), '-', ' '), '_', ' ') IN (SELECT tag FROM target_tags)
                 ) AS tag_overlap
             FROM canonical_works w
             LEFT JOIN work_ratings r ON r.work_id = w.work_id
@@ -1819,7 +1817,7 @@ impl PgCatalogStore {
               AND EXISTS (
                   SELECT 1
                   FROM unnest(w.canonical_tags) AS wt
-                  WHERE lower(wt) = ANY((SELECT tags FROM target_tags))
+                  WHERE replace(replace(lower(trim(wt)), '-', ' '), '_', ' ') IN (SELECT tag FROM target_tags)
               )
             GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id
             ORDER BY tag_overlap DESC, average_rating DESC, rating_count DESC, w.work_id ASC
@@ -2812,5 +2810,15 @@ mod pg_tests {
             .expect("slice exists");
         assert_eq!(done.0, 2);
         assert!(done.1.is_some());
+
+        // Verify get_work_details executes cleanly against real PostgreSQL (no text = text[] error)
+        let details = store
+            .get_work_details(&seeded_id)
+            .await
+            .expect("get_work_details")
+            .expect("details exist");
+        assert_eq!(details.work_id, seeded_id);
+        assert!(details.aliases.iter().any(|a| a.title == "BLUELOCK"));
+        assert!(!details.similar_works.is_empty());
     }
 }

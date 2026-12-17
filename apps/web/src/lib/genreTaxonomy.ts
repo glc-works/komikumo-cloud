@@ -145,7 +145,6 @@ export const GENRE_SUBGENRES: Record<string, readonly string[]> = {
     "martial arts",
     "superpower",
     "school life",
-    "sports",
     "tournament",
     "demons",
   ],
@@ -153,7 +152,7 @@ export const GENRE_SUBGENRES: Record<string, readonly string[]> = {
 
 /** Bilingual search keywords so Indonesian/English synonyms find genres & sub-genres quickly. */
 export const TAG_SEARCH_KEYWORDS: Record<string, readonly string[]> = {
-  sports: ["sport", "olahraga", "bola"],
+  sports: ["sport", "olahraga", "bola", "football", "soccer", "basketball", "volleyball", "boxing"],
   football: ["soccer", "sepak bola", "sepakbola", "bola", "futsal"],
   basketball: ["basket", "nba"],
   volleyball: ["voli", "volley"],
@@ -185,20 +184,24 @@ const PARENT_GENRE_SET = new Set(Object.keys(GENRE_SUBGENRES));
 export function getSearchKeywordsForTag(rawTag: string): string[] {
   const key = normalizeTagKey(rawTag);
   const direct = TAG_SEARCH_KEYWORDS[key] ? [...TAG_SEARCH_KEYWORDS[key]] : [];
-  // Include curated children in parent genre search keywords so searching "football"
-  // even surfaces "Sports" if user searches in the main Genre dropdown.
+  // Include curated non-parent children so searching e.g. "football" surfaces "Sports"
+  // without leaking broad sibling parent genres across unrelated parents.
   const children = GENRE_SUBGENRES[key];
   if (children) {
-    direct.push(...children);
+    for (const child of children) {
+      const ck = normalizeTagKey(child);
+      if (ck && !PARENT_GENRE_SET.has(ck) && !direct.includes(ck)) {
+        direct.push(ck);
+      }
+    }
   }
   return direct;
 }
 
 /**
- * Merges live co-occurring sub-tags from `/v1/genres?parent=...` with curated
- * sub-genres for `parentGenre`. Populated sub-genres appear first ordered by
- * live count, followed by curated sub-genres (count: 0) so users can always
- * explore e.g. Sports -> Football, Basketball, Boxing.
+ * Resolves populated sub-genres for `parentGenre` from live `/v1/genres?parent=...` counts.
+ * Curated sub-genres (e.g. Sports -> Football, Basketball, Volleyball) rise to the top once
+ * present in the catalog, while 0-count tags are omitted so users never hit dead-end filters.
  */
 export function resolveSubGenres(
   parentGenre: string,
@@ -208,47 +211,52 @@ export function resolveSubGenres(
   if (!parentKey) return [];
 
   const curatedList = GENRE_SUBGENRES[parentKey] ?? [];
-  const curatedSet = new Set(curatedList.map(normalizeTagKey));
-  const liveByKey = new Map<string, number>();
+  const curatedOrder = new Map<string, number>();
+  curatedList.forEach((raw, idx) => {
+    curatedOrder.set(normalizeTagKey(raw), idx);
+  });
 
+  const liveByKey = new Map<string, number>();
   for (const item of liveCoTags) {
     const k = normalizeTagKey(item.tag);
-    if (!k || k === parentKey) continue;
+    if (!k || k === parentKey || item.count <= 0) continue;
     liveByKey.set(k, (liveByKey.get(k) || 0) + item.count);
   }
 
   const out: GenreTagCount[] = [];
   const seen = new Set<string>();
 
-  // 1. Live tags that are either in curated sub-genres OR are specific sub-tags (not broad parent genres)
-  const prioritizedLive = Array.from(liveByKey.entries())
-    .filter(([k]) => curatedSet.has(k) || !PARENT_GENRE_SET.has(k))
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-
-  for (const [k, count] of prioritizedLive) {
-    if (seen.has(k)) continue;
+  // 1. Populated curated sub-genres first (ordered by count desc, then curated priority)
+  const curatedLive = Array.from(liveByKey.entries())
+    .filter(([k]) => curatedOrder.has(k))
+    .sort(
+      (a, b) =>
+        b[1] - a[1] ||
+        (curatedOrder.get(a[0]) ?? 999) - (curatedOrder.get(b[0]) ?? 999),
+    );
+  for (const [k, count] of curatedLive) {
     seen.add(k);
     out.push({ tag: k, count });
   }
 
-  // 2. Remaining curated sub-genres for this parent (e.g. Sports -> Football, Basketball)
-  for (const raw of curatedList) {
-    const k = normalizeTagKey(raw);
-    if (seen.has(k)) continue;
+  // 2. Other populated specific sub-tags (non-broad parent genres)
+  const specificLive = Array.from(liveByKey.entries())
+    .filter(([k]) => !seen.has(k) && !PARENT_GENRE_SET.has(k))
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  for (const [k, count] of specificLive) {
     seen.add(k);
-    out.push({ tag: k, count: liveByKey.get(k) || 0 });
+    out.push({ tag: k, count });
   }
 
-  // 3. If a parent genre has no curated list and few specific sub-tags, fall back to top co-occurring tags
+  // 3. If fewer than 4 populated sub-genres, fill with top co-occurring genres that have titles
   if (out.length < 4) {
-    const fallbackLive = Array.from(liveByKey.entries()).sort(
-      (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
-    );
+    const fallbackLive = Array.from(liveByKey.entries())
+      .filter(([k]) => !seen.has(k))
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
     for (const [k, count] of fallbackLive) {
-      if (seen.has(k)) continue;
       seen.add(k);
       out.push({ tag: k, count });
-      if (out.length >= 10) break;
+      if (out.length >= 8) break;
     }
   }
 

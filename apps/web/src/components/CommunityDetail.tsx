@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Rating, RatingItem } from "@ui-sdk/react/rating";
 import { formatTagLabel } from "../lib/formatTag";
+import { cleanSynopsisParagraphs } from "../lib/formatSynopsis";
 import { parseInlineSpoilers } from "../lib/spoiler";
 import { UiSelect } from "./UiSelect";
 import { resolveSafeCoverSrc, WorkCover } from "./WorkCover";
@@ -314,15 +315,19 @@ export function CommunityDetail({
   const [chapterQuery, setChapterQuery] = useState("");
   const [chapterSort, setChapterSort] = useState<"desc" | "asc">("desc");
   const [showAllAliases, setShowAllAliases] = useState(false);
+  const [showAllTags, setShowAllTags] = useState(false);
 
   useEffect(() => {
     setChapterQuery("");
     setShowAllAliases(false);
+    setShowAllTags(false);
     setActiveTab("overview");
   }, [selected?.workId]);
 
   useEffect(() => {
     if (!selected) return;
+    const prevTitle = document.title;
+    document.title = `${selected.canonicalTitle} — MSync`;
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") onClose();
     };
@@ -330,6 +335,7 @@ export function CommunityDetail({
     document.body.style.overflow = "hidden";
     window.addEventListener("keydown", onKeyDown);
     return () => {
+      document.title = prevTitle;
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKeyDown);
     };
@@ -467,6 +473,7 @@ export function CommunityDetail({
               coverUrl={selected.coverUrl}
               apiBase={apiBase}
               decorative={false}
+              eager
             />
             <div className="detail-sheet-head">
               <h2 className="detail-sheet-title">{selected.canonicalTitle}</h2>
@@ -476,9 +483,11 @@ export function CommunityDetail({
                   ★ <strong>{selected.averageRating.toFixed(1)}</strong>
                   <span className="rating-pill-count">({selected.ratingCount})</span>
                 </span>
-                {totalIndexedChapters > 0 && (
+                {selected.latestChapter != null && selected.latestChapter > 0 ? (
+                  <span className="detail-stat-item">Ch. {selected.latestChapter}</span>
+                ) : totalIndexedChapters > 0 ? (
                   <span className="detail-stat-item">{totalIndexedChapters} ch</span>
-                )}
+                ) : null}
                 <span className="detail-stat-item">
                   {selected.commentCount} {labels.statComments}
                 </span>
@@ -608,11 +617,20 @@ export function CommunityDetail({
 
           {selected.tags && selected.tags.length > 0 && (
             <div className="detail-sheet-tags">
-              {selected.tags.map((tag) => (
+              {(showAllTags ? selected.tags : selected.tags.slice(0, 8)).map((tag) => (
                 <span key={tag} className="tag-pill">
                   {formatTagLabel(tag)}
                 </span>
               ))}
+              {selected.tags.length > 8 && (
+                <button
+                  type="button"
+                  className="tag-pill tag-pill-more"
+                  onClick={() => setShowAllTags((v) => !v)}
+                >
+                  {showAllTags ? "−" : `+${selected.tags.length - 8}`}
+                </button>
+              )}
             </div>
           )}
         </header>
@@ -654,7 +672,17 @@ export function CommunityDetail({
         <div className="detail-sheet-body">
           {activeTab === "overview" && (
             <div className="sheet-section-stack">
-              {selected.synopsis && <p className="detail-synopsis">{selected.synopsis}</p>}
+              {(() => {
+                const paras = cleanSynopsisParagraphs(selected.synopsis);
+                if (paras.length === 0) return null;
+                return (
+                  <div className="detail-synopsis">
+                    {paras.map((para, idx) => (
+                      <p key={idx}>{para}</p>
+                    ))}
+                  </div>
+                );
+              })()}
 
               {(distinctAliases.length > 0 || trackerListings.length > 0 || officialLinks.length > 0) && (
                 <div className="detail-meta-grid">
@@ -851,6 +879,7 @@ export function CommunityDetail({
                             title={sim.canonicalTitle}
                             coverUrl={sim.coverUrl}
                             apiBase={apiBase}
+                            eager
                           />
                           {sim.ratingCount > 0 && (
                             <span className="similar-rating">★ {sim.averageRating.toFixed(1)}</span>

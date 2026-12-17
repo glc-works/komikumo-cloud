@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 const BLOCKED_HOTLINK_HOST_SUFFIXES = [
   "asurascans.com",
@@ -14,6 +14,14 @@ const FALLBACK_GRADIENTS = [
   "linear-gradient(145deg, #283f52 0%, #162430 100%)",
   "linear-gradient(145deg, #4b2d34 0%, #2a181d 100%)",
 ];
+
+/**
+ * Tracks cover URLs already decoded during this session so duplicate cards
+ * (Trending + Top 10 + Catalog + Detail) and filter switches paint immediately
+ * without re-fading or getting stuck behind an already-fired onLoad event.
+ */
+const LOADED_COVER_SRCS = new Set<string>();
+const FAILED_COVER_SRCS = new Set<string>();
 
 function hashTitle(title: string): number {
   let h = 2166136261;
@@ -75,13 +83,29 @@ export function WorkCover({
   eager = false,
 }: WorkCoverProps) {
   const src = resolveSafeCoverSrc(coverUrl, apiBase);
-  const [failed, setFailed] = useState(false);
-  const [loaded, setLoaded] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const [failedSrc, setFailedSrc] = useState<string | null>(() =>
+    src && FAILED_COVER_SRCS.has(src) ? src : null,
+  );
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(() =>
+    src && LOADED_COVER_SRCS.has(src) ? src : null,
+  );
 
-  useEffect(() => {
-    setFailed(false);
-    setLoaded(false);
-  }, [src]);
+  const failed = Boolean(src && (failedSrc === src || FAILED_COVER_SRCS.has(src)));
+  const loaded = Boolean(src && (loadedSrc === src || LOADED_COVER_SRCS.has(src)));
+
+  useLayoutEffect(() => {
+    if (!src || failed) return;
+    if (LOADED_COVER_SRCS.has(src)) {
+      setLoadedSrc(src);
+      return;
+    }
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) {
+      LOADED_COVER_SRCS.add(src);
+      setLoadedSrc(src);
+    }
+  }, [src, failed]);
 
   const gradient = FALLBACK_GRADIENTS[hashTitle(title) % FALLBACK_GRADIENTS.length];
 
@@ -104,14 +128,22 @@ export function WorkCover({
       style={{ background: gradient }}
     >
       <img
+        ref={imgRef}
         className={loaded ? "cover-img loaded" : "cover-img"}
         src={src}
         alt={decorative ? "" : title}
-        loading={eager ? "eager" : "lazy"}
+        loading={eager || loaded ? "eager" : "lazy"}
         decoding="async"
         referrerPolicy="no-referrer"
-        onLoad={() => setLoaded(true)}
-        onError={() => setFailed(true)}
+        onLoad={() => {
+          LOADED_COVER_SRCS.add(src);
+          FAILED_COVER_SRCS.delete(src);
+          setLoadedSrc(src);
+        }}
+        onError={() => {
+          FAILED_COVER_SRCS.add(src);
+          setFailedSrc(src);
+        }}
       />
     </div>
   );

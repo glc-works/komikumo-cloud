@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   clearSession,
   completeOidcCallbackIfPresent,
@@ -33,6 +33,7 @@ import { UiSelect } from "./components/UiSelect";
 import { WorkCover } from "./components/WorkCover";
 import { CommandPalette } from "./components/CommandPalette";
 import { formatTagLabel } from "./lib/formatTag";
+import { cleanSynopsisPreview } from "./lib/formatSynopsis";
 import {
   GENRE_SUBGENRES,
   getSearchKeywordsForTag,
@@ -265,6 +266,11 @@ export function App() {
   const WORKS_PAGE_SIZE = 60;
   const [hasMoreWorks, setHasMoreWorks] = useState(false);
   const [loadingMoreWorks, setLoadingMoreWorks] = useState(false);
+  const [worksInitialized, setWorksInitialized] = useState(false);
+  const [worksRefetching, setWorksRefetching] = useState(false);
+  const worksCacheRef = useRef<Map<string, { ts: number; works: WorkSummary[] }>>(new Map());
+  const subGenresCacheRef = useRef<Map<string, GenreCount[]>>(new Map());
+  const prevQueryRef = useRef<string>(query);
 
   function appendYearEraParams(params: URLSearchParams, era: "" | "2020s" | "2010s" | "classic") {
     if (era === "2020s") {
@@ -313,6 +319,7 @@ export function App() {
       tag?: string;
       subtag?: string;
       sort?: "trending" | "rating" | "comments" | "updated";
+      bypassCache?: boolean;
     },
   ) => {
     const activeStatus = opts?.status ?? statusFilter;
@@ -331,18 +338,36 @@ export function App() {
     if (activeTag) params.set("tag", activeTag);
     if (activeSubTag) params.set("subtag", activeSubTag);
     if (activeSort) params.set("sort", activeSort);
+    const cacheKey = `${params.toString()}|${token ? "auth" : "anon"}`;
+    const cached = !opts?.bypassCache ? worksCacheRef.current.get(cacheKey) : undefined;
+    if (cached && Date.now() - cached.ts < 60_000) {
+      setWorks(cached.works);
+      setHasMoreWorks(cached.works.length >= WORKS_PAGE_SIZE);
+      setWorksInitialized(true);
+      setWorksRefetching(false);
+      setApiOffline(false);
+      setError(null);
+      return Promise.resolve();
+    }
+
+    setWorksRefetching(true);
     const url = `${API_BASE}/v1/works?${params.toString()}`;
     return fetch(url, { headers: authHeaders, signal })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((data: { works: WorkSummary[] }) => {
         const list = Array.isArray(data.works) ? data.works : [];
+        worksCacheRef.current.set(cacheKey, { ts: Date.now(), works: list });
         setWorks(list);
         setHasMoreWorks(list.length >= WORKS_PAGE_SIZE);
+        setWorksInitialized(true);
+        setWorksRefetching(false);
         setApiOffline(false);
         setError(null);
       })
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
+        setWorksInitialized(true);
+        setWorksRefetching(false);
         setApiOffline(true);
       });
   };
@@ -411,9 +436,9 @@ export function App() {
     if (genres.length > 0) {
       for (const g of genres) {
         const k = normalizeTagKey(g.tag);
-        if (k) counts.set(k, (counts.get(k) || 0) + g.count);
+        if (k && g.count > 0) counts.set(k, (counts.get(k) || 0) + g.count);
       }
-    } else {
+    } else if (apiOffline || works.length > 0) {
       const source = works.length > 0 ? works : SHOWCASE_WORKS;
       const skip = new Set(["manga", "manhwa", "manhua", "webtoon", "webtoons", "korean", "chinese"]);
       for (const w of source) {
@@ -427,19 +452,16 @@ export function App() {
     return Array.from(counts.entries())
       .map(([tag, count]) => ({ tag, count }))
       .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
-  }, [genres, works]);
+  }, [genres, works, apiOffline]);
 
+  // Only surface genres that actually have works so dropdown picks never hit 0-result dead ends.
   const searchableGenreOptions = useMemo<GenreCount[]>(() => {
-    const map = new Map<string, number>();
-    for (const g of effectiveGenres) {
-      map.set(g.tag, g.count);
+    if (effectiveGenres.length > 0) {
+      return effectiveGenres;
     }
-    for (const parent of Object.keys(GENRE_SUBGENRES)) {
-      if (!map.has(parent)) map.set(parent, 0);
-    }
-    return Array.from(map.entries())
-      .map(([tag, count]) => ({ tag, count }))
-      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+    return Object.keys(GENRE_SUBGENRES)
+      .map((tag) => ({ tag, count: 0 }))
+      .sort((a, b) => a.tag.localeCompare(b.tag));
   }, [effectiveGenres]);
 
   useEffect(() => {
@@ -452,14 +474,21 @@ export function App() {
       setLiveSubGenres([]);
       return;
     }
+    const cached = subGenresCacheRef.current.get(tagFilter);
+    if (cached) {
+      setLiveSubGenres(cached);
+      return;
+    }
     const controller = new AbortController();
     fetch(`${API_BASE}/v1/genres?parent=${encodeURIComponent(tagFilter)}&limit=24`, {
       signal: controller.signal,
     })
       .then((r) => (r.ok ? r.json() : { genres: [] }))
-      .then((d: { genres?: GenreCount[] }) =>
-        setLiveSubGenres(Array.isArray(d.genres) ? d.genres : []),
-      )
+      .then((d: { genres?: GenreCount[] }) => {
+        const list = Array.isArray(d.genres) ? d.genres : [];
+        subGenresCacheRef.current.set(tagFilter, list);
+        setLiveSubGenres(list);
+      })
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
         setLiveSubGenres([]);
@@ -474,19 +503,25 @@ export function App() {
 
   useEffect(() => {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      void refreshWorks(query, controller.signal);
-    }, 120);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
+    const queryChanged = prevQueryRef.current !== query;
+    prevQueryRef.current = query;
+    if (queryChanged) {
+      const timer = window.setTimeout(() => {
+        void refreshWorks(query, controller.signal);
+      }, 180);
+      return () => {
+        window.clearTimeout(timer);
+        controller.abort();
+      };
+    }
+    void refreshWorks(query, controller.signal);
+    return () => controller.abort();
   }, [query, statusFilter, formatFilter, yearEra, tagFilter, subTagFilter, sortBy, token]);
 
   const hasActiveFilters = Boolean(
     query.trim() || statusFilter || formatFilter || yearEra || tagFilter || subTagFilter,
   );
-  const showingShowcase = apiOffline || (works.length === 0 && !hasActiveFilters);
+  const showingShowcase = apiOffline;
 
   const visibleWorks = useMemo<WorkSummary[]>(() => {
     if (!showingShowcase) return works;
@@ -676,7 +711,8 @@ export function App() {
       setSelected(updated);
       setReviewText("");
       setStatusMsg(`Saved ★ ${stars}`);
-      await refreshWorks(query);
+      worksCacheRef.current.clear();
+      await refreshWorks(query, undefined, { bypassCache: true });
       loadWorkDetails(updated, chapterFilter, commentSort);
       refreshStats();
     } catch (err) {
@@ -704,7 +740,8 @@ export function App() {
       setCommentChapter("");
       setCommentSpoiler(false);
       setStatusMsg("Comment posted");
-      await refreshWorks(query);
+      worksCacheRef.current.clear();
+      await refreshWorks(query, undefined, { bypassCache: true });
       loadWorkDetails(selected, chapterFilter, commentSort);
       refreshStats();
     } catch (err) {
@@ -1051,11 +1088,16 @@ export function App() {
             <div className="hub-bar">
               <div className="hub-heading">
                 <h1 className="hub-title">{t.worksHeading}</h1>
-                {stats && (
+                {hasActiveFilters && worksInitialized ? (
+                  <span className="hub-count-pill is-filtered">
+                    {sortedWorks.length}
+                    {hasMoreWorks ? "+" : ""} {lang === "id" ? "hasil" : "results"}
+                  </span>
+                ) : stats ? (
                   <span className="hub-count-pill">
                     {stats.workCount} {t.statWorks}
                   </span>
-                )}
+                ) : null}
               </div>
 
               <div className="hub-bar-right">
@@ -1153,7 +1195,13 @@ export function App() {
                   />
                 </label>
 
-                <div className="filter-select-group">
+                <div
+                  className={
+                    tagFilter && activeSubGenres.length > 0
+                      ? "filter-select-group has-subgenre"
+                      : "filter-select-group"
+                  }
+                >
                   <UiSelect
                     searchable
                     ariaLabel={lang === "id" ? "Semua Genre" : "All Genres"}
@@ -1386,7 +1434,11 @@ export function App() {
                                 </div>
                                 <strong className="hover-pop-title">{w.canonicalTitle}</strong>
                                 {w.author && <span className="hover-pop-author">{w.author}</span>}
-                                {w.synopsis && <p className="hover-pop-synopsis">{w.synopsis}</p>}
+                                {w.synopsis && (
+                                  <p className="hover-pop-synopsis">
+                                    {cleanSynopsisPreview(w.synopsis)}
+                                  </p>
+                                )}
                                 {w.tags && w.tags.length > 0 && (
                                   <div className="hover-pop-tags">
                                     {w.tags.slice(0, 3).map((tg) => (
@@ -1485,6 +1537,7 @@ export function App() {
                                   title={w.canonicalTitle}
                                   coverUrl={w.coverUrl}
                                   apiBase={API_BASE}
+                                  eager
                                 />
                                 <div className="catalog-cover-scrim" aria-hidden="true" />
                                 {chLabel && <span className="cover-badge-ch">{chLabel}</span>}
@@ -1524,7 +1577,11 @@ export function App() {
                                 </div>
                                 <strong className="hover-pop-title">{w.canonicalTitle}</strong>
                                 {w.author && <span className="hover-pop-author">{w.author}</span>}
-                                {w.synopsis && <p className="hover-pop-synopsis">{w.synopsis}</p>}
+                                {w.synopsis && (
+                                  <p className="hover-pop-synopsis">
+                                    {cleanSynopsisPreview(w.synopsis)}
+                                  </p>
+                                )}
                                 {w.tags && w.tags.length > 0 && (
                                   <div className="hover-pop-tags">
                                     {w.tags.slice(0, 3).map((tg) => (
@@ -1546,14 +1603,28 @@ export function App() {
             )}
 
             <main id="catalog-all-grid" className="catalog-stage">
-              {sortedWorks.length === 0 ? (
+              {!worksInitialized && !apiOffline ? (
+                <div className="catalog-grid" aria-busy="true" aria-label={lang === "id" ? "Memuat katalog" : "Loading catalog"}>
+                  {Array.from({ length: 12 }).map((_, idx) => (
+                    <div key={`csk-${idx}`} className="catalog-card-shell" aria-hidden="true">
+                      <div className="catalog-card catalog-skeleton-card">
+                        <div className="catalog-cover-wrap skeleton-block" />
+                        <div className="catalog-card-meta">
+                          <div className="skeleton-line skeleton-line-title" />
+                          <div className="skeleton-line skeleton-line-sub" />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : sortedWorks.length === 0 ? (
                 <div className="empty-catalog-state">
                   <p className="muted">{t.emptyWorks}</p>
                 </div>
               ) : (
                 <>
-                  <div className="catalog-grid">
-                    {sortedWorks.map((w) => {
+                  <div className={worksRefetching ? "catalog-grid is-refetching" : "catalog-grid"}>
+                    {sortedWorks.map((w, idx) => {
                       const cardKey = `grid-${w.workId}`;
                       const chLabel =
                         w.latestChapter != null
@@ -1596,6 +1667,7 @@ export function App() {
                                 title={w.canonicalTitle}
                                 coverUrl={w.coverUrl}
                                 apiBase={API_BASE}
+                                eager={idx < 12}
                               />
                               <div className="catalog-cover-scrim" aria-hidden="true" />
                               {chLabel && <span className="cover-badge-ch">{chLabel}</span>}
@@ -1638,7 +1710,11 @@ export function App() {
                               </div>
                               <strong className="hover-pop-title">{w.canonicalTitle}</strong>
                               {w.author && <span className="hover-pop-author">{w.author}</span>}
-                              {w.synopsis && <p className="hover-pop-synopsis">{w.synopsis}</p>}
+                              {w.synopsis && (
+                                <p className="hover-pop-synopsis">
+                                  {cleanSynopsisPreview(w.synopsis)}
+                                </p>
+                              )}
                               {w.tags && w.tags.length > 0 && (
                                 <div className="hover-pop-tags">
                                   {w.tags.slice(0, 3).map((tg) => (
