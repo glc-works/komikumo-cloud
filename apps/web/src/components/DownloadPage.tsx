@@ -45,14 +45,62 @@ export function DownloadPage({
 
   return (
     <div className="page-stack">
+      <section className="hero-banner">
+        <div className="hero-copy-stack">
+          <h1>
+            {isId
+              ? "Baca di HP, lanjutkan di komputer."
+              : "Read on your phone, continue on desktop."}
+          </h1>
+          <p className="hero-lead">
+            {isId
+              ? "Koleksi dan progres bacamu otomatis sinkron lewat akun penyimpanan sendiri, lengkap dengan rating dan diskusi per chapter."
+              : "Your library and reading progress stay in sync across Android, desktop, and web using your own storage, with community ratings and chapter discussions."}
+          </p>
+          <div className="hero-actions">
+            <a className="btn-primary btn-lg" href={variants.arm64.browser_download_url}>
+              {isId ? "Unduh untuk Android" : "Download for Android"} · {feed.tag_name}
+            </a>
+            <a
+              className="btn-secondary btn-lg"
+              href={WEB_READER_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {isId ? "Buka di Browser ↗" : "Open Web Reader ↗"}
+            </a>
+            <button type="button" className="btn-ghost btn-lg" onClick={onNavigateDocs}>
+              {isId ? "Panduan Install →" : "Install Guide →"}
+            </button>
+          </div>
+        </div>
+
+        <div className="hero-stage">
+          <div className="hero-stage-media">
+            <img
+              src="/assets/msync-flagship.webp"
+              alt="MSync Desktop and Web Reader"
+              className="hero-shot"
+            />
+            <div className="hero-phone-frame">
+              <img
+                src="/assets/msync-mobile.webp"
+                alt="MSync Android"
+                className="hero-phone-shot"
+              />
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section className="panel highlight-panel">
         <div className="section-head wrap-head">
           <div>
             <p className="kicker">ANDROID · DESKTOP · WEB READER PWA</p>
             <h2>
               {isId
-                ? `Unduh Mihon Sync ${feed.tag_name}`
-                : `Download Mihon Sync ${feed.tag_name}`}
+                ? `Mihon Sync ${feed.tag_name}`
+                : `Mihon Sync ${feed.tag_name}`}
             </h2>
             <p className="muted">
               {isId

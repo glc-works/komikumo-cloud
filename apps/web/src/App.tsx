@@ -29,7 +29,6 @@ import {
   FALLBACK_STABLE_FEED,
   fetchReleaseFeed,
   MIHON_SYNC_REPO,
-  pickApkVariants,
   type ReleaseFeed,
   WEB_READER_URL,
 } from "./lib/releases";
@@ -74,6 +73,14 @@ function readInitialTheme(): ThemeMode {
   return "dark";
 }
 
+function readInitialIntroDismissed(): boolean {
+  try {
+    return localStorage.getItem("msync_hub_intro_dismissed") === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function App() {
   const initialRoute = useMemo(
     () => parseRoute(window.location.pathname, window.location.hash),
@@ -115,6 +122,16 @@ export function App() {
   const [releaseChannel, setReleaseChannel] = useState<"stable" | "nightly">("stable");
   const [releaseFeed, setReleaseFeed] = useState<ReleaseFeed>(FALLBACK_STABLE_FEED);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [introDismissed, setIntroDismissed] = useState<boolean>(readInitialIntroDismissed);
+
+  function dismissIntro() {
+    setIntroDismissed(true);
+    try {
+      localStorage.setItem("msync_hub_intro_dismissed", "1");
+    } catch {
+      // ignore storage restrictions
+    }
+  }
 
   const t = I18N[lang];
 
@@ -486,8 +503,6 @@ export function App() {
     }
   }
 
-  const primaryApk = useMemo(() => pickApkVariants(releaseFeed).arm64, [releaseFeed]);
-
   const navItems = [
     ["community", t.navCommunity],
     ["creators", t.navCreators],
@@ -672,55 +687,41 @@ export function App() {
       <div className="shell">
         {page === "community" && (
           <>
-            <section className="hero-banner">
-              <div className="hero-copy-stack">
-                <h1>{t.heroTitle}</h1>
-                <p className="hero-lead">{t.heroLead}</p>
-                <div className="hero-actions">
-                  <a className="btn-primary btn-lg" href={primaryApk.browser_download_url}>
-                    {t.ctaDownloadApk} · {releaseFeed.tag_name}
-                  </a>
+            {!introDismissed && !token && !routeWorkId && (
+              <div className="catalog-intro-strip">
+                <span>{t.introStripText}</span>
+                <div className="catalog-intro-actions">
+                  <button
+                    type="button"
+                    className="btn-primary btn-sm"
+                    onClick={() => navigate("download")}
+                  >
+                    {t.introStripDownload}
+                  </button>
                   <a
-                    className="btn-secondary btn-lg"
+                    className="btn-ghost btn-sm"
                     href={WEB_READER_URL}
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    {t.ctaWebReader}
+                    {t.introStripWebReader}
                   </a>
                   <button
                     type="button"
-                    className="btn-ghost btn-lg"
-                    onClick={() => navigate("download")}
+                    className="catalog-intro-dismiss"
+                    onClick={dismissIntro}
+                    aria-label={t.introStripDismiss}
+                    title={t.introStripDismiss}
                   >
-                    {t.ctaAllBuilds}
+                    ×
                   </button>
                 </div>
               </div>
-
-              <div className="hero-stage">
-                <div className="hero-stage-media">
-                  <img
-                    src="/assets/msync-flagship.webp"
-                    alt="MSync Desktop and Web Reader"
-                    className="hero-shot"
-                  />
-                  <div className="hero-phone-frame">
-                    <img
-                      src="/assets/msync-mobile.webp"
-                      alt="MSync Android"
-                      className="hero-phone-shot"
-                    />
-                  </div>
-                </div>
-              </div>
-            </section>
+            )}
 
             <div className="hub-bar">
               <div className="hub-heading">
-                <h2 style={{ margin: 0, fontSize: "1.12rem", letterSpacing: "-0.02em" }}>
-                  {t.worksHeading}
-                </h2>
+                <h1 className="hub-title">{t.worksHeading}</h1>
                 {stats && (
                   <span className="meta">
                     {stats.workCount} {t.statWorks} · {stats.ratingCount} {t.statRatings} ·{" "}

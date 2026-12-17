@@ -417,11 +417,11 @@ textarea::placeholder {
   flex: 1;
 }
 
-/* Hero */
+/* Hero (Download / Product Page) */
 .hero-banner {
   position: relative;
-  padding: 36px 0 28px;
-  margin-bottom: 32px;
+  padding: 12px 0 8px;
+  margin-bottom: 4px;
 }
 
 @media (max-width: 640px) {
@@ -430,8 +430,8 @@ textarea::placeholder {
   }
 
   .hero-banner {
-    padding: 16px 0 24px;
-    margin-bottom: 24px;
+    padding: 4px 0 6px;
+    margin-bottom: 0;
   }
 
   .hero-actions {
@@ -678,6 +678,45 @@ textarea::placeholder {
 }
 
 /* Hub Controls */
+.catalog-intro-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 10px 14px;
+  margin-bottom: 18px;
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  font-size: 0.86rem;
+  color: var(--ink-secondary);
+}
+
+.catalog-intro-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.catalog-intro-dismiss {
+  background: transparent;
+  border: none;
+  color: var(--ink-muted);
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: 0.9rem;
+  line-height: 1;
+}
+
+.catalog-intro-dismiss:hover {
+  color: var(--ink);
+  background: var(--bg-subtle);
+}
+
 .hub-bar {
   display: flex;
   flex-wrap: wrap;
@@ -694,6 +733,15 @@ textarea::placeholder {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 6px 14px;
+}
+
+.hub-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
 }
 
 .tabs {

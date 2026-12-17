@@ -241,9 +241,9 @@ async function main() {
     });
     await cdp.send("Page.navigate", { url: `http://127.0.0.1:${httpPort}/` });
     await waitFor(
-      () => cdp.eval(`Boolean(document.querySelector(".site-header") && document.querySelector(".hero-banner h1"))`),
+      () => cdp.eval(`Boolean(document.querySelector(".site-header") && document.querySelector(".hub-title"))`),
       12_000,
-      "msync.glcode.id mobile render",
+      "msync.glcode.id mobile catalog render",
     );
 
     const mobile = await cdp.eval(`(() => {
@@ -271,6 +271,7 @@ async function main() {
           dlLink?.click();
           requestAnimationFrame(() => {
             const drawerClosedAfterNav = !vis(document.getElementById("mobile-nav-drawer"));
+            const downloadHeroVisible = vis(document.querySelector(".hero-banner h1"));
             resolve({
               headerH,
               mainNavVis,
@@ -280,6 +281,7 @@ async function main() {
               innerW,
               drawerOpen,
               drawerClosedAfterNav,
+              downloadHeroVisible,
               pathAfterNav: window.location.pathname,
             });
           });
@@ -296,8 +298,8 @@ async function main() {
     if (mobile.mainNavVis || mobile.desktopUtilVis) {
       throw new Error(`Desktop nav/utilities leaked on mobile: ${JSON.stringify(mobile)}`);
     }
-    if (!mobile.menuBtnVis || !mobile.drawerOpen || !mobile.drawerClosedAfterNav || mobile.pathAfterNav !== "/download") {
-      throw new Error(`Mobile drawer check failed: ${JSON.stringify(mobile)}`);
+    if (!mobile.menuBtnVis || !mobile.drawerOpen || !mobile.drawerClosedAfterNav || mobile.pathAfterNav !== "/download" || !mobile.downloadHeroVisible) {
+      throw new Error(`Mobile drawer / download page check failed: ${JSON.stringify(mobile)}`);
     }
 
     // 2. Desktop viewport (1280x800)
@@ -309,9 +311,9 @@ async function main() {
     });
     await cdp.send("Page.navigate", { url: `http://127.0.0.1:${httpPort}/` });
     await waitFor(
-      () => cdp.eval(`Boolean(document.querySelector(".site-header") && document.querySelector(".hero-banner h1"))`),
+      () => cdp.eval(`Boolean(document.querySelector(".site-header") && document.querySelector(".hub-title"))`),
       12_000,
-      "msync.glcode.id desktop render",
+      "msync.glcode.id desktop catalog render",
     );
 
     const desktop = await cdp.eval(`(() => {
