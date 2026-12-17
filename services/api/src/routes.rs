@@ -3275,7 +3275,9 @@ mod tests {
                         .uri(format!("/v1/works/{}/rating", ids[1]))
                         .header("content-type", "application/json")
                         .header("authorization", format!("Bearer {user}"))
-                        .body(Body::from(serde_json::json!({ "stars": stars }).to_string()))
+                        .body(Body::from(
+                            serde_json::json!({ "stars": stars }).to_string(),
+                        ))
                         .unwrap(),
                 )
                 .await
@@ -3295,10 +3297,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(manhwa_res.status(), StatusCode::OK);
-        let manhwa_list: WorkListResponse = serde_json::from_slice(
-            &manhwa_res.into_body().collect().await.unwrap().to_bytes(),
-        )
-        .unwrap();
+        let manhwa_list: WorkListResponse =
+            serde_json::from_slice(&manhwa_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
         assert_eq!(manhwa_list.works.len(), 1);
         assert_eq!(manhwa_list.works[0].canonical_title, "Solo Tower");
 
@@ -3314,10 +3315,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(modern_res.status(), StatusCode::OK);
-        let modern_list: WorkListResponse = serde_json::from_slice(
-            &modern_res.into_body().collect().await.unwrap().to_bytes(),
-        )
-        .unwrap();
+        let modern_list: WorkListResponse =
+            serde_json::from_slice(&modern_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
         assert_eq!(modern_list.works.len(), 2);
         assert_eq!(modern_list.works[0].canonical_title, "Solo Tower");
 
@@ -3332,10 +3332,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(details_res.status(), StatusCode::OK);
-        let details: WorkMetadataDetailsResponse = serde_json::from_slice(
-            &details_res.into_body().collect().await.unwrap().to_bytes(),
-        )
-        .unwrap();
+        let details: WorkMetadataDetailsResponse =
+            serde_json::from_slice(&details_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
         assert_eq!(details.score_distribution, [0, 0, 0, 1, 1]);
         assert_eq!(details.similar_works.len(), 2);
         assert_eq!(details.similar_works[0].canonical_title, "Modern Blade");

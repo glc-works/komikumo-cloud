@@ -549,7 +549,10 @@ pub struct ListWorksFilter<'a> {
 fn matches_format_tags(tags: &[String], format: &str) -> bool {
     let is_manhwa = tags.iter().any(|t| {
         let lower = t.trim().to_ascii_lowercase();
-        matches!(lower.as_str(), "manhwa" | "webtoon" | "korean" | "long strip")
+        matches!(
+            lower.as_str(),
+            "manhwa" | "webtoon" | "korean" | "long strip"
+        )
     });
     let is_manhua = tags.iter().any(|t| {
         let lower = t.trim().to_ascii_lowercase();
@@ -684,14 +687,11 @@ impl CatalogStore {
                         let b_eng = (b.2.comment_count * 3)
                             + (b.2.rating_count * 2)
                             + usize::from(b.2.chapter_count > 0);
-                        b_eng
-                            .cmp(&a_eng)
-                            .then_with(|| b.1.cmp(&a.1))
-                            .then_with(|| {
-                                b.2.average_rating
-                                    .partial_cmp(&a.2.average_rating)
-                                    .unwrap_or(std::cmp::Ordering::Equal)
-                            })
+                        b_eng.cmp(&a_eng).then_with(|| b.1.cmp(&a.1)).then_with(|| {
+                            b.2.average_rating
+                                .partial_cmp(&a.2.average_rating)
+                                .unwrap_or(std::cmp::Ordering::Equal)
+                        })
                     }
                     "updated" => {
                         b.1.cmp(&a.1)
@@ -1423,11 +1423,7 @@ impl CatalogStore {
                 .then_with(|| b.1.rating_count.cmp(&a.1.rating_count))
                 .then_with(|| a.1.work_id.cmp(&b.1.work_id))
         });
-        let similar_works = scored_similar
-            .into_iter()
-            .take(6)
-            .map(|(_, s)| s)
-            .collect();
+        let similar_works = scored_similar.into_iter().take(6).map(|(_, s)| s).collect();
 
         Some(WorkMetadataDetailsResponse {
             work_id: work_id.to_string(),

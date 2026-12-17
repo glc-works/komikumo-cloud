@@ -271,7 +271,9 @@ impl PgCatalogStore {
 
         let order_clause = match sort_mode.as_str() {
             "comments" => "comment_count DESC, rating_count DESC, w.work_id ASC",
-            "trending" => "trending_score DESC, w.updated_at_ms DESC, average_rating DESC, w.work_id ASC",
+            "trending" => {
+                "trending_score DESC, w.updated_at_ms DESC, average_rating DESC, w.work_id ASC"
+            }
             "updated" => "w.updated_at_ms DESC, latest_chapter DESC NULLS LAST, w.work_id ASC",
             _ => "average_rating DESC, rating_count DESC, w.updated_at_ms DESC, w.work_id ASC",
         };
@@ -1771,7 +1773,8 @@ impl PgCatalogStore {
         .bind(work_id)
         .fetch_all(&self.pool)
         .await?;
-        let similar_works: Vec<WorkSummary> = similar_rows.into_iter().map(row_to_summary).collect();
+        let similar_works: Vec<WorkSummary> =
+            similar_rows.into_iter().map(row_to_summary).collect();
 
         Ok(Some(WorkMetadataDetailsResponse {
             work_id: work_id.to_string(),
