@@ -3,21 +3,21 @@ use uuid::Uuid;
 
 use crate::anilist::AnilistEnrichment;
 use crate::models::{
-    CatalogCheckItem, CatalogCheckResult, CatalogStatsResponse, ChapterCommentCount,
-    ChapterMetadataInput, CommentRecord, CommentSort, CommentVoteResponse, GenreCount,
-    OfficialLinkRecord, PostCommentRequest, RankedWorkEntry, RateRequest, ReportCommentResponse,
-    ReviewRecord, SourceAvailabilityRecord, SourceAvailabilitySignal, SyncChaptersResponse,
-    TrackerListingRecord, UpdateWorkMetadataRequest, UpsertUserLibraryRequest, UserLibraryEntry,
-    WireExternalIds, WorkAliasRecord, WorkChapterMetadata, WorkMetadataDetailsResponse,
-    WorkResolveRequest, WorkSummary,
+    CanonicalWorkFingerprint, CatalogCheckItem, CatalogCheckResult, CatalogStatsResponse,
+    ChapterCommentCount, ChapterMetadataInput, CommentRecord, CommentSort, CommentVoteResponse,
+    GenreCount, OfficialLinkRecord, PostCommentRequest, RankedWorkEntry, RateRequest,
+    ReportCommentResponse, ReviewRecord, SourceAvailabilityRecord, SourceAvailabilitySignal,
+    SyncChaptersResponse, TrackerListingRecord, UpdateWorkMetadataRequest,
+    UpsertUserLibraryRequest, UserLibraryEntry, WireExternalIds, WorkAliasRecord,
+    WorkChapterMetadata, WorkMetadataDetailsResponse, WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::normalize_text;
 use crate::store::{
-    is_format_meta_tag, is_self_hosted_cover_url, normalize_tag_key, sanitize_alias_record,
-    sanitize_author, sanitize_chapter_number, sanitize_chapter_title, sanitize_cover_url,
-    sanitize_official_link, sanitize_published_at, sanitize_reading_status, sanitize_release_year,
-    sanitize_source_signal, sanitize_status, sanitize_synopsis, sanitize_tags,
-    sanitize_tracker_listing, should_upgrade_cover, DeleteCommentOutcome,
+    is_format_meta_tag, is_self_hosted_cover_url, merge_tags, normalize_tag_key,
+    sanitize_alias_record, sanitize_author, sanitize_chapter_number, sanitize_chapter_title,
+    sanitize_cover_url, sanitize_official_link, sanitize_published_at, sanitize_reading_status,
+    sanitize_release_year, sanitize_source_signal, sanitize_status, sanitize_synopsis,
+    sanitize_tags, sanitize_tracker_listing, should_upgrade_cover, DeleteCommentOutcome,
     AUTO_HIDE_REPORT_THRESHOLD, MAX_CHAPTER_SYNC_BATCH, MAX_COMMENT_CHARS,
 };
 
@@ -28,6 +28,7 @@ const MIGRATION_0004: &str = include_str!("../migrations/0004_work_metadata_chap
 const MIGRATION_0005: &str = include_str!("../migrations/0005_creator_follows_support.sql");
 const MIGRATION_0006: &str = include_str!("../migrations/0006_work_aliases_trackers_sources.sql");
 const MIGRATION_0007: &str = include_str!("../migrations/0007_user_reading_list.sql");
+const MIGRATION_0008: &str = include_str!("../migrations/0008_catalog_seeder_signals.sql");
 
 #[derive(Clone)]
 pub struct PgCatalogStore {
@@ -44,6 +45,7 @@ impl PgCatalogStore {
         sqlx::raw_sql(MIGRATION_0005).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0006).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0007).execute(&pool).await?;
+        sqlx::raw_sql(MIGRATION_0008).execute(&pool).await?;
         Ok(Self { pool })
     }
 
@@ -279,8 +281,12 @@ impl PgCatalogStore {
             "trending" => {
                 "trending_score DESC, w.updated_at_ms DESC, average_rating DESC, w.work_id ASC"
             }
-            "updated" => "w.updated_at_ms DESC, latest_chapter DESC NULLS LAST, w.work_id ASC",
-            _ => "average_rating DESC, rating_count DESC, w.updated_at_ms DESC, w.work_id ASC",
+            "updated" => {
+                "has_chapters DESC, w.updated_at_ms DESC, latest_chapter DESC NULLS LAST, w.work_id ASC"
+            }
+            _ => {
+                "average_rating DESC, rating_count DESC, COALESCE(w.anilist_score, 0) DESC, COALESCE(w.anilist_popularity, 0) DESC, w.updated_at_ms DESC, w.work_id ASC"
+            }
         };
 
         let format_clause = match norm_format.as_deref() {
@@ -319,6 +325,7 @@ impl PgCatalogStore {
                     (SELECT r2.stars FROM work_ratings r2 WHERE r2.work_id = w.work_id AND r2.user_sub = $2) AS user_rating,
                     (SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id) AS chapter_count,
                     (SELECT MAX(wc.chapter_number) FROM work_chapters wc WHERE wc.work_id = w.work_id) AS latest_chapter,
+                    (CASE WHEN EXISTS (SELECT 1 FROM work_chapters wc WHERE wc.work_id = w.work_id) THEN 1 ELSE 0 END) AS has_chapters,
                     (
                         (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) * 5
                         + COUNT(DISTINCT r.user_sub)::bigint * 6
@@ -326,6 +333,8 @@ impl PgCatalogStore {
                         + COALESCE((SELECT SUM(sa.report_count)::bigint FROM work_source_availability sa WHERE sa.work_id = w.work_id), 0) * 6
                         + LEAST((SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id), 200)
                         + CASE WHEN w.cover_url IS NOT NULL THEN 20 ELSE 0 END
+                        + LEAST(GREATEST(COALESCE(w.anilist_popularity, 0), 0)::bigint / 2500, 120)
+                        + GREATEST(COALESCE(w.anilist_score, 0), 0)::bigint / 2
                     ) AS trending_score
                 FROM canonical_works w
                 LEFT JOIN work_ratings r ON r.work_id = w.work_id
@@ -348,7 +357,7 @@ impl PgCatalogStore {
                   AND ($6::SMALLINT IS NULL OR w.release_year >= $6)
                   AND ($7::SMALLINT IS NULL OR w.release_year <= $7)
                   {format_clause}
-                GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id
+                GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id, w.anilist_popularity, w.anilist_score
                 ORDER BY similarity(w.normalized_title, $1) DESC, {order_clause}
                 LIMIT $8 OFFSET $9
                 "#,
@@ -376,6 +385,7 @@ impl PgCatalogStore {
                     (SELECT r2.stars FROM work_ratings r2 WHERE r2.work_id = w.work_id AND r2.user_sub = $1) AS user_rating,
                     (SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id) AS chapter_count,
                     (SELECT MAX(wc.chapter_number) FROM work_chapters wc WHERE wc.work_id = w.work_id) AS latest_chapter,
+                    (CASE WHEN EXISTS (SELECT 1 FROM work_chapters wc WHERE wc.work_id = w.work_id) THEN 1 ELSE 0 END) AS has_chapters,
                     (
                         (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) * 5
                         + COUNT(DISTINCT r.user_sub)::bigint * 6
@@ -383,6 +393,8 @@ impl PgCatalogStore {
                         + COALESCE((SELECT SUM(sa.report_count)::bigint FROM work_source_availability sa WHERE sa.work_id = w.work_id), 0) * 6
                         + LEAST((SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id), 200)
                         + CASE WHEN w.cover_url IS NOT NULL THEN 20 ELSE 0 END
+                        + LEAST(GREATEST(COALESCE(w.anilist_popularity, 0), 0)::bigint / 2500, 120)
+                        + GREATEST(COALESCE(w.anilist_score, 0), 0)::bigint / 2
                     ) AS trending_score
                 FROM canonical_works w
                 LEFT JOIN work_ratings r ON r.work_id = w.work_id
@@ -396,7 +408,7 @@ impl PgCatalogStore {
                   AND ($5::SMALLINT IS NULL OR w.release_year >= $5)
                   AND ($6::SMALLINT IS NULL OR w.release_year <= $6)
                   {format_clause}
-                GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id
+                GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id, w.anilist_popularity, w.anilist_score
                 ORDER BY {order_clause}
                 LIMIT $7 OFFSET $8
                 "#,
@@ -1141,13 +1153,25 @@ impl PgCatalogStore {
         enrichment: AnilistEnrichment,
         viewer_sub: Option<&str>,
     ) -> Result<Option<WorkSummary>, sqlx::Error> {
-        let existing: Option<(String, String, Option<String>)> = sqlx::query_as(
-            "SELECT canonical_title, normalized_title, cover_url FROM canonical_works WHERE work_id = $1",
+        self.enrich_work_metadata_inner(work_id, enrichment, viewer_sub, true)
+            .await
+    }
+
+    async fn enrich_work_metadata_inner(
+        &self,
+        work_id: &str,
+        enrichment: AnilistEnrichment,
+        viewer_sub: Option<&str>,
+        touch_updated_at: bool,
+    ) -> Result<Option<WorkSummary>, sqlx::Error> {
+        let existing: Option<(String, String, Option<String>, Vec<String>)> = sqlx::query_as(
+            "SELECT canonical_title, normalized_title, cover_url, canonical_tags FROM canonical_works WHERE work_id = $1",
         )
         .bind(work_id)
         .fetch_optional(&self.pool)
         .await?;
-        let Some((dup_title, dup_norm_title, mut existing_cover)) = existing else {
+        let Some((dup_title, dup_norm_title, mut existing_cover, mut existing_tags)) = existing
+        else {
             return Ok(None);
         };
 
@@ -1279,12 +1303,16 @@ impl PgCatalogStore {
                 .execute(&mut *tx)
                 .await;
             tx.commit().await?;
-            existing_cover =
-                sqlx::query_scalar("SELECT cover_url FROM canonical_works WHERE work_id = $1")
-                    .bind(&primary_id)
-                    .fetch_optional(&self.pool)
-                    .await?
-                    .flatten();
+            if let Some((cov, tags)) = sqlx::query_as::<_, (Option<String>, Vec<String>)>(
+                "SELECT cover_url, canonical_tags FROM canonical_works WHERE work_id = $1",
+            )
+            .bind(&primary_id)
+            .fetch_optional(&self.pool)
+            .await?
+            {
+                existing_cover = cov;
+                existing_tags = tags;
+            }
             primary_id
         } else {
             work_id.to_string()
@@ -1301,8 +1329,13 @@ impl PgCatalogStore {
         let year = sanitize_release_year(enrichment.release_year);
         let upgrade_cover = sanitize_cover_url(enrichment.cover_url.as_deref())
             .filter(|candidate| should_upgrade_cover(existing_cover.as_deref(), candidate));
-        let tags = sanitize_tags(Some(&enrichment.tags));
+        let merged_tags = if enrichment.tags.is_empty() {
+            existing_tags
+        } else {
+            merge_tags(&existing_tags, &enrichment.tags)
+        };
         let now = now_ms();
+        let next_updated_at = touch_updated_at.then_some(now);
 
         sqlx::query(
             r#"
@@ -1338,10 +1371,12 @@ impl PgCatalogStore {
                     END
                 ),
                 canonical_tags = CASE
-                    WHEN cardinality(canonical_tags) = 0 AND cardinality($10::TEXT[]) > 0 THEN $10
+                    WHEN cardinality($10::TEXT[]) > 0 THEN $10
                     ELSE canonical_tags
                 END,
-                updated_at_ms = $11
+                anilist_popularity = COALESCE($11, anilist_popularity),
+                anilist_score = COALESCE($12, anilist_score),
+                updated_at_ms = COALESCE($13, updated_at_ms)
             WHERE work_id = $1
             "#,
         )
@@ -1354,8 +1389,10 @@ impl PgCatalogStore {
         .bind(upgrade_cover.as_deref())
         .bind(enrichment.external_ids.mal)
         .bind(enrichment.external_ids.anilist)
-        .bind(&tags)
-        .bind(now)
+        .bind(&merged_tags)
+        .bind(enrichment.popularity)
+        .bind(enrichment.average_score)
+        .bind(next_updated_at)
         .execute(&self.pool)
         .await?;
 
@@ -1823,7 +1860,7 @@ impl PgCatalogStore {
                OR NOT EXISTS (
                    SELECT 1 FROM work_tracker_listings tl WHERE tl.work_id = w.work_id
                )
-            ORDER BY w.updated_at_ms DESC, w.work_id ASC
+            ORDER BY COALESCE(w.anilist_popularity, 0) DESC, w.updated_at_ms DESC, w.work_id ASC
             LIMIT $1
             "#,
         )
@@ -2144,6 +2181,8 @@ impl PgCatalogStore {
                     + LEAST((SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id), 250)
                     + CASE WHEN w.cover_url IS NOT NULL THEN 25 ELSE 0 END
                     + CASE WHEN w.anilist_id IS NOT NULL OR w.mal_id IS NOT NULL THEN 10 ELSE 0 END
+                    + LEAST(GREATEST(COALESCE(w.anilist_popularity, 0), 0)::bigint / 2000, 140)
+                    + GREATEST(COALESCE(w.anilist_score, 0), 0)::bigint / 2
                 ) AS rank_score
             FROM canonical_works w
             LEFT JOIN work_ratings r ON r.work_id = w.work_id
@@ -2154,7 +2193,7 @@ impl PgCatalogStore {
                 SELECT 1 FROM unnest(w.canonical_tags) AS t WHERE replace(replace(lower(trim(t)), '-', ' '), '_', ' ') = $3
             ))
               {format_clause}
-            GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id
+            GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id, w.anilist_popularity, w.anilist_score
             ORDER BY rank_score DESC, average_rating DESC, chapter_count DESC, w.work_id ASC
             LIMIT $4
             "#,
@@ -2183,6 +2222,105 @@ impl PgCatalogStore {
                 }
             })
             .collect())
+    }
+
+    pub async fn upsert_seeded_work(
+        &self,
+        enrichment: AnilistEnrichment,
+    ) -> Result<Option<String>, sqlx::Error> {
+        let Some(title) = enrichment
+            .canonical_title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+        else {
+            return Ok(None);
+        };
+        let norm_title = normalize_text(&title);
+        if norm_title.is_empty() {
+            return Ok(None);
+        }
+
+        let req = WorkResolveRequest {
+            title,
+            author: enrichment.author.clone(),
+            fingerprint: CanonicalWorkFingerprint {
+                normalized_title: norm_title,
+                normalized_author: enrichment.author.as_deref().map(normalize_text),
+                external_ids: Some(enrichment.external_ids.clone()),
+                canonical_tags: Some(enrichment.tags.clone()),
+            },
+            synopsis: enrichment.synopsis.clone(),
+            status: enrichment.status.clone(),
+            release_year: enrichment.release_year,
+            cover_url: enrichment.cover_url.clone(),
+        };
+
+        let mut work_id = None;
+        for attempt in 0..2 {
+            match self.resolve_or_create_tx(&req).await {
+                Ok(id) => {
+                    work_id = Some(id);
+                    break;
+                }
+                Err(err) if attempt == 0 && is_unique_violation(&err) => continue,
+                Err(err) => return Err(err),
+            }
+        }
+        let Some(work_id) = work_id else {
+            return Ok(None);
+        };
+        let enriched = self
+            .enrich_work_metadata_inner(&work_id, enrichment, None, false)
+            .await?;
+        Ok(enriched.map(|w| w.work_id))
+    }
+
+    pub async fn get_seed_slice_state(
+        &self,
+        slice_key: &str,
+    ) -> Result<Option<(i32, Option<i64>)>, sqlx::Error> {
+        let row: Option<(i32, Option<i64>)> = sqlx::query_as(
+            "SELECT last_page, completed_at_ms FROM catalog_seed_state WHERE slice_key = $1",
+        )
+        .bind(slice_key)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row)
+    }
+
+    pub async fn save_seed_slice_progress(
+        &self,
+        slice_key: &str,
+        last_page: i32,
+        seeded_delta: i32,
+        completed: bool,
+    ) -> Result<(), sqlx::Error> {
+        let now = now_ms();
+        let completed_at = completed.then_some(now);
+        sqlx::query(
+            r#"
+            INSERT INTO catalog_seed_state (slice_key, last_page, seeded_count, completed_at_ms, updated_at_ms)
+            VALUES ($1, $2, $3, $4, $5)
+            ON CONFLICT (slice_key) DO UPDATE SET
+                last_page = EXCLUDED.last_page,
+                seeded_count = CASE
+                    WHEN EXCLUDED.last_page = 1 THEN EXCLUDED.seeded_count
+                    ELSE catalog_seed_state.seeded_count + EXCLUDED.seeded_count
+                END,
+                completed_at_ms = EXCLUDED.completed_at_ms,
+                updated_at_ms = EXCLUDED.updated_at_ms
+            "#,
+        )
+        .bind(slice_key)
+        .bind(last_page)
+        .bind(seeded_delta.max(0))
+        .bind(completed_at)
+        .bind(now)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 }
 
@@ -2320,6 +2458,7 @@ mod pg_tests {
                     aliases: vec![],
                     tracker_listings: vec![],
                     official_links: vec![],
+                    ..Default::default()
                 },
                 None,
             )
@@ -2579,5 +2718,99 @@ mod pg_tests {
             .expect("list rankings");
         assert!(!ranked.is_empty());
         assert_eq!(ranked[0].rank, 1);
+
+        // Verify AniList seeder upsert, checkpoint table, and Sports -> Football sub-genre ranking
+        let seeded_id = store
+            .upsert_seeded_work(AnilistEnrichment {
+                canonical_title: Some("Blue Lock".to_string()),
+                author: Some("Muneyuki Kaneshiro".to_string()),
+                synopsis: Some("Japan seeks the ultimate striker.".to_string()),
+                status: Some("ongoing".to_string()),
+                release_year: Some(2018),
+                cover_url: Some(
+                    "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx106130.jpg"
+                        .to_string(),
+                ),
+                tags: vec![
+                    "Action".to_string(),
+                    "Sports".to_string(),
+                    "Football".to_string(),
+                ],
+                popularity: Some(128646),
+                average_score: Some(82),
+                external_ids: WireExternalIds {
+                    anilist: Some(106130),
+                    mal: Some(114745),
+                    ..Default::default()
+                },
+                aliases: vec![WorkAliasRecord {
+                    title: "BLUELOCK".to_string(),
+                    kind: "anilist_romaji".to_string(),
+                }],
+                tracker_listings: vec![],
+                official_links: vec![],
+            })
+            .await
+            .expect("upsert seeded work")
+            .expect("seeded work id");
+
+        let seeded_again = store
+            .upsert_seeded_work(AnilistEnrichment {
+                canonical_title: Some("Blue Lock".to_string()),
+                tags: vec!["Sports".to_string(), "Battle Royale".to_string()],
+                popularity: Some(130000),
+                average_score: Some(83),
+                external_ids: WireExternalIds {
+                    anilist: Some(106130),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .await
+            .expect("re-upsert seeded work")
+            .expect("deduped work id");
+        assert_eq!(seeded_id, seeded_again);
+
+        let sports_sub = store
+            .list_genres(Some("sports"), 20)
+            .await
+            .expect("sports subgenres");
+        assert!(sports_sub.iter().any(|g| g.tag == "football"));
+        assert!(sports_sub.iter().any(|g| g.tag == "battle royale"));
+
+        let top_football = store
+            .list_rankings(Some("sports"), Some("football"), None, 10, None)
+            .await
+            .expect("top football");
+        assert_eq!(top_football.len(), 1);
+        assert_eq!(top_football[0].work.work_id, seeded_id);
+
+        assert!(store
+            .get_seed_slice_state("genre_sports")
+            .await
+            .expect("get empty slice")
+            .is_none());
+        store
+            .save_seed_slice_progress("genre_sports", 1, 50, false)
+            .await
+            .expect("save page 1");
+        let mid = store
+            .get_seed_slice_state("genre_sports")
+            .await
+            .expect("get mid slice")
+            .expect("slice exists");
+        assert_eq!(mid.0, 1);
+        assert!(mid.1.is_none());
+        store
+            .save_seed_slice_progress("genre_sports", 2, 50, true)
+            .await
+            .expect("save page 2 complete");
+        let done = store
+            .get_seed_slice_state("genre_sports")
+            .await
+            .expect("get done slice")
+            .expect("slice exists");
+        assert_eq!(done.0, 2);
+        assert!(done.1.is_some());
     }
 }

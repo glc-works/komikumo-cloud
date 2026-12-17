@@ -2815,6 +2815,7 @@ mod tests {
                     aliases: vec![],
                     tracker_listings: vec![],
                     official_links: vec![],
+                    ..Default::default()
                 },
                 None,
             )
@@ -3234,6 +3235,7 @@ mod tests {
                     }],
                     tracker_listings: vec![],
                     official_links: vec![],
+                    ..Default::default()
                 },
                 None,
             )

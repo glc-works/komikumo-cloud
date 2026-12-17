@@ -139,13 +139,32 @@ pub(crate) fn sanitize_tags(raw: Option<&[String]>) -> Vec<String> {
             if clean.is_empty() {
                 continue;
             }
-            let key = clean.to_ascii_lowercase();
-            if seen.insert(key) {
+            let key = normalize_tag_key(&clean);
+            if !key.is_empty() && seen.insert(key) {
                 out.push(clean);
             }
-            if out.len() >= 16 {
+            if out.len() >= 18 {
                 break;
             }
+        }
+    }
+    out
+}
+
+pub(crate) fn merge_tags(existing: &[String], incoming: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for tag in existing.iter().chain(incoming.iter()) {
+        let clean: String = tag.trim().chars().take(40).collect();
+        if clean.is_empty() {
+            continue;
+        }
+        let key = normalize_tag_key(&clean);
+        if !key.is_empty() && seen.insert(key) {
+            out.push(clean);
+        }
+        if out.len() >= 18 {
+            break;
         }
     }
     out
@@ -400,6 +419,8 @@ struct WorkRecord {
     release_year: Option<i16>,
     cover_url: Option<String>,
     tags: Vec<String>,
+    anilist_popularity: Option<i32>,
+    anilist_score: Option<i16>,
     external_ids: WireExternalIds,
     aliases: Vec<String>,
     alias_records: HashMap<String, WorkAliasRecord>,
@@ -422,6 +443,7 @@ struct StoredLibraryEntry {
 pub struct CatalogStore {
     works: RwLock<HashMap<String, WorkRecord>>,
     reading_lists: RwLock<HashMap<(String, String), StoredLibraryEntry>>,
+    seed_state: RwLock<HashMap<String, (i32, Option<i64>)>>,
 }
 
 impl Default for CatalogStore {
@@ -435,6 +457,7 @@ impl CatalogStore {
         Self {
             works: RwLock::new(HashMap::new()),
             reading_lists: RwLock::new(HashMap::new()),
+            seed_state: RwLock::new(HashMap::new()),
         }
     }
 
@@ -539,6 +562,8 @@ impl CatalogStore {
             release_year: clean_year,
             cover_url: clean_cover,
             tags: clean_tags,
+            anilist_popularity: None,
+            anilist_score: None,
             external_ids: incoming_ids,
             aliases: Vec::new(),
             alias_records: HashMap::new(),
@@ -646,7 +671,7 @@ impl CatalogStore {
             .map(|s| s.trim().to_ascii_lowercase())
             .unwrap_or_default();
 
-        let mut results: Vec<(f64, i64, WorkSummary)> = guard
+        let mut results: Vec<(f64, i64, i32, i16, i32, WorkSummary)> = guard
             .values()
             .filter_map(|w| {
                 if let Some(st) = norm_status.as_deref() {
@@ -723,7 +748,16 @@ impl CatalogStore {
                             .max()
                             .unwrap_or(0),
                     );
-                Some((score, latest_activity_ms, summarize(w, viewer_sub)))
+                let discovery_pts = (w.anilist_popularity.unwrap_or(0).max(0) / 2500).min(120)
+                    + (w.anilist_score.unwrap_or(0).max(0) as i32 / 2);
+                Some((
+                    score,
+                    latest_activity_ms,
+                    discovery_pts,
+                    w.anilist_score.unwrap_or(0),
+                    w.anilist_popularity.unwrap_or(0),
+                    summarize(w, viewer_sub),
+                ))
             })
             .collect();
 
@@ -736,48 +770,52 @@ impl CatalogStore {
             score_ord
                 .then_with(|| match sort_mode.as_str() {
                     "comments" => {
-                        b.2.comment_count
-                            .cmp(&a.2.comment_count)
-                            .then_with(|| b.2.rating_count.cmp(&a.2.rating_count))
+                        b.5.comment_count
+                            .cmp(&a.5.comment_count)
+                            .then_with(|| b.5.rating_count.cmp(&a.5.rating_count))
                     }
                     "trending" => {
-                        let a_eng = (a.2.comment_count * 3)
-                            + (a.2.rating_count * 2)
-                            + usize::from(a.2.chapter_count > 0);
-                        let b_eng = (b.2.comment_count * 3)
-                            + (b.2.rating_count * 2)
-                            + usize::from(b.2.chapter_count > 0);
+                        let a_eng = (a.5.comment_count as i64 * 5)
+                            + (a.5.rating_count as i64 * 6)
+                            + (a.5.chapter_count.min(200) as i64)
+                            + (a.2 as i64);
+                        let b_eng = (b.5.comment_count as i64 * 5)
+                            + (b.5.rating_count as i64 * 6)
+                            + (b.5.chapter_count.min(200) as i64)
+                            + (b.2 as i64);
                         b_eng.cmp(&a_eng).then_with(|| b.1.cmp(&a.1)).then_with(|| {
-                            b.2.average_rating
-                                .partial_cmp(&a.2.average_rating)
+                            b.5.average_rating
+                                .partial_cmp(&a.5.average_rating)
                                 .unwrap_or(std::cmp::Ordering::Equal)
                         })
                     }
-                    "updated" => {
-                        b.1.cmp(&a.1)
-                            .then_with(|| {
-                                b.2.latest_chapter
-                                    .unwrap_or(-1.0)
-                                    .partial_cmp(&a.2.latest_chapter.unwrap_or(-1.0))
-                                    .unwrap_or(std::cmp::Ordering::Equal)
-                            })
-                            .then_with(|| b.2.chapter_count.cmp(&a.2.chapter_count))
-                    }
+                    "updated" => (b.5.chapter_count > 0)
+                        .cmp(&(a.5.chapter_count > 0))
+                        .then_with(|| b.1.cmp(&a.1))
+                        .then_with(|| {
+                            b.5.latest_chapter
+                                .unwrap_or(-1.0)
+                                .partial_cmp(&a.5.latest_chapter.unwrap_or(-1.0))
+                                .unwrap_or(std::cmp::Ordering::Equal)
+                        })
+                        .then_with(|| b.5.chapter_count.cmp(&a.5.chapter_count)),
                     _ => {
-                        b.2.average_rating
-                            .partial_cmp(&a.2.average_rating)
+                        b.5.average_rating
+                            .partial_cmp(&a.5.average_rating)
                             .unwrap_or(std::cmp::Ordering::Equal)
-                            .then_with(|| b.2.rating_count.cmp(&a.2.rating_count))
+                            .then_with(|| b.5.rating_count.cmp(&a.5.rating_count))
+                            .then_with(|| b.3.cmp(&a.3))
+                            .then_with(|| b.4.cmp(&a.4))
                     }
                 })
-                .then_with(|| a.2.work_id.cmp(&b.2.work_id))
+                .then_with(|| a.5.work_id.cmp(&b.5.work_id))
         });
 
         results
             .into_iter()
             .skip(filter.offset)
             .take(filter.limit.clamp(1, 200))
-            .map(|(_, _, s)| s)
+            .map(|(_, _, _, _, _, s)| s)
             .collect()
     }
 }
@@ -1230,11 +1268,14 @@ impl CatalogStore {
                 record.cover_url = Some(clean_cover);
             }
         }
-        if record.tags.is_empty() {
-            let clean = sanitize_tags(Some(&enrichment.tags));
-            if !clean.is_empty() {
-                record.tags = clean;
-            }
+        if let Some(pop) = enrichment.popularity {
+            record.anilist_popularity = Some(pop);
+        }
+        if let Some(score) = enrichment.average_score {
+            record.anilist_score = Some(score);
+        }
+        if !enrichment.tags.is_empty() {
+            record.tags = merge_tags(&record.tags, &enrichment.tags);
         }
         for raw_alias in &enrichment.aliases {
             if let Some((norm, title, kind)) = sanitize_alias_record(raw_alias) {
@@ -1754,13 +1795,17 @@ impl CatalogStore {
                     } else {
                         0
                     };
+                let anilist_pts = ((w.anilist_popularity.unwrap_or(0).max(0) as i64) / 2000)
+                    .min(140)
+                    + ((w.anilist_score.unwrap_or(0).max(0) as i64) / 2);
                 let score = rating_pts
                     + reader_pts
                     + comment_pts
                     + source_pts
                     + chapter_pts
                     + cover_pts
-                    + enriched_pts;
+                    + enriched_pts
+                    + anilist_pts;
                 Some((score, summary, readers, source_count))
             })
             .collect();
@@ -1789,6 +1834,49 @@ impl CatalogStore {
                 },
             )
             .collect()
+    }
+
+    pub fn upsert_seeded_work(&self, enrichment: AnilistEnrichment) -> Option<String> {
+        let title = enrichment
+            .canonical_title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())?
+            .to_string();
+        let norm_title = normalize_text(&title);
+        if norm_title.is_empty() {
+            return None;
+        }
+        let summary = self.resolve_or_create(
+            WorkResolveRequest {
+                title,
+                author: enrichment.author.clone(),
+                fingerprint: crate::models::CanonicalWorkFingerprint {
+                    normalized_title: norm_title,
+                    normalized_author: enrichment.author.as_deref().map(normalize_text),
+                    external_ids: Some(enrichment.external_ids.clone()),
+                    canonical_tags: Some(enrichment.tags.clone()),
+                },
+                synopsis: enrichment.synopsis.clone(),
+                status: enrichment.status.clone(),
+                release_year: enrichment.release_year,
+                cover_url: enrichment.cover_url.clone(),
+            },
+            None,
+        );
+        self.enrich_work_metadata(&summary.work_id, enrichment, None)
+            .map(|w| w.work_id)
+    }
+
+    pub fn get_seed_slice_state(&self, slice_key: &str) -> Option<(i32, Option<i64>)> {
+        let guard = self.seed_state.read().expect("seed state lock");
+        guard.get(slice_key).copied()
+    }
+
+    pub fn save_seed_slice_progress(&self, slice_key: &str, last_page: i32, completed: bool) {
+        let mut guard = self.seed_state.write().expect("seed state lock");
+        let completed_at = if completed { Some(now_ms()) } else { None };
+        guard.insert(slice_key.to_string(), (last_page, completed_at));
     }
 }
 
@@ -2110,6 +2198,45 @@ impl CatalogBackend {
             Self::Memory(s) => Ok(s.list_rankings(genre, subgenre, format, limit, viewer_sub)),
             Self::Postgres(pg) => {
                 pg.list_rankings(genre, subgenre, format, limit, viewer_sub)
+                    .await
+            }
+        }
+    }
+
+    pub async fn upsert_seeded_work(
+        &self,
+        enrichment: AnilistEnrichment,
+    ) -> Result<Option<String>, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.upsert_seeded_work(enrichment)),
+            Self::Postgres(pg) => pg.upsert_seeded_work(enrichment).await,
+        }
+    }
+
+    pub async fn get_seed_slice_state(
+        &self,
+        slice_key: &str,
+    ) -> Result<Option<(i32, Option<i64>)>, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.get_seed_slice_state(slice_key)),
+            Self::Postgres(pg) => pg.get_seed_slice_state(slice_key).await,
+        }
+    }
+
+    pub async fn save_seed_slice_progress(
+        &self,
+        slice_key: &str,
+        last_page: i32,
+        seeded_delta: i32,
+        completed: bool,
+    ) -> Result<(), sqlx::Error> {
+        match self {
+            Self::Memory(s) => {
+                s.save_seed_slice_progress(slice_key, last_page, completed);
+                Ok(())
+            }
+            Self::Postgres(pg) => {
+                pg.save_seed_slice_progress(slice_key, last_page, seeded_delta, completed)
                     .await
             }
         }

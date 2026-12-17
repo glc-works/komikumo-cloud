@@ -13,6 +13,8 @@ query ($search: String) {
     idMal
     siteUrl
     countryOfOrigin
+    popularity
+    averageScore
     title { romaji english native }
     synonyms
     description(asHtml: false)
@@ -32,18 +34,76 @@ query ($search: String) {
 }
 "#;
 
+const ANILIST_CATALOG_PAGE_QUERY: &str = r#"
+query ($page: Int, $perPage: Int, $sort: [MediaSort], $genre: String, $country: CountryCode) {
+  Page(page: $page, perPage: $perPage) {
+    pageInfo {
+      currentPage
+      hasNextPage
+    }
+    media(
+      type: MANGA
+      format_in: [MANGA, ONE_SHOT]
+      isAdult: false
+      sort: $sort
+      genre: $genre
+      countryOfOrigin: $country
+    ) {
+      id
+      idMal
+      siteUrl
+      countryOfOrigin
+      popularity
+      averageScore
+      title { romaji english native }
+      synonyms
+      description(asHtml: false)
+      status
+      startDate { year }
+      genres
+      tags { name rank isMediaSpoiler isGeneralSpoiler isAdult }
+      coverImage { large }
+      externalLinks { site url type language }
+      staff(sort: [ROLE], perPage: 4) {
+        edges {
+          role
+          node { name { full } }
+        }
+      }
+    }
+  }
+}
+"#;
+
 #[derive(Debug, Clone, Default)]
 pub struct AnilistEnrichment {
+    pub canonical_title: Option<String>,
     pub author: Option<String>,
     pub synopsis: Option<String>,
     pub status: Option<String>,
     pub release_year: Option<i16>,
     pub cover_url: Option<String>,
     pub tags: Vec<String>,
+    pub popularity: Option<i32>,
+    pub average_score: Option<i16>,
     pub external_ids: WireExternalIds,
     pub aliases: Vec<WorkAliasRecord>,
     pub tracker_listings: Vec<TrackerListingRecord>,
     pub official_links: Vec<OfficialLinkRecord>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AnilistPageResponse {
+    pub has_next_page: bool,
+    pub items: Vec<AnilistEnrichment>,
+    pub rate_limit_remaining: Option<u32>,
+}
+
+#[derive(Debug)]
+pub enum AnilistPageFetchError {
+    RateLimited { retry_after_secs: u64 },
+    Http(String),
+    Parse,
 }
 
 #[derive(Debug, Deserialize)]
@@ -55,6 +115,31 @@ struct GraphQlEnvelope {
 struct GraphQlData {
     #[serde(rename = "Media")]
     media: Option<AnilistMedia>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GraphQlPageEnvelope {
+    data: Option<GraphQlPageData>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GraphQlPageData {
+    #[serde(rename = "Page")]
+    page: Option<AnilistPage>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AnilistPage {
+    #[serde(rename = "pageInfo")]
+    page_info: Option<AnilistPageInfo>,
+    #[serde(default)]
+    media: Vec<AnilistMedia>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AnilistPageInfo {
+    #[serde(rename = "hasNextPage", default)]
+    has_next_page: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -94,6 +179,9 @@ struct AnilistMedia {
     site_url: Option<String>,
     #[serde(rename = "countryOfOrigin")]
     country_of_origin: Option<String>,
+    popularity: Option<i32>,
+    #[serde(rename = "averageScore")]
+    average_score: Option<i16>,
     title: Option<AnilistTitle>,
     #[serde(default)]
     synonyms: Vec<String>,
@@ -180,10 +268,34 @@ fn map_anilist_status(raw: Option<&str>) -> Option<String> {
     }
 }
 
-pub fn parse_anilist_response(raw_json: &str) -> Option<AnilistEnrichment> {
-    let env: GraphQlEnvelope = serde_json::from_str(raw_json).ok()?;
-    let media = env.data?.media?;
+pub fn is_noisy_anilist_tag(raw: &str) -> bool {
+    let norm = raw.trim().to_ascii_lowercase().replace(['-', '_'], " ");
+    matches!(
+        norm.as_str(),
+        "male protagonist"
+            | "female protagonist"
+            | "primarily male cast"
+            | "primarily female cast"
+            | "primarily teen cast"
+            | "primarily adult cast"
+            | "primarily child cast"
+            | "ensemble cast"
+            | "heterosexual"
+            | "full color"
+            | "long strip"
+            | "adapted to anime"
+            | "nudity"
+            | "pov"
+            | "a4"
+            | "4 koma"
+            | "anthology"
+            | "flash"
+            | "webtoon"
+            | "webtoons"
+    )
+}
 
+fn media_to_enrichment(media: AnilistMedia) -> AnilistEnrichment {
     let synopsis = media
         .description
         .as_deref()
@@ -339,10 +451,10 @@ pub fn parse_anilist_response(raw_json: &str) -> Option<AnilistEnrichment> {
     let mut seen_tags = std::collections::HashSet::new();
     let mut push_tag = |raw: &str| {
         let clean = raw.trim();
-        if clean.is_empty() || merged_tags.len() >= 16 {
+        if clean.is_empty() || merged_tags.len() >= 18 {
             return;
         }
-        let key = clean.to_ascii_lowercase().replace('-', " ");
+        let key = clean.to_ascii_lowercase().replace(['-', '_'], " ");
         if seen_tags.insert(key) {
             merged_tags.push(clean.chars().take(40).collect());
         }
@@ -365,7 +477,7 @@ pub fn parse_anilist_response(raw_json: &str) -> Option<AnilistEnrichment> {
         .filter_map(|t| {
             let name = t.name.as_deref()?.trim();
             let rank = t.rank.unwrap_or(0);
-            if name.is_empty() || rank < 60 {
+            if name.is_empty() || rank < 60 || is_noisy_anilist_tag(name) {
                 return None;
             }
             Some((name, rank))
@@ -376,22 +488,50 @@ pub fn parse_anilist_response(raw_json: &str) -> Option<AnilistEnrichment> {
         push_tag(name);
     }
 
-    Some(AnilistEnrichment {
+    let canonical_title = if primary_title.is_empty() {
+        None
+    } else {
+        Some(primary_title)
+    };
+
+    AnilistEnrichment {
+        canonical_title,
         author,
         synopsis,
         status: map_anilist_status(media.status.as_deref()),
         release_year: media.start_date.and_then(|d| d.year),
         cover_url,
         tags: merged_tags,
+        popularity: media.popularity.filter(|&p| p >= 0),
+        average_score: media.average_score.filter(|&s| (0..=100).contains(&s)),
         external_ids: WireExternalIds {
-            mal: media.id_mal,
-            anilist: media.id,
+            mal: media.id_mal.filter(|&v| v > 0),
+            anilist: media.id.filter(|&v| v > 0),
             ..Default::default()
         },
         aliases,
         tracker_listings,
         official_links,
-    })
+    }
+}
+
+pub fn parse_anilist_response(raw_json: &str) -> Option<AnilistEnrichment> {
+    let env: GraphQlEnvelope = serde_json::from_str(raw_json).ok()?;
+    let media = env.data?.media?;
+    Some(media_to_enrichment(media))
+}
+
+pub fn parse_anilist_page_response(raw_json: &str) -> Option<(bool, Vec<AnilistEnrichment>)> {
+    let env: GraphQlPageEnvelope = serde_json::from_str(raw_json).ok()?;
+    let page = env.data?.page?;
+    let has_next = page.page_info.map(|i| i.has_next_page).unwrap_or(false);
+    let items = page
+        .media
+        .into_iter()
+        .map(media_to_enrichment)
+        .filter(|e| e.canonical_title.is_some() && e.external_ids.anilist.is_some())
+        .collect();
+    Some((has_next, items))
 }
 
 pub async fn fetch_anilist_metadata(title: &str) -> Option<AnilistEnrichment> {
@@ -430,6 +570,74 @@ pub async fn fetch_anilist_metadata(title: &str) -> Option<AnilistEnrichment> {
     parse_anilist_response(&text)
 }
 
+pub async fn fetch_anilist_catalog_page(
+    client: &reqwest::Client,
+    page: i32,
+    per_page: i32,
+    sort: &str,
+    genre: Option<&str>,
+    country: Option<&str>,
+) -> Result<AnilistPageResponse, AnilistPageFetchError> {
+    // Omit unset optional filters from variables because AniList treats explicit null as IS NULL.
+    let mut vars = serde_json::Map::new();
+    vars.insert("page".to_string(), serde_json::json!(page));
+    vars.insert("perPage".to_string(), serde_json::json!(per_page));
+    vars.insert("sort".to_string(), serde_json::json!([sort]));
+    if let Some(g) = genre.map(str::trim).filter(|s| !s.is_empty()) {
+        vars.insert("genre".to_string(), serde_json::json!(g));
+    }
+    if let Some(c) = country.map(str::trim).filter(|s| !s.is_empty()) {
+        vars.insert("country".to_string(), serde_json::json!(c));
+    }
+
+    let resp = client
+        .post(ANILIST_GRAPHQL_URL)
+        .json(&serde_json::json!({
+            "query": ANILIST_CATALOG_PAGE_QUERY,
+            "variables": serde_json::Value::Object(vars),
+        }))
+        .send()
+        .await
+        .map_err(|err| AnilistPageFetchError::Http(err.to_string()))?;
+
+    let rate_limit_remaining = resp
+        .headers()
+        .get("x-ratelimit-remaining")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u32>().ok());
+
+    if resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        let retry_after_secs = resp
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(65)
+            .clamp(10, 300);
+        return Err(AnilistPageFetchError::RateLimited { retry_after_secs });
+    }
+
+    if !resp.status().is_success() {
+        return Err(AnilistPageFetchError::Http(format!(
+            "HTTP {}",
+            resp.status().as_u16()
+        )));
+    }
+
+    let text = resp
+        .text()
+        .await
+        .map_err(|err| AnilistPageFetchError::Http(err.to_string()))?;
+    let (has_next_page, items) =
+        parse_anilist_page_response(&text).ok_or(AnilistPageFetchError::Parse)?;
+
+    Ok(AnilistPageResponse {
+        has_next_page,
+        items,
+        rate_limit_remaining,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -442,6 +650,8 @@ mod tests {
                     "id": 125828,
                     "idMal": 131334,
                     "siteUrl": "https://anilist.co/manga/125828",
+                    "popularity": 88500,
+                    "averageScore": 84,
                     "title": {
                         "romaji": "SAKAMOTO DAYS",
                         "english": "Sakamoto Days",
@@ -467,7 +677,10 @@ mod tests {
         }"#;
 
         let parsed = parse_anilist_response(sample).expect("parsed enrichment");
+        assert_eq!(parsed.canonical_title.as_deref(), Some("Sakamoto Days"));
         assert_eq!(parsed.author.as_deref(), Some("Yuto Suzuki"));
+        assert_eq!(parsed.popularity, Some(88500));
+        assert_eq!(parsed.average_score, Some(84));
         assert_eq!(
             parsed.synopsis.as_deref(),
             Some("Taro Sakamoto was the ultimate assassin. Now he runs a store & protects his family.")
@@ -489,5 +702,65 @@ mod tests {
             .as_deref()
             .unwrap()
             .starts_with("https://s4.anilist.co/"));
+    }
+
+    #[test]
+    fn parses_paginated_catalog_and_filters_noisy_cast_tags() {
+        let sample = r#"{
+            "data": {
+                "Page": {
+                    "pageInfo": { "currentPage": 1, "hasNextPage": true },
+                    "media": [
+                        {
+                            "id": 106130,
+                            "idMal": 114745,
+                            "countryOfOrigin": "JP",
+                            "popularity": 128646,
+                            "averageScore": 82,
+                            "title": { "romaji": "Blue Lock", "english": "Blue Lock" },
+                            "genres": ["Action", "Drama", "Sports"],
+                            "tags": [
+                                { "name": "Male Protagonist", "rank": 96, "isMediaSpoiler": false, "isGeneralSpoiler": false, "isAdult": false },
+                                { "name": "Primarily Male Cast", "rank": 94, "isMediaSpoiler": false, "isGeneralSpoiler": false, "isAdult": false },
+                                { "name": "Football", "rank": 92, "isMediaSpoiler": false, "isGeneralSpoiler": false, "isAdult": false },
+                                { "name": "Battle Royale", "rank": 85, "isMediaSpoiler": false, "isGeneralSpoiler": false, "isAdult": false },
+                                { "name": "Secret Twist", "rank": 90, "isMediaSpoiler": true, "isGeneralSpoiler": false, "isAdult": false }
+                            ],
+                            "coverImage": { "large": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx106130.jpg" }
+                        },
+                        {
+                            "id": 105398,
+                            "countryOfOrigin": "KR",
+                            "popularity": 291601,
+                            "averageScore": 84,
+                            "title": { "romaji": "Na Honjaman Level Up", "english": "Solo Leveling" },
+                            "genres": ["Action", "Fantasy"],
+                            "tags": [
+                                { "name": "Full Color", "rank": 95, "isMediaSpoiler": false, "isGeneralSpoiler": false, "isAdult": false },
+                                { "name": "Dungeon", "rank": 91, "isMediaSpoiler": false, "isGeneralSpoiler": false, "isAdult": false }
+                            ]
+                        }
+                    ]
+                }
+            }
+        }"#;
+
+        let (has_next, items) = parse_anilist_page_response(sample).expect("parsed page");
+        assert!(has_next);
+        assert_eq!(items.len(), 2);
+
+        assert_eq!(items[0].canonical_title.as_deref(), Some("Blue Lock"));
+        assert_eq!(items[0].popularity, Some(128646));
+        assert_eq!(items[0].average_score, Some(82));
+        assert!(items[0].tags.contains(&"Football".to_string()));
+        assert!(items[0].tags.contains(&"Battle Royale".to_string()));
+        assert!(!items[0].tags.contains(&"Male Protagonist".to_string()));
+        assert!(!items[0].tags.contains(&"Primarily Male Cast".to_string()));
+        assert!(!items[0].tags.contains(&"Secret Twist".to_string()));
+
+        assert_eq!(items[1].canonical_title.as_deref(), Some("Solo Leveling"));
+        assert!(items[1].tags.contains(&"Manhwa".to_string()));
+        assert!(items[1].tags.contains(&"Dungeon".to_string()));
+        assert!(!items[1].tags.contains(&"Full Color".to_string()));
     }
 }
