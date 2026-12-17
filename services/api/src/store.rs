@@ -7,12 +7,12 @@ use uuid::Uuid;
 use crate::anilist::AnilistEnrichment;
 use crate::models::{
     CatalogCheckItem, CatalogCheckResult, CatalogStatsResponse, ChapterCommentCount,
-    ChapterMetadataInput, CommentRecord, CommentSort, CommentVoteResponse, OfficialLinkRecord,
-    PostCommentRequest, RateRequest, ReportCommentResponse, ReviewRecord, SourceAvailabilityRecord,
-    SourceAvailabilitySignal, SyncChaptersResponse, TrackerListingRecord,
-    UpdateWorkMetadataRequest, UpsertUserLibraryRequest, UserLibraryEntry, WireExternalIds,
-    WorkAliasRecord, WorkChapterMetadata, WorkMetadataDetailsResponse, WorkResolveRequest,
-    WorkSummary,
+    ChapterMetadataInput, CommentRecord, CommentSort, CommentVoteResponse, GenreCount,
+    OfficialLinkRecord, PostCommentRequest, RankedWorkEntry, RateRequest, ReportCommentResponse,
+    ReviewRecord, SourceAvailabilityRecord, SourceAvailabilitySignal, SyncChaptersResponse,
+    TrackerListingRecord, UpdateWorkMetadataRequest, UpsertUserLibraryRequest, UserLibraryEntry,
+    WireExternalIds, WorkAliasRecord, WorkChapterMetadata, WorkMetadataDetailsResponse,
+    WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::{normalize_text, trigram_similarity};
 use crate::pg_store::PgCatalogStore;
@@ -574,7 +574,7 @@ fn matches_format_tags(tags: &[String], format: &str) -> bool {
         let lower = t.trim().to_ascii_lowercase();
         matches!(
             lower.as_str(),
-            "manhwa" | "webtoon" | "korean" | "long strip"
+            "manhwa" | "webtoon" | "webtoons" | "korean" | "long strip" | "long-strip"
         )
     });
     let is_manhua = tags.iter().any(|t| {
@@ -587,6 +587,24 @@ fn matches_format_tags(tags: &[String], format: &str) -> bool {
         "manga" => !is_manhwa && !is_manhua,
         _ => true,
     }
+}
+
+pub(crate) fn is_format_meta_tag(lower: &str) -> bool {
+    matches!(
+        lower,
+        "manga"
+            | "manhwa"
+            | "manhua"
+            | "webtoon"
+            | "webtoons"
+            | "korean"
+            | "chinese"
+            | "japanese"
+            | "long strip"
+            | "long-strip"
+            | "full color"
+            | "full-color"
+    )
 }
 
 impl CatalogStore {
@@ -1615,6 +1633,130 @@ impl CatalogStore {
             .remove(&(user_sub.to_string(), work_id.to_string()))
             .is_some()
     }
+
+    pub fn list_genres(&self, limit: usize) -> Vec<GenreCount> {
+        let works = self.works.read().expect("catalog lock");
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for w in works.values() {
+            let mut seen = HashSet::new();
+            for t in &w.tags {
+                let norm = t.trim().to_ascii_lowercase();
+                if norm.is_empty() || is_format_meta_tag(&norm) {
+                    continue;
+                }
+                if seen.insert(norm.clone()) {
+                    *counts.entry(norm).or_insert(0) += 1;
+                }
+            }
+        }
+        let mut list: Vec<GenreCount> = counts
+            .into_iter()
+            .map(|(tag, count)| GenreCount { tag, count })
+            .collect();
+        list.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.tag.cmp(&b.tag)));
+        list.truncate(limit.clamp(1, 50));
+        list
+    }
+
+    pub fn list_rankings(
+        &self,
+        genre: Option<&str>,
+        format: Option<&str>,
+        limit: usize,
+        viewer_sub: Option<&str>,
+    ) -> Vec<RankedWorkEntry> {
+        let works = self.works.read().expect("catalog lock");
+        let lists = self.reading_lists.read().expect("reading list lock");
+
+        let norm_genre = genre
+            .map(|g| g.trim().to_ascii_lowercase())
+            .filter(|g| !g.is_empty());
+        let norm_format = format
+            .map(|f| f.trim().to_ascii_lowercase())
+            .filter(|f| matches!(f.as_str(), "manga" | "manhwa" | "manhua"));
+
+        let mut reader_counts: HashMap<&str, (usize, usize)> = HashMap::new();
+        for ((_, wid), entry) in lists.iter() {
+            let slot = reader_counts.entry(wid.as_str()).or_insert((0, 0));
+            slot.0 += 1;
+            if entry.is_favorite {
+                slot.1 += 1;
+            }
+        }
+
+        let mut scored: Vec<(i64, WorkSummary, usize, usize)> = works
+            .values()
+            .filter_map(|w| {
+                if let Some(g) = norm_genre.as_deref() {
+                    if !w.tags.iter().any(|t| t.trim().eq_ignore_ascii_case(g)) {
+                        return None;
+                    }
+                }
+                if let Some(fmt) = norm_format.as_deref() {
+                    if !matches_format_tags(&w.tags, fmt) {
+                        return None;
+                    }
+                }
+                let summary = summarize(w, viewer_sub);
+                let (readers, favs) = reader_counts
+                    .get(w.work_id.as_str())
+                    .copied()
+                    .unwrap_or((0, 0));
+                let source_reports: usize = w
+                    .source_availability
+                    .values()
+                    .map(|s| s.report_count.max(1))
+                    .sum();
+                let source_count = w.source_availability.len();
+                let rating_pts =
+                    (summary.average_rating * (summary.rating_count as f64) * 12.0).round() as i64;
+                let reader_pts = (readers as i64) * 10 + (favs as i64) * 6;
+                let comment_pts = (summary.comment_count as i64) * 5;
+                let source_pts = (source_reports as i64) * 8;
+                let chapter_pts = (summary.chapter_count.min(250)) as i64;
+                let cover_pts = if w.cover_url.is_some() { 25 } else { 0 };
+                let enriched_pts =
+                    if w.external_ids.anilist.is_some() || w.external_ids.mal.is_some() {
+                        10
+                    } else {
+                        0
+                    };
+                let score = rating_pts
+                    + reader_pts
+                    + comment_pts
+                    + source_pts
+                    + chapter_pts
+                    + cover_pts
+                    + enriched_pts;
+                Some((score, summary, readers, source_count))
+            })
+            .collect();
+
+        scored.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then_with(|| {
+                    b.1.average_rating
+                        .partial_cmp(&a.1.average_rating)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .then_with(|| b.1.chapter_count.cmp(&a.1.chapter_count))
+                .then_with(|| a.1.work_id.cmp(&b.1.work_id))
+        });
+
+        scored
+            .into_iter()
+            .take(limit.clamp(1, 50))
+            .enumerate()
+            .map(
+                |(idx, (_, work, reader_count, source_count))| RankedWorkEntry {
+                    rank: idx + 1,
+                    work,
+                    reader_count,
+                    source_count,
+                },
+            )
+            .collect()
+    }
 }
 
 pub enum CatalogBackend {
@@ -1909,6 +2051,26 @@ impl CatalogBackend {
         match self {
             Self::Memory(s) => Ok(s.delete_user_library(user_sub, work_id)),
             Self::Postgres(pg) => pg.delete_user_library(user_sub, work_id).await,
+        }
+    }
+
+    pub async fn list_genres(&self, limit: usize) -> Result<Vec<GenreCount>, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.list_genres(limit)),
+            Self::Postgres(pg) => pg.list_genres(limit).await,
+        }
+    }
+
+    pub async fn list_rankings(
+        &self,
+        genre: Option<&str>,
+        format: Option<&str>,
+        limit: usize,
+        viewer_sub: Option<&str>,
+    ) -> Result<Vec<RankedWorkEntry>, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.list_rankings(genre, format, limit, viewer_sub)),
+            Self::Postgres(pg) => pg.list_rankings(genre, format, limit, viewer_sub).await,
         }
     }
 }

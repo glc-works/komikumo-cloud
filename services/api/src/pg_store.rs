@@ -4,20 +4,21 @@ use uuid::Uuid;
 use crate::anilist::AnilistEnrichment;
 use crate::models::{
     CatalogCheckItem, CatalogCheckResult, CatalogStatsResponse, ChapterCommentCount,
-    ChapterMetadataInput, CommentRecord, CommentSort, CommentVoteResponse, OfficialLinkRecord,
-    PostCommentRequest, RateRequest, ReportCommentResponse, ReviewRecord, SourceAvailabilityRecord,
-    SourceAvailabilitySignal, SyncChaptersResponse, TrackerListingRecord,
-    UpdateWorkMetadataRequest, UpsertUserLibraryRequest, UserLibraryEntry, WireExternalIds,
-    WorkAliasRecord, WorkChapterMetadata, WorkMetadataDetailsResponse, WorkResolveRequest,
-    WorkSummary,
+    ChapterMetadataInput, CommentRecord, CommentSort, CommentVoteResponse, GenreCount,
+    OfficialLinkRecord, PostCommentRequest, RankedWorkEntry, RateRequest, ReportCommentResponse,
+    ReviewRecord, SourceAvailabilityRecord, SourceAvailabilitySignal, SyncChaptersResponse,
+    TrackerListingRecord, UpdateWorkMetadataRequest, UpsertUserLibraryRequest, UserLibraryEntry,
+    WireExternalIds, WorkAliasRecord, WorkChapterMetadata, WorkMetadataDetailsResponse,
+    WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::normalize_text;
 use crate::store::{
-    is_self_hosted_cover_url, sanitize_alias_record, sanitize_author, sanitize_chapter_number,
-    sanitize_chapter_title, sanitize_cover_url, sanitize_official_link, sanitize_published_at,
-    sanitize_reading_status, sanitize_release_year, sanitize_source_signal, sanitize_status,
-    sanitize_synopsis, sanitize_tags, sanitize_tracker_listing, should_upgrade_cover,
-    DeleteCommentOutcome, AUTO_HIDE_REPORT_THRESHOLD, MAX_CHAPTER_SYNC_BATCH, MAX_COMMENT_CHARS,
+    is_format_meta_tag, is_self_hosted_cover_url, sanitize_alias_record, sanitize_author,
+    sanitize_chapter_number, sanitize_chapter_title, sanitize_cover_url, sanitize_official_link,
+    sanitize_published_at, sanitize_reading_status, sanitize_release_year, sanitize_source_signal,
+    sanitize_status, sanitize_synopsis, sanitize_tags, sanitize_tracker_listing,
+    should_upgrade_cover, DeleteCommentOutcome, AUTO_HIDE_REPORT_THRESHOLD, MAX_CHAPTER_SYNC_BATCH,
+    MAX_COMMENT_CHARS,
 };
 
 const MIGRATION_0001: &str = include_str!("../migrations/0001_initial_catalog_social.sql");
@@ -283,13 +284,13 @@ impl PgCatalogStore {
 
         let format_clause = match norm_format.as_deref() {
             Some("manhwa") => {
-                "AND EXISTS (SELECT 1 FROM unnest(w.canonical_tags) AS ft WHERE lower(ft) IN ('manhwa', 'webtoon', 'korean', 'long strip'))"
+                "AND EXISTS (SELECT 1 FROM unnest(w.canonical_tags) AS ft WHERE lower(ft) IN ('manhwa', 'webtoon', 'webtoons', 'korean', 'long strip', 'long-strip'))"
             }
             Some("manhua") => {
                 "AND EXISTS (SELECT 1 FROM unnest(w.canonical_tags) AS ft WHERE lower(ft) IN ('manhua', 'chinese'))"
             }
             Some("manga") => {
-                "AND NOT EXISTS (SELECT 1 FROM unnest(w.canonical_tags) AS ft WHERE lower(ft) IN ('manhwa', 'webtoon', 'korean', 'long strip', 'manhua', 'chinese'))"
+                "AND NOT EXISTS (SELECT 1 FROM unnest(w.canonical_tags) AS ft WHERE lower(ft) IN ('manhwa', 'webtoon', 'webtoons', 'korean', 'long strip', 'long-strip', 'manhua', 'chinese'))"
             }
             _ => "",
         };
@@ -318,9 +319,12 @@ impl PgCatalogStore {
                     (SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id) AS chapter_count,
                     (SELECT MAX(wc.chapter_number) FROM work_chapters wc WHERE wc.work_id = w.work_id) AS latest_chapter,
                     (
-                        (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) * 3
-                        + COUNT(DISTINCT r.user_sub)::bigint * 2
-                        + CASE WHEN EXISTS (SELECT 1 FROM work_chapters wc WHERE wc.work_id = w.work_id) THEN 1 ELSE 0 END
+                        (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) * 5
+                        + COUNT(DISTINCT r.user_sub)::bigint * 6
+                        + (SELECT COUNT(*)::bigint FROM user_reading_list rl WHERE rl.work_id = w.work_id) * 8
+                        + COALESCE((SELECT SUM(sa.report_count)::bigint FROM work_source_availability sa WHERE sa.work_id = w.work_id), 0) * 6
+                        + LEAST((SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id), 200)
+                        + CASE WHEN w.cover_url IS NOT NULL THEN 20 ELSE 0 END
                     ) AS trending_score
                 FROM canonical_works w
                 LEFT JOIN work_ratings r ON r.work_id = w.work_id
@@ -369,9 +373,12 @@ impl PgCatalogStore {
                     (SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id) AS chapter_count,
                     (SELECT MAX(wc.chapter_number) FROM work_chapters wc WHERE wc.work_id = w.work_id) AS latest_chapter,
                     (
-                        (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) * 3
-                        + COUNT(DISTINCT r.user_sub)::bigint * 2
-                        + CASE WHEN EXISTS (SELECT 1 FROM work_chapters wc WHERE wc.work_id = w.work_id) THEN 1 ELSE 0 END
+                        (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) * 5
+                        + COUNT(DISTINCT r.user_sub)::bigint * 6
+                        + (SELECT COUNT(*)::bigint FROM user_reading_list rl WHERE rl.work_id = w.work_id) * 8
+                        + COALESCE((SELECT SUM(sa.report_count)::bigint FROM work_source_availability sa WHERE sa.work_id = w.work_id), 0) * 6
+                        + LEAST((SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id), 200)
+                        + CASE WHEN w.cover_url IS NOT NULL THEN 20 ELSE 0 END
                     ) AS trending_score
                 FROM canonical_works w
                 LEFT JOIN work_ratings r ON r.work_id = w.work_id
@@ -2021,6 +2028,130 @@ impl PgCatalogStore {
             .await?;
         Ok(res.rows_affected() > 0)
     }
+
+    pub async fn list_genres(&self, limit: usize) -> Result<Vec<GenreCount>, sqlx::Error> {
+        let rows: Vec<(String, i64)> = sqlx::query_as(
+            r#"
+            SELECT lower(trim(t)) AS tag, COUNT(DISTINCT w.work_id)::bigint AS cnt
+            FROM canonical_works w, unnest(w.canonical_tags) AS t
+            WHERE trim(t) <> ''
+            GROUP BY lower(trim(t))
+            ORDER BY cnt DESC, tag ASC
+            LIMIT 80
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut out: Vec<GenreCount> = rows
+            .into_iter()
+            .filter(|(tag, _)| !is_format_meta_tag(tag))
+            .map(|(tag, cnt)| GenreCount {
+                tag,
+                count: cnt.max(0) as usize,
+            })
+            .collect();
+        out.truncate(limit.clamp(1, 50));
+        Ok(out)
+    }
+
+    pub async fn list_rankings(
+        &self,
+        genre: Option<&str>,
+        format: Option<&str>,
+        limit: usize,
+        viewer_sub: Option<&str>,
+    ) -> Result<Vec<RankedWorkEntry>, sqlx::Error> {
+        let norm_genre = genre
+            .map(|g| g.trim().to_ascii_lowercase())
+            .filter(|g| !g.is_empty());
+        let norm_format = format
+            .map(|f| f.trim().to_ascii_lowercase())
+            .filter(|f| matches!(f.as_str(), "manga" | "manhwa" | "manhua"));
+        let limit_i64 = limit.clamp(1, 50) as i64;
+
+        let format_clause = match norm_format.as_deref() {
+            Some("manhwa") => {
+                "AND EXISTS (SELECT 1 FROM unnest(w.canonical_tags) AS ft WHERE lower(ft) IN ('manhwa', 'webtoon', 'webtoons', 'korean', 'long strip', 'long-strip'))"
+            }
+            Some("manhua") => {
+                "AND EXISTS (SELECT 1 FROM unnest(w.canonical_tags) AS ft WHERE lower(ft) IN ('manhua', 'chinese'))"
+            }
+            Some("manga") => {
+                "AND NOT EXISTS (SELECT 1 FROM unnest(w.canonical_tags) AS ft WHERE lower(ft) IN ('manhwa', 'webtoon', 'webtoons', 'korean', 'long strip', 'long-strip', 'manhua', 'chinese'))"
+            }
+            _ => "",
+        };
+
+        let sql = format!(
+            r#"
+            SELECT
+                w.work_id,
+                w.canonical_title,
+                w.author,
+                w.synopsis,
+                w.status,
+                w.release_year,
+                w.cover_url,
+                w.canonical_tags,
+                w.mal_id,
+                w.anilist_id,
+                w.kitsu_id,
+                w.mangadex_id,
+                w.mangaupdates_id,
+                COALESCE(ROUND(AVG(r.stars)::numeric, 1)::float8, 0.0) AS average_rating,
+                COUNT(DISTINCT r.user_sub)::bigint AS rating_count,
+                (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) AS comment_count,
+                (SELECT r2.stars FROM work_ratings r2 WHERE r2.work_id = w.work_id AND r2.user_sub = $1) AS user_rating,
+                (SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id) AS chapter_count,
+                (SELECT MAX(wc.chapter_number) FROM work_chapters wc WHERE wc.work_id = w.work_id) AS latest_chapter,
+                (SELECT COUNT(*)::bigint FROM user_reading_list rl WHERE rl.work_id = w.work_id) AS reader_count,
+                (SELECT COUNT(*)::bigint FROM work_source_availability sa WHERE sa.work_id = w.work_id) AS source_count,
+                (
+                    COALESCE(ROUND(AVG(r.stars)::numeric * COUNT(DISTINCT r.user_sub)::numeric * 12), 0)::bigint
+                    + (SELECT COUNT(*)::bigint FROM user_reading_list rl WHERE rl.work_id = w.work_id) * 10
+                    + (SELECT COUNT(*)::bigint FROM user_reading_list rl WHERE rl.work_id = w.work_id AND rl.is_favorite = TRUE) * 6
+                    + (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) * 5
+                    + COALESCE((SELECT SUM(sa.report_count)::bigint FROM work_source_availability sa WHERE sa.work_id = w.work_id), 0) * 8
+                    + LEAST((SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id), 250)
+                    + CASE WHEN w.cover_url IS NOT NULL THEN 25 ELSE 0 END
+                    + CASE WHEN w.anilist_id IS NOT NULL OR w.mal_id IS NOT NULL THEN 10 ELSE 0 END
+                ) AS rank_score
+            FROM canonical_works w
+            LEFT JOIN work_ratings r ON r.work_id = w.work_id
+            WHERE ($2::TEXT IS NULL OR EXISTS (
+                SELECT 1 FROM unnest(w.canonical_tags) AS t WHERE lower(t) = $2
+            ))
+              {format_clause}
+            GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id
+            ORDER BY rank_score DESC, average_rating DESC, chapter_count DESC, w.work_id ASC
+            LIMIT $3
+            "#,
+        );
+
+        let rows = sqlx::query(&sql)
+            .bind(viewer_sub)
+            .bind(norm_genre.as_deref())
+            .bind(limit_i64)
+            .fetch_all(&self.pool)
+            .await?;
+
+        Ok(rows
+            .into_iter()
+            .enumerate()
+            .map(|(idx, row)| {
+                let reader_count: i64 = row.get("reader_count");
+                let source_count: i64 = row.get("source_count");
+                let work = row_to_summary(row);
+                RankedWorkEntry {
+                    rank: idx + 1,
+                    work,
+                    reader_count: reader_count.max(0) as usize,
+                    source_count: source_count.max(0) as usize,
+                }
+            })
+            .collect())
+    }
 }
 
 fn row_to_summary(row: sqlx::postgres::PgRow) -> WorkSummary {
@@ -2406,5 +2537,15 @@ mod pg_tests {
             .await
             .expect("list after delete");
         assert!(after_delete.is_empty());
+
+        let genres = store.list_genres(20).await.expect("list genres");
+        assert!(genres.iter().any(|g| g.tag == "action" && g.count >= 1));
+
+        let ranked = store
+            .list_rankings(Some("action"), None, 10, Some("user-sub-1"))
+            .await
+            .expect("list rankings");
+        assert!(!ranked.is_empty());
+        assert_eq!(ranked[0].rank, 1);
     }
 }

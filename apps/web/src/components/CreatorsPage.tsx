@@ -7,6 +7,7 @@ import {
   sortFilesNaturally,
 } from "../lib/creatorUpload";
 import { WEB_READER_URL } from "../lib/releases";
+import { UiSelect } from "./UiSelect";
 
 export interface CreatorSeriesSummary {
   seriesId: string;
@@ -883,16 +884,27 @@ export function CreatorsPage({
               placeholder={isId ? "Cari judul, genre, atau @kreator…" : "Search title, genre, or @creator…"}
               style={{ flex: "1 1 220px" }}
             />
-            <select value={filterLang} onChange={(e) => setFilterLang(e.target.value)}>
-              <option value="all">{isId ? "Semua Bahasa" : "All Languages"}</option>
-              <option value="id">Indonesia (ID)</option>
-              <option value="en">English (EN)</option>
-              <option value="ja">Japanese (JA)</option>
-            </select>
-            <select value={sortBy} onChange={(e) => setSortBy(e.target.value as "latest" | "popular")}>
-              <option value="latest">{isId ? "Update Terbaru" : "Latest Updates"}</option>
-              <option value="popular">{isId ? "Paling Banyak Dibaca" : "Most Read"}</option>
-            </select>
+            <UiSelect
+              ariaLabel={isId ? "Filter bahasa" : "Filter language"}
+              value={filterLang}
+              active={filterLang !== "all"}
+              onChange={(v) => setFilterLang(v)}
+              options={[
+                { value: "all", label: isId ? "Semua Bahasa" : "All Languages" },
+                { value: "id", label: "Indonesia (ID)" },
+                { value: "en", label: "English (EN)" },
+                { value: "ja", label: "Japanese (JA)" },
+              ]}
+            />
+            <UiSelect
+              ariaLabel={isId ? "Urutkan" : "Sort by"}
+              value={sortBy}
+              onChange={(v) => setSortBy(v as "latest" | "popular")}
+              options={[
+                { value: "latest", label: isId ? "Update Terbaru" : "Latest Updates" },
+                { value: "popular", label: isId ? "Paling Banyak Dibaca" : "Most Read" },
+              ]}
+            />
             {token && (
               <button
                 type="button"
@@ -1042,26 +1054,44 @@ export function CreatorsPage({
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "8px" }}>
               <label style={{ display: "grid", gap: "4px" }}>
                 <strong>{isId ? "Bahasa" : "Language"}</strong>
-                <select value={newLang} onChange={(e) => setNewLang(e.target.value)}>
-                  <option value="id">ID</option>
-                  <option value="en">EN</option>
-                  <option value="ja">JA</option>
-                </select>
+                <UiSelect
+                  fullWidth
+                  ariaLabel={isId ? "Bahasa" : "Language"}
+                  value={newLang}
+                  onChange={(v) => setNewLang(v)}
+                  options={[
+                    { value: "id", label: "ID" },
+                    { value: "en", label: "EN" },
+                    { value: "ja", label: "JA" },
+                  ]}
+                />
               </label>
               <label style={{ display: "grid", gap: "4px" }}>
                 <strong>Status</strong>
-                <select value={newStatus} onChange={(e) => setNewStatus(e.target.value as "ongoing" | "completed" | "hiatus")}>
-                  <option value="ongoing">Ongoing</option>
-                  <option value="completed">Completed</option>
-                  <option value="hiatus">Hiatus</option>
-                </select>
+                <UiSelect
+                  fullWidth
+                  ariaLabel="Status"
+                  value={newStatus}
+                  onChange={(v) => setNewStatus(v as "ongoing" | "completed" | "hiatus")}
+                  options={[
+                    { value: "ongoing", label: "Ongoing" },
+                    { value: "completed", label: "Completed" },
+                    { value: "hiatus", label: "Hiatus" },
+                  ]}
+                />
               </label>
               <label style={{ display: "grid", gap: "4px" }}>
                 <strong>{isId ? "Visibilitas" : "Visibility"}</strong>
-                <select value={newVisibility} onChange={(e) => setNewVisibility(e.target.value as "published" | "draft")}>
-                  <option value="published">{isId ? "Publik" : "Published"}</option>
-                  <option value="draft">Draft</option>
-                </select>
+                <UiSelect
+                  fullWidth
+                  ariaLabel={isId ? "Visibilitas" : "Visibility"}
+                  value={newVisibility}
+                  onChange={(v) => setNewVisibility(v as "published" | "draft")}
+                  options={[
+                    { value: "published", label: isId ? "Publik" : "Published" },
+                    { value: "draft", label: "Draft" },
+                  ]}
+                />
               </label>
             </div>
             <label style={{ display: "grid", gap: "4px" }}>
@@ -1119,17 +1149,22 @@ export function CreatorsPage({
               <h2 style={{ margin: 0 }}>2. {isId ? "Upload Chapter Baru" : "Upload New Chapter"}</h2>
               <label style={{ display: "grid", gap: "4px" }}>
                 <strong>{isId ? "Pilih Seri" : "Select Series"}</strong>
-                <select value={chapterSeriesId} onChange={(e) => setChapterSeriesId(e.target.value)}>
-                  {mySeries.length === 0 ? (
-                    <option value="">{isId ? "Buat seri dulu di kiri" : "Create a series first"}</option>
-                  ) : (
-                    mySeries.map((s) => (
-                      <option key={s.seriesId} value={s.seriesId}>
-                        {s.title} ({s.chapterCount} ch)
-                      </option>
-                    ))
-                  )}
-                </select>
+                <UiSelect
+                  fullWidth
+                  ariaLabel={isId ? "Pilih Seri" : "Select Series"}
+                  value={chapterSeriesId}
+                  disabled={mySeries.length === 0}
+                  onChange={(v) => setChapterSeriesId(v)}
+                  options={
+                    mySeries.length === 0
+                      ? [{ value: "", label: isId ? "Buat seri dulu di kiri" : "Create a series first" }]
+                      : mySeries.map((s) => ({
+                          value: s.seriesId,
+                          label: s.title,
+                          meta: `${s.chapterCount} ch`,
+                        }))
+                  }
+                />
               </label>
               <div style={{ display: "grid", gridTemplateColumns: "110px 1fr", gap: "8px" }}>
                 <label style={{ display: "grid", gap: "4px" }}>

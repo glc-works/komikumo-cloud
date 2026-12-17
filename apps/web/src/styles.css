@@ -3568,3 +3568,460 @@ select.filter-select:focus {
   color: var(--gold);
 }
 
+/* ========================================================================
+   UiSelect (@ui-sdk/react/select) — Unified GLC Dropdowns
+   ======================================================================== */
+
+.ui-select-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 36px;
+  min-width: 126px;
+  padding: 0 11px 0 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 0.82rem;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ui-select-trigger.ui-select-sm {
+  height: 30px;
+  min-width: 112px;
+  padding: 0 9px 0 10px;
+  border-radius: 8px;
+  font-size: 0.78rem;
+}
+
+.ui-select-trigger.is-full {
+  width: 100%;
+  min-width: 0;
+}
+
+.ui-select-trigger:hover:not(:disabled) {
+  border-color: var(--border-hover);
+  background: var(--bg-surface);
+}
+
+.ui-select-trigger.is-open,
+.ui-select-trigger:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.ui-select-trigger.is-active {
+  border-color: rgba(45, 212, 191, 0.48);
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.ui-select-trigger:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ui-select-trigger-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.ui-select-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-select-chevron {
+  flex-shrink: 0;
+  color: var(--ink-muted);
+  transition: transform 0.16s var(--ease-swift), color 0.15s ease;
+}
+
+.ui-select-trigger.is-open .ui-select-chevron {
+  transform: rotate(180deg);
+  color: var(--accent);
+}
+
+.ui-select-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.ui-select-content {
+  z-index: 1200;
+  min-width: max(var(--ui-anchor-width, 168px), 172px);
+  max-width: min(320px, calc(100vw - 24px));
+  max-height: min(300px, calc(100vh - 96px));
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+  padding: 5px;
+  border-radius: 11px;
+  border: 1px solid var(--border-hover);
+  background: var(--bg-elevated);
+  box-shadow:
+    0 12px 32px -8px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(255, 255, 255, 0.04);
+  animation: uiSelectIn 0.14s var(--ease-spring);
+}
+
+:root[data-theme="light"] .ui-select-content {
+  box-shadow:
+    0 14px 30px -10px rgba(15, 23, 42, 0.18),
+    0 0 0 1px rgba(15, 23, 42, 0.06);
+}
+
+@keyframes uiSelectIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.ui-select-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+  transition: background 0.1s ease, color 0.1s ease;
+}
+
+.ui-select-item.is-highlighted {
+  background: var(--bg-subtle);
+  color: var(--ink);
+}
+
+.ui-select-item.is-selected {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.ui-select-item.is-danger {
+  color: var(--danger);
+}
+
+.ui-select-item.is-danger.is-highlighted {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.ui-select-item-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ui-select-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-select-item-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ui-select-item-meta {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+}
+
+.ui-select-check {
+  display: inline-flex;
+  align-items: center;
+  color: var(--accent);
+}
+
+.ui-select-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
+}
+
+/* ========================================================================
+   Top 10 Leaderboard per Genre (`TopRankingsSection`)
+   ======================================================================== */
+
+.rankings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  scroll-margin-top: 72px;
+}
+
+.rankings-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.rankings-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+}
+
+.rankings-sub {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.rankings-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.rankings-genre-rail {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.rankings-genre-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.rankings-genre-rail .chip {
+  flex-shrink: 0;
+}
+
+.rankings-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+  transition: opacity 0.15s ease;
+}
+
+.rankings-grid.is-loading {
+  opacity: 0.55;
+}
+
+.rankings-row-wrap {
+  min-width: 0;
+}
+
+.rankings-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: var(--bg-subtle);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s var(--ease-swift);
+}
+
+.rankings-row:hover {
+  border-color: var(--border-hover);
+  background: var(--bg-surface);
+  transform: translateY(-1px);
+}
+
+.rankings-row.active {
+  border-color: rgba(45, 212, 191, 0.45);
+  background: var(--accent-soft);
+}
+
+.rankings-num {
+  flex: 0 0 28px;
+  font-family: var(--font-serif);
+  font-size: 1.08rem;
+  font-weight: 600;
+  text-align: center;
+  color: var(--ink-muted);
+  letter-spacing: -0.02em;
+}
+
+.rankings-num.rank-gold {
+  color: #fbbf24;
+  font-size: 1.18rem;
+}
+
+.rankings-num.rank-silver {
+  color: #cbd5e1;
+  font-size: 1.14rem;
+}
+
+:root[data-theme="light"] .rankings-num.rank-silver {
+  color: #64748b;
+}
+
+.rankings-num.rank-bronze {
+  color: #d97706;
+  font-size: 1.12rem;
+}
+
+.rankings-thumb {
+  flex: 0 0 42px;
+  width: 42px;
+  height: 60px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.rankings-thumb .work-cover-fallback-title {
+  display: none;
+}
+
+.rankings-thumb .work-cover-fallback-initials {
+  font-size: 0.72rem;
+}
+
+.rankings-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rankings-work-title {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rankings-work-sub {
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rankings-work-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.rankings-tag-pill {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  font-size: 0.67rem;
+  color: var(--ink-secondary);
+}
+
+.rankings-metrics {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+}
+
+.rankings-score {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--gold);
+}
+
+.rankings-status {
+  font-size: 0.69rem;
+  font-weight: 500;
+  color: var(--accent);
+}
+
+.rankings-ch {
+  font-family: var(--font-mono);
+  font-size: 0.71rem;
+  color: var(--ink-muted);
+}
+
+.rankings-empty {
+  padding: 18px 0;
+  text-align: center;
+}
+
+@media (max-width: 860px) {
+  .rankings-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .rankings-section {
+    padding: 14px;
+  }
+
+  .filter-select-group {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+    gap: 6px;
+  }
+
+  .filter-select-group .ui-select-trigger {
+    min-width: 0;
+    width: 100%;
+    padding: 0 8px 0 9px;
+    font-size: 0.77rem;
+  }
+
+  .catalog-intro-strip {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .catalog-intro-copy {
+    font-size: 0.8rem;
+  }
+}
+
+

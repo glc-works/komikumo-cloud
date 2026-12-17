@@ -16,6 +16,7 @@ import {
   type InspectedRepo,
 } from "../lib/repoInspector";
 import { WEB_READER_URL } from "../lib/releases";
+import { UiSelect } from "./UiSelect";
 
 interface Props {
   lang: Lang;
@@ -324,16 +325,17 @@ export function PluginBuilderPage({ lang }: Props) {
 
               <label className="pb-field">
                 <span>{isId ? "Keluarga CMS" : "CMS Family"}</span>
-                <select
+                <UiSelect
+                  fullWidth
+                  ariaLabel={isId ? "Keluarga CMS" : "CMS Family"}
                   value={template}
-                  onChange={(e) => setTemplate(e.target.value as PluginTemplateKey)}
-                >
-                  {PLUGIN_TEMPLATES.map((tpl) => (
-                    <option key={tpl.key} value={tpl.key}>
-                      {tpl.label} ({tpl.kind === "declarative_json" ? "JSON API" : "HTML"})
-                    </option>
-                  ))}
-                </select>
+                  onChange={(v) => setTemplate(v as PluginTemplateKey)}
+                  options={PLUGIN_TEMPLATES.map((tpl) => ({
+                    value: tpl.key,
+                    label: tpl.label,
+                    meta: tpl.kind === "declarative_json" ? "JSON API" : "HTML",
+                  }))}
+                />
                 <small className="muted">
                   {isId ? selectedMeta.summaryId : selectedMeta.summaryEn}
                 </small>
@@ -527,23 +529,29 @@ export function PluginBuilderPage({ lang }: Props) {
                     </strong>
                     <label className="pb-field">
                       <span>{isId ? "Metode Login Sumber" : "Source Auth Method"}</span>
-                      <select
+                      <UiSelect
+                        fullWidth
+                        ariaLabel={isId ? "Metode Login Sumber" : "Source Auth Method"}
                         value={authType}
-                        onChange={(e) => setAuthType(e.target.value as PluginAuthType)}
-                      >
-                        <option value="none">
-                          {isId ? "Tidak perlu login (Publik)" : "No login required (Public)"}
-                        </option>
-                        <option value="webview_cookie">
-                          {isId
-                            ? "Session Cookie / WebView (untuk VIP / Bookmark situs)"
-                            : "Session Cookie / WebView (site VIP / bookmarks)"}
-                        </option>
-                        <option value="bearer_token">
-                          {isId ? "API Bearer Token / Header Key" : "API Bearer Token / Header Key"}
-                        </option>
-                        <option value="basic_auth">HTTP Basic Auth</option>
-                      </select>
+                        onChange={(v) => setAuthType(v as PluginAuthType)}
+                        options={[
+                          {
+                            value: "none",
+                            label: isId ? "Tidak perlu login (Publik)" : "No login required (Public)",
+                          },
+                          {
+                            value: "webview_cookie",
+                            label: isId
+                              ? "Session Cookie / WebView (VIP / Bookmark)"
+                              : "Session Cookie / WebView (VIP / Bookmarks)",
+                          },
+                          {
+                            value: "bearer_token",
+                            label: "API Bearer Token / Header Key",
+                          },
+                          { value: "basic_auth", label: "HTTP Basic Auth" },
+                        ]}
+                      />
                     </label>
 
                     {authType !== "none" && (
@@ -797,18 +805,20 @@ export function PluginBuilderPage({ lang }: Props) {
                       }
                       style={{ flex: "1 1 220px" }}
                     />
-                    <select
-                      className="input-sm"
+                    <UiSelect
+                      size="sm"
+                      ariaLabel={isId ? "Filter bahasa plugin" : "Filter plugin language"}
                       value={explorerLang}
-                      onChange={(e) => setExplorerLang(e.target.value)}
-                    >
-                      <option value="all">{isId ? "Semua Bahasa" : "All Languages"}</option>
-                      {explorerLanguages.map((l) => (
-                        <option key={l} value={l}>
-                          {l.toUpperCase()}
-                        </option>
-                      ))}
-                    </select>
+                      active={explorerLang !== "all"}
+                      onChange={(v) => setExplorerLang(v)}
+                      options={[
+                        { value: "all", label: isId ? "Semua Bahasa" : "All Languages" },
+                        ...explorerLanguages.map((l) => ({
+                          value: l,
+                          label: l.toUpperCase(),
+                        })),
+                      ]}
+                    />
                   </div>
                 )}
 

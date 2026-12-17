@@ -28,8 +28,11 @@ import { ChangelogsPage } from "./components/ChangelogsPage";
 import { PluginBuilderPage } from "./components/PluginBuilderPage";
 import { CreatorsPage } from "./components/CreatorsPage";
 import { SupportPage } from "./components/SupportPage";
+import { TopRankingsSection, type GenreCount } from "./components/TopRankingsSection";
+import { UiSelect } from "./components/UiSelect";
 import { WorkCover } from "./components/WorkCover";
 import { CommandPalette } from "./components/CommandPalette";
+import { formatTagLabel } from "./lib/formatTag";
 import { parseRoute, routeToPath, type PageRoute } from "./lib/routing";
 import {
   FALLBACK_STABLE_FEED,
@@ -113,6 +116,7 @@ export function App() {
   const [works, setWorks] = useState<WorkSummary[]>([]);
   const [trendingShelf, setTrendingShelf] = useState<WorkSummary[]>([]);
   const [updatedShelf, setUpdatedShelf] = useState<WorkSummary[]>([]);
+  const [genres, setGenres] = useState<GenreCount[]>([]);
   const [hoveredCard, setHoveredCard] = useState<{ key: string; side: "left" | "right" } | null>(null);
   const [selected, setSelected] = useState<WorkSummary | null>(null);
   const [reviews, setReviews] = useState<ReviewRecord[]>([]);
@@ -268,7 +272,15 @@ export function App() {
   function matchesFormatLocal(tags: string[] | undefined, fmt: "" | "manga" | "manhwa" | "manhua"): boolean {
     if (!fmt) return true;
     const lowered = (tags || []).map((tg) => tg.trim().toLowerCase());
-    const isManhwa = lowered.some((t) => t === "manhwa" || t === "webtoon" || t === "korean" || t === "long strip");
+    const isManhwa = lowered.some(
+      (t) =>
+        t === "manhwa" ||
+        t === "webtoon" ||
+        t === "webtoons" ||
+        t === "korean" ||
+        t === "long strip" ||
+        t === "long-strip",
+    );
     const isManhua = lowered.some((t) => t === "manhua" || t === "chinese");
     if (fmt === "manhwa") return isManhwa;
     if (fmt === "manhua") return isManhua;
@@ -365,12 +377,40 @@ export function App() {
       .then((r) => (r.ok ? r.json() : { works: [] }))
       .then((d: { works: WorkSummary[] }) => setTrendingShelf(Array.isArray(d.works) ? d.works : []))
       .catch(() => setTrendingShelf([]));
-    fetch(`${API_BASE}/v1/works?sort=updated&limit=6`, { signal: controller.signal })
+    fetch(`${API_BASE}/v1/works?sort=updated&limit=18`, { signal: controller.signal })
       .then((r) => (r.ok ? r.json() : { works: [] }))
       .then((d: { works: WorkSummary[] }) => setUpdatedShelf(Array.isArray(d.works) ? d.works : []))
       .catch(() => setUpdatedShelf([]));
+    fetch(`${API_BASE}/v1/genres?limit=24`, { signal: controller.signal })
+      .then((r) => (r.ok ? r.json() : { genres: [] }))
+      .then((d: { genres?: GenreCount[] }) => setGenres(Array.isArray(d.genres) ? d.genres : []))
+      .catch(() => setGenres([]));
     return () => controller.abort();
   }, []);
+
+  const distinctUpdatedShelf = useMemo(() => {
+    const trendingIds = new Set(trendingShelf.slice(0, 6).map((w) => w.workId));
+    const fresh = updatedShelf.filter((w) => !trendingIds.has(w.workId));
+    return (fresh.length >= 4 ? fresh : updatedShelf).slice(0, 6);
+  }, [trendingShelf, updatedShelf]);
+
+  const effectiveGenres = useMemo<GenreCount[]>(() => {
+    if (genres.length > 0) return genres;
+    const source = works.length > 0 ? works : SHOWCASE_WORKS;
+    const counts = new Map<string, number>();
+    const skip = new Set(["manga", "manhwa", "manhua", "webtoon", "webtoons", "korean", "chinese"]);
+    for (const w of source) {
+      for (const t of w.tags || []) {
+        const k = t.trim().toLowerCase();
+        if (!k || skip.has(k)) continue;
+        counts.set(k, (counts.get(k) || 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .map(([tag, count]) => ({ tag, count }))
+      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
+      .slice(0, 20);
+  }, [genres, works]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -1050,33 +1090,46 @@ export function App() {
                 </label>
 
                 <div className="filter-select-group">
-                  <select
-                    className="filter-select"
-                    aria-label={t.formatAll}
-                    value={formatFilter}
-                    onChange={(e) =>
-                      setFormatFilter(e.target.value as "" | "manga" | "manhwa" | "manhua")
-                    }
-                  >
-                    <option value="">{t.formatAll}</option>
-                    <option value="manga">{t.formatManga}</option>
-                    <option value="manhwa">{t.formatManhwa}</option>
-                    <option value="manhua">{t.formatManhua}</option>
-                  </select>
+                  <UiSelect
+                    ariaLabel={lang === "id" ? "Semua Genre" : "All Genres"}
+                    value={tagFilter.toLowerCase()}
+                    active={Boolean(tagFilter)}
+                    onChange={(v) => setTagFilter(v)}
+                    options={[
+                      { value: "", label: lang === "id" ? "Semua Genre" : "All Genres" },
+                      ...effectiveGenres.map((g) => ({
+                        value: g.tag,
+                        label: formatTagLabel(g.tag),
+                        meta: String(g.count),
+                      })),
+                    ]}
+                  />
 
-                  <select
-                    className="filter-select"
-                    aria-label={t.yearAll}
+                  <UiSelect
+                    ariaLabel={t.formatAll}
+                    value={formatFilter}
+                    active={Boolean(formatFilter)}
+                    onChange={(v) => setFormatFilter(v as "" | "manga" | "manhwa" | "manhua")}
+                    options={[
+                      { value: "", label: t.formatAll },
+                      { value: "manga", label: t.formatManga },
+                      { value: "manhwa", label: t.formatManhwa },
+                      { value: "manhua", label: t.formatManhua },
+                    ]}
+                  />
+
+                  <UiSelect
+                    ariaLabel={t.yearAll}
                     value={yearEra}
-                    onChange={(e) =>
-                      setYearEra(e.target.value as "" | "2020s" | "2010s" | "classic")
-                    }
-                  >
-                    <option value="">{t.yearAll}</option>
-                    <option value="2020s">{t.year2020s}</option>
-                    <option value="2010s">{t.year2010s}</option>
-                    <option value="classic">{t.yearClassic}</option>
-                  </select>
+                    active={Boolean(yearEra)}
+                    onChange={(v) => setYearEra(v as "" | "2020s" | "2010s" | "classic")}
+                    options={[
+                      { value: "", label: t.yearAll },
+                      { value: "2020s", label: t.year2020s },
+                      { value: "2010s", label: t.year2010s },
+                      { value: "classic", label: t.yearClassic },
+                    ]}
+                  />
                 </div>
               </div>
 
@@ -1097,20 +1150,21 @@ export function App() {
                   </button>
                 ))}
                 <span className="filter-rail-divider" aria-hidden="true" />
-                {["Action", "Fantasy", "Manhwa", "Adventure", "Romance", "Comedy", "Drama", "Sci-Fi"].map(
-                  (tg) => (
-                    <button
-                      key={`tg-${tg}`}
-                      type="button"
-                      className={tagFilter.toLowerCase() === tg.toLowerCase() ? "chip active" : "chip"}
-                      onClick={() =>
-                        setTagFilter((prev) => (prev.toLowerCase() === tg.toLowerCase() ? "" : tg))
-                      }
-                    >
-                      {tg}
-                    </button>
-                  ),
-                )}
+                {(effectiveGenres.length > 0
+                  ? effectiveGenres.slice(0, 8).map((g) => g.tag)
+                  : ["action", "fantasy", "adventure", "romance", "comedy", "drama", "murim", "sci-fi"]
+                ).map((tg) => (
+                  <button
+                    key={`tg-${tg}`}
+                    type="button"
+                    className={tagFilter.toLowerCase() === tg.toLowerCase() ? "chip active" : "chip"}
+                    onClick={() =>
+                      setTagFilter((prev) => (prev.toLowerCase() === tg.toLowerCase() ? "" : tg))
+                    }
+                  >
+                    {formatTagLabel(tg)}
+                  </button>
+                ))}
                 {hasActiveFilters && (
                   <button
                     type="button"
@@ -1190,6 +1244,7 @@ export function App() {
                                   title={w.canonicalTitle}
                                   coverUrl={w.coverUrl}
                                   apiBase={API_BASE}
+                                  eager
                                 />
                                 <div className="catalog-cover-scrim" aria-hidden="true" />
                                 {chLabel && <span className="cover-badge-ch">{chLabel}</span>}
@@ -1234,7 +1289,7 @@ export function App() {
                                   <div className="hover-pop-tags">
                                     {w.tags.slice(0, 3).map((tg) => (
                                       <span key={tg} className="hover-pop-tag">
-                                        {tg}
+                                        {formatTagLabel(tg)}
                                       </span>
                                     ))}
                                   </div>
@@ -1248,7 +1303,29 @@ export function App() {
                   </section>
                 )}
 
-                {updatedShelf.length > 0 && (
+                <TopRankingsSection
+                  lang={lang}
+                  apiBase={API_BASE}
+                  authHeaders={authHeaders}
+                  apiOffline={apiOffline}
+                  genres={effectiveGenres}
+                  fallbackWorks={visibleWorks}
+                  selectedWorkId={selected?.workId ?? null}
+                  renderStatusDot={renderCardStatusDot}
+                  onSelectWork={(w) => {
+                    setSelected(w);
+                    setChapterFilter("");
+                    navigate("community", w.workId);
+                  }}
+                  onBrowseGenre={(tag, fmt) => {
+                    if (tag) setTagFilter(tag);
+                    if (fmt) setFormatFilter(fmt);
+                    document.getElementById("catalog-all-grid")?.scrollIntoView({ behavior: "smooth" });
+                  }}
+                  labels={t}
+                />
+
+                {distinctUpdatedShelf.length > 0 && (
                   <section className="discovery-shelf">
                     <div className="shelf-head">
                       <h2 className="shelf-title">{t.shelfUpdated}</h2>
@@ -1264,7 +1341,7 @@ export function App() {
                       </button>
                     </div>
                     <div className="shelf-row">
-                      {updatedShelf.slice(0, 6).map((w) => {
+                      {distinctUpdatedShelf.map((w) => {
                         const cardKey = `up-${w.workId}`;
                         const chLabel =
                           w.latestChapter != null
@@ -1349,7 +1426,7 @@ export function App() {
                                   <div className="hover-pop-tags">
                                     {w.tags.slice(0, 3).map((tg) => (
                                       <span key={tg} className="hover-pop-tag">
-                                        {tg}
+                                        {formatTagLabel(tg)}
                                       </span>
                                     ))}
                                   </div>
@@ -1463,7 +1540,7 @@ export function App() {
                                 <div className="hover-pop-tags">
                                   {w.tags.slice(0, 3).map((tg) => (
                                     <span key={tg} className="hover-pop-tag">
-                                      {tg}
+                                      {formatTagLabel(tg)}
                                     </span>
                                   ))}
                                 </div>

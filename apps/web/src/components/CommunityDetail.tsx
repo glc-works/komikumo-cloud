@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Rating, RatingItem } from "@ui-sdk/react/rating";
+import { formatTagLabel } from "../lib/formatTag";
 import { parseInlineSpoilers } from "../lib/spoiler";
+import { UiSelect } from "./UiSelect";
 import { resolveSafeCoverSrc, WorkCover } from "./WorkCover";
 
 export interface WorkSummary {
@@ -511,29 +513,37 @@ export function CommunityDetail({
 
               {!readOnly && onSaveLibrary && libraryEntry && (
                 <div className="detail-library-bar" aria-label="Reading list controls">
-                  <select
-                    className={`detail-status-select status-${libraryEntry.status}`}
-                    value={libraryEntry.status}
+                  <UiSelect
+                    size="sm"
+                    ariaLabel="Reading status"
                     disabled={librarySaving}
-                    aria-label="Reading status"
-                    onChange={(e) => {
-                      const val = e.target.value;
+                    value={libraryEntry.status}
+                    active={libraryEntry.status === "reading" || libraryEntry.status === "completed"}
+                    onChange={(val) => {
                       if (val === "__remove__") {
                         onRemoveLibrary?.();
                         return;
                       }
                       onSaveLibrary({ status: val as ReadingStatus });
                     }}
-                  >
-                    <option value="reading">{labels.statusReading}</option>
-                    <option value="plan_to_read">{labels.statusPlan}</option>
-                    <option value="completed">{labels.statusCompleted}</option>
-                    <option value="on_hold">{labels.statusOnHold}</option>
-                    <option value="dropped">{labels.statusDropped}</option>
-                    {onRemoveLibrary && (
-                      <option value="__remove__">✕ {labels.removeFromLibrary}</option>
-                    )}
-                  </select>
+                    options={[
+                      { value: "reading", label: labels.statusReading, dotColor: "#2dd4bf" },
+                      { value: "plan_to_read", label: labels.statusPlan, dotColor: "#60a5fa" },
+                      { value: "completed", label: labels.statusCompleted, dotColor: "#34d399" },
+                      { value: "on_hold", label: labels.statusOnHold, dotColor: "#fbbf24" },
+                      { value: "dropped", label: labels.statusDropped, dotColor: "#f87171" },
+                      ...(onRemoveLibrary
+                        ? [
+                            {
+                              value: "__remove__",
+                              label: labels.removeFromLibrary,
+                              danger: true,
+                              separatorBefore: true,
+                            },
+                          ]
+                        : []),
+                    ]}
+                  />
 
                   <div className="progress-stepper">
                     <button
@@ -600,7 +610,7 @@ export function CommunityDetail({
             <div className="detail-sheet-tags">
               {selected.tags.map((tag) => (
                 <span key={tag} className="tag-pill">
-                  {tag}
+                  {formatTagLabel(tag)}
                 </span>
               ))}
             </div>

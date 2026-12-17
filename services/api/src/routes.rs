@@ -26,10 +26,11 @@ use crate::media::{detect_image_mime, MediaError, MediaStore, MAX_MEDIA_BYTES};
 use crate::models::{
     BatchContributeRequest, BatchContributeResponse, CanonicalWorkFingerprint, CatalogCheckRequest,
     CatalogCheckResponse, ChapterCountsResponse, ChapterMetadataInput, CommentRecord, CommentSort,
-    CommentVoteResponse, CommentsResponse, EnrichWorkResponse, PostCommentRequest, RateRequest,
-    ReportCommentRequest, ReportCommentResponse, ReviewsResponse, SyncChaptersRequest,
-    SyncChaptersResponse, UpdateWorkMetadataRequest, UpsertUserLibraryRequest, UserLibraryResponse,
-    WorkChaptersResponse, WorkListResponse, WorkResolveRequest, WorkSummary,
+    CommentVoteResponse, CommentsResponse, EnrichWorkResponse, GenreListResponse,
+    PostCommentRequest, RankingsResponse, RateRequest, ReportCommentRequest, ReportCommentResponse,
+    ReviewsResponse, SyncChaptersRequest, SyncChaptersResponse, UpdateWorkMetadataRequest,
+    UpsertUserLibraryRequest, UserLibraryResponse, WorkChaptersResponse, WorkListResponse,
+    WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::normalize_text;
 use crate::store::{is_self_hosted_cover_url, CatalogBackend, DeleteCommentOutcome};
@@ -188,6 +189,18 @@ pub struct ListUserLibraryQuery {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct ListGenresQuery {
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ListRankingsQuery {
+    pub genre: Option<String>,
+    pub format: Option<String>,
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct ListCreatorSeriesQuery {
     pub q: Option<String>,
     pub lang: Option<String>,
@@ -297,6 +310,8 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/v1/creators/media/{asset_id}", get(get_creator_media))
         .route("/v1/media/covers/{cover_id}", get(get_catalog_cover))
+        .route("/v1/genres", get(list_genres))
+        .route("/v1/rankings", get(list_rankings))
         .route("/v1/me/library", get(list_my_library))
         .route(
             "/v1/me/library/{work_id}",
@@ -307,6 +322,81 @@ pub fn build_router(state: AppState) -> Router {
         .layer(TraceLayer::new_for_http())
         .layer(cors)
         .with_state(state)
+}
+
+async fn list_genres(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<ListGenresQuery>,
+) -> Result<axum::response::Response, StatusCode> {
+    if !check_read_rate(&state, &headers, None) {
+        return Ok(rate_limited_response());
+    }
+    let genres = state
+        .store
+        .list_genres(q.limit.unwrap_or(24))
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "list_genres failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+    Ok((
+        [(header::CACHE_CONTROL, "public, max-age=120, s-maxage=300")],
+        Json(GenreListResponse { genres }),
+    )
+        .into_response())
+}
+
+async fn list_rankings(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<ListRankingsQuery>,
+) -> Result<axum::response::Response, StatusCode> {
+    let viewer = state.auth.authenticate(&headers).await;
+    let viewer_sub = viewer.as_ref().map(|a| a.sub.as_str());
+    if !check_read_rate(&state, &headers, viewer_sub) {
+        return Ok(rate_limited_response());
+    }
+    let clean_genre = q
+        .genre
+        .as_deref()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+    let clean_format = q
+        .format
+        .as_deref()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| matches!(s.as_str(), "manga" | "manhwa" | "manhua"));
+    let limit = q.limit.unwrap_or(10).clamp(1, 25);
+
+    let rankings = state
+        .store
+        .list_rankings(
+            clean_genre.as_deref(),
+            clean_format.as_deref(),
+            limit,
+            viewer_sub,
+        )
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "list_rankings failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+
+    let cache_ctrl = if viewer_sub.is_some() {
+        "private, no-store"
+    } else {
+        "public, max-age=120, s-maxage=300"
+    };
+    Ok((
+        [(header::CACHE_CONTROL, cache_ctrl)],
+        Json(RankingsResponse {
+            genre: clean_genre,
+            format: clean_format,
+            rankings,
+        }),
+    )
+        .into_response())
 }
 
 async fn list_my_library(
@@ -3643,5 +3733,110 @@ mod tests {
             serde_json::from_slice(&after_del.into_body().collect().await.unwrap().to_bytes())
                 .unwrap();
         assert!(after_list.entries.is_empty());
+    }
+
+    #[tokio::test]
+    async fn genres_and_top_rankings_by_genre_and_format() {
+        let app = build_router(test_state(OidcConfig::dev_only()));
+
+        let seed = |title: &str, tags: &[&str]| {
+            serde_json::json!({
+                "title": title,
+                "status": "ongoing",
+                "fingerprint": {
+                    "normalizedTitle": title.to_lowercase(),
+                    "canonicalTags": tags
+                }
+            })
+        };
+
+        let mut ids = Vec::new();
+        for payload in [
+            seed("Murim Blade", &["Manhwa", "Action", "Murim"]),
+            seed("Dungeon Kitchen", &["Manga", "Adventure", "Comedy"]),
+            seed("Shadow Hunter", &["Webtoons", "Action", "Fantasy"]),
+        ] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/v1/works/resolve")
+                        .header("content-type", "application/json")
+                        .header("authorization", "Bearer dev:u1:alice")
+                        .body(Body::from(payload.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            let w: WorkSummary =
+                serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes())
+                    .unwrap();
+            ids.push(w.work_id);
+        }
+
+        // Bookmark + favorite Shadow Hunter so it rises to #1 in Action
+        let save_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/v1/me/library/{}", ids[2]))
+                    .header("content-type", "application/json")
+                    .header("authorization", "Bearer dev:u1:alice")
+                    .body(Body::from(
+                        serde_json::json!({ "status": "reading", "isFavorite": true }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(save_res.status(), StatusCode::OK);
+
+        // /v1/genres excludes format meta-tags (manhwa/manga/webtoons) and puts action first (count 2)
+        let genres_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/genres?limit=10")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(genres_res.status(), StatusCode::OK);
+        let genre_list: GenreListResponse =
+            serde_json::from_slice(&genres_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(genre_list.genres[0].tag, "action");
+        assert_eq!(genre_list.genres[0].count, 2);
+        assert!(genre_list
+            .genres
+            .iter()
+            .all(|g| g.tag != "manhwa" && g.tag != "webtoons" && g.tag != "manga"));
+
+        // /v1/rankings?genre=action&format=manhwa returns Shadow Hunter #1 and Murim Blade #2
+        let rank_res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/rankings?genre=action&format=manhwa&limit=10")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rank_res.status(), StatusCode::OK);
+        let rankings: RankingsResponse =
+            serde_json::from_slice(&rank_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(rankings.genre.as_deref(), Some("action"));
+        assert_eq!(rankings.format.as_deref(), Some("manhwa"));
+        assert_eq!(rankings.rankings.len(), 2);
+        assert_eq!(rankings.rankings[0].rank, 1);
+        assert_eq!(rankings.rankings[0].work.canonical_title, "Shadow Hunter");
+        assert_eq!(rankings.rankings[0].reader_count, 1);
+        assert_eq!(rankings.rankings[1].rank, 2);
+        assert_eq!(rankings.rankings[1].work.canonical_title, "Murim Blade");
     }
 }

@@ -63,6 +63,7 @@ interface WorkCoverProps {
   apiBase?: string;
   className: string;
   decorative?: boolean;
+  eager?: boolean;
 }
 
 export function WorkCover({
@@ -71,6 +72,7 @@ export function WorkCover({
   apiBase = "",
   className,
   decorative = true,
+  eager = false,
 }: WorkCoverProps) {
   const src = resolveSafeCoverSrc(coverUrl, apiBase);
   const [failed, setFailed] = useState(false);
@@ -105,7 +107,7 @@ export function WorkCover({
         className={loaded ? "cover-img loaded" : "cover-img"}
         src={src}
         alt={decorative ? "" : title}
-        loading="lazy"
+        loading={eager ? "eager" : "lazy"}
         decoding="async"
         referrerPolicy="no-referrer"
         onLoad={() => setLoaded(true)}

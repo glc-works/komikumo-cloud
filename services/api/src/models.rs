@@ -441,3 +441,37 @@ pub struct UpsertUserLibraryRequest {
     #[serde(default)]
     pub is_favorite: Option<bool>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenreCount {
+    pub tag: String,
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenreListResponse {
+    pub genres: Vec<GenreCount>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RankedWorkEntry {
+    pub rank: usize,
+    pub work: WorkSummary,
+    #[serde(default)]
+    pub reader_count: usize,
+    #[serde(default)]
+    pub source_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RankingsResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub genre: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    pub rankings: Vec<RankedWorkEntry>,
+}
