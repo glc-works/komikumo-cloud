@@ -12,12 +12,14 @@ query ($search: String) {
     id
     idMal
     siteUrl
+    countryOfOrigin
     title { romaji english native }
     synonyms
     description(asHtml: false)
     status
     startDate { year }
     genres
+    tags { name rank isMediaSpoiler isGeneralSpoiler isAdult }
     coverImage { large }
     externalLinks { site url type language }
     staff(sort: [ROLE], perPage: 4) {
@@ -72,12 +74,26 @@ struct AnilistExternalLink {
 }
 
 #[derive(Debug, Deserialize)]
+struct AnilistTag {
+    name: Option<String>,
+    rank: Option<i32>,
+    #[serde(rename = "isMediaSpoiler", default)]
+    is_media_spoiler: bool,
+    #[serde(rename = "isGeneralSpoiler", default)]
+    is_general_spoiler: bool,
+    #[serde(rename = "isAdult", default)]
+    is_adult: bool,
+}
+
+#[derive(Debug, Deserialize)]
 struct AnilistMedia {
     id: Option<i64>,
     #[serde(rename = "idMal")]
     id_mal: Option<i64>,
     #[serde(rename = "siteUrl")]
     site_url: Option<String>,
+    #[serde(rename = "countryOfOrigin")]
+    country_of_origin: Option<String>,
     title: Option<AnilistTitle>,
     #[serde(default)]
     synonyms: Vec<String>,
@@ -87,6 +103,8 @@ struct AnilistMedia {
     start_date: Option<AnilistDate>,
     #[serde(default)]
     genres: Vec<String>,
+    #[serde(default)]
+    tags: Vec<AnilistTag>,
     #[serde(rename = "coverImage")]
     cover_image: Option<AnilistCover>,
     #[serde(rename = "externalLinks", default)]
@@ -317,13 +335,54 @@ pub fn parse_anilist_response(raw_json: &str) -> Option<AnilistEnrichment> {
         });
     }
 
+    let mut merged_tags: Vec<String> = Vec::new();
+    let mut seen_tags = std::collections::HashSet::new();
+    let mut push_tag = |raw: &str| {
+        let clean = raw.trim();
+        if clean.is_empty() || merged_tags.len() >= 16 {
+            return;
+        }
+        let key = clean.to_ascii_lowercase().replace('-', " ");
+        if seen_tags.insert(key) {
+            merged_tags.push(clean.chars().take(40).collect());
+        }
+    };
+
+    if let Some(origin) = media.country_of_origin.as_deref() {
+        match origin.trim().to_ascii_uppercase().as_str() {
+            "KR" => push_tag("Manhwa"),
+            "CN" | "TW" => push_tag("Manhua"),
+            _ => {}
+        }
+    }
+    for g in &media.genres {
+        push_tag(g);
+    }
+    let mut sub_tags: Vec<(&str, i32)> = media
+        .tags
+        .iter()
+        .filter(|t| !t.is_media_spoiler && !t.is_general_spoiler && !t.is_adult)
+        .filter_map(|t| {
+            let name = t.name.as_deref()?.trim();
+            let rank = t.rank.unwrap_or(0);
+            if name.is_empty() || rank < 60 {
+                return None;
+            }
+            Some((name, rank))
+        })
+        .collect();
+    sub_tags.sort_by_key(|a| std::cmp::Reverse(a.1));
+    for (name, _) in sub_tags {
+        push_tag(name);
+    }
+
     Some(AnilistEnrichment {
         author,
         synopsis,
         status: map_anilist_status(media.status.as_deref()),
         release_year: media.start_date.and_then(|d| d.year),
         cover_url,
-        tags: media.genres.into_iter().take(12).collect(),
+        tags: merged_tags,
         external_ids: WireExternalIds {
             mal: media.id_mal,
             anilist: media.id,

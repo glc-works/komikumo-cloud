@@ -472,6 +472,8 @@ pub struct RankingsResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub genre: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subgenre: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
     pub rankings: Vec<RankedWorkEntry>,
 }

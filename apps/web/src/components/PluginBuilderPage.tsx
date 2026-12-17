@@ -327,7 +327,10 @@ export function PluginBuilderPage({ lang }: Props) {
                 <span>{isId ? "Keluarga CMS" : "CMS Family"}</span>
                 <UiSelect
                   fullWidth
+                  searchable
                   ariaLabel={isId ? "Keluarga CMS" : "CMS Family"}
+                  searchPlaceholder={isId ? "Cari CMS…" : "Search CMS…"}
+                  emptyText={isId ? "CMS tidak ditemukan." : "No matching CMS."}
                   value={template}
                   onChange={(v) => setTemplate(v as PluginTemplateKey)}
                   options={PLUGIN_TEMPLATES.map((tpl) => ({

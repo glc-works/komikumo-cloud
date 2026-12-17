@@ -1151,7 +1151,9 @@ export function CreatorsPage({
                 <strong>{isId ? "Pilih Seri" : "Select Series"}</strong>
                 <UiSelect
                   fullWidth
+                  searchable={mySeries.length > 4}
                   ariaLabel={isId ? "Pilih Seri" : "Select Series"}
+                  searchPlaceholder={isId ? "Cari seri…" : "Search series…"}
                   value={chapterSeriesId}
                   disabled={mySeries.length === 0}
                   onChange={(v) => setChapterSeriesId(v)}

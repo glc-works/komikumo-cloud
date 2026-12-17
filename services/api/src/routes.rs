@@ -166,6 +166,7 @@ pub struct AppState {
 pub struct ListWorksQuery {
     pub q: Option<String>,
     pub tag: Option<String>,
+    pub subtag: Option<String>,
     pub status: Option<String>,
     pub format: Option<String>,
     pub year: Option<i16>,
@@ -190,12 +191,14 @@ pub struct ListUserLibraryQuery {
 
 #[derive(Debug, Deserialize)]
 pub struct ListGenresQuery {
+    pub parent: Option<String>,
     pub limit: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct ListRankingsQuery {
     pub genre: Option<String>,
+    pub subgenre: Option<String>,
     pub format: Option<String>,
     pub limit: Option<usize>,
 }
@@ -334,7 +337,7 @@ async fn list_genres(
     }
     let genres = state
         .store
-        .list_genres(q.limit.unwrap_or(24))
+        .list_genres(q.parent.as_deref(), q.limit.unwrap_or(36))
         .await
         .map_err(|err| {
             tracing::error!(error = %err, "list_genres failed");
@@ -360,7 +363,12 @@ async fn list_rankings(
     let clean_genre = q
         .genre
         .as_deref()
-        .map(|s| s.trim().to_ascii_lowercase())
+        .map(crate::store::normalize_tag_key)
+        .filter(|s| !s.is_empty());
+    let clean_subgenre = q
+        .subgenre
+        .as_deref()
+        .map(crate::store::normalize_tag_key)
         .filter(|s| !s.is_empty());
     let clean_format = q
         .format
@@ -373,6 +381,7 @@ async fn list_rankings(
         .store
         .list_rankings(
             clean_genre.as_deref(),
+            clean_subgenre.as_deref(),
             clean_format.as_deref(),
             limit,
             viewer_sub,
@@ -392,6 +401,7 @@ async fn list_rankings(
         [(header::CACHE_CONTROL, cache_ctrl)],
         Json(RankingsResponse {
             genre: clean_genre,
+            subgenre: clean_subgenre,
             format: clean_format,
             rankings,
         }),
@@ -542,6 +552,7 @@ async fn list_works(
     let filter = crate::store::ListWorksFilter {
         query: capped_q.as_deref(),
         tag: query.tag.as_deref(),
+        subtag: query.subtag.as_deref(),
         status: query.status.as_deref(),
         format: query.format.as_deref(),
         year: query.year,
@@ -3818,6 +3829,7 @@ mod tests {
 
         // /v1/rankings?genre=action&format=manhwa returns Shadow Hunter #1 and Murim Blade #2
         let rank_res = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .uri("/v1/rankings?genre=action&format=manhwa&limit=10")
@@ -3838,5 +3850,65 @@ mod tests {
         assert_eq!(rankings.rankings[0].reader_count, 1);
         assert_eq!(rankings.rankings[1].rank, 2);
         assert_eq!(rankings.rankings[1].work.canonical_title, "Murim Blade");
+
+        // /v1/genres?parent=action returns co-occurring sub-genres (murim, fantasy) excluding action itself
+        let sub_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/genres?parent=action&limit=10")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sub_res.status(), StatusCode::OK);
+        let sub_list: GenreListResponse =
+            serde_json::from_slice(&sub_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert!(sub_list.genres.iter().all(|g| g.tag != "action"));
+        assert!(sub_list.genres.iter().any(|g| g.tag == "murim"));
+
+        // /v1/works?tag=action&subtag=murim returns only Murim Blade
+        let sub_works_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/works?tag=action&subtag=murim")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sub_works_res.status(), StatusCode::OK);
+        let sub_works: WorkListResponse = serde_json::from_slice(
+            &sub_works_res
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes(),
+        )
+        .unwrap();
+        assert_eq!(sub_works.works.len(), 1);
+        assert_eq!(sub_works.works[0].canonical_title, "Murim Blade");
+
+        // /v1/rankings?genre=action&subgenre=murim returns Murim Blade #1
+        let sub_rank_res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/rankings?genre=action&subgenre=murim&limit=10")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sub_rank_res.status(), StatusCode::OK);
+        let sub_rank: RankingsResponse =
+            serde_json::from_slice(&sub_rank_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(sub_rank.subgenre.as_deref(), Some("murim"));
+        assert_eq!(sub_rank.rankings.len(), 1);
+        assert_eq!(sub_rank.rankings[0].work.canonical_title, "Murim Blade");
     }
 }

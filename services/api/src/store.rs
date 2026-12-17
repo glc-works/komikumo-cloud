@@ -559,6 +559,7 @@ impl CatalogStore {
 pub struct ListWorksFilter<'a> {
     pub query: Option<&'a str>,
     pub tag: Option<&'a str>,
+    pub subtag: Option<&'a str>,
     pub status: Option<&'a str>,
     pub format: Option<&'a str>,
     pub year: Option<i16>,
@@ -567,6 +568,19 @@ pub struct ListWorksFilter<'a> {
     pub sort: Option<&'a str>,
     pub limit: usize,
     pub offset: usize,
+}
+
+pub(crate) fn normalize_tag_key(raw: &str) -> String {
+    raw.trim()
+        .to_ascii_lowercase()
+        .replace(['-', '_'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn work_has_tag(tags: &[String], norm_key: &str) -> bool {
+    tags.iter().any(|t| normalize_tag_key(t) == norm_key)
 }
 
 fn matches_format_tags(tags: &[String], format: &str) -> bool {
@@ -615,9 +629,10 @@ impl CatalogStore {
     ) -> Vec<WorkSummary> {
         let guard = self.works.read().expect("catalog lock");
         let norm_q = filter.query.map(normalize_text).filter(|q| !q.is_empty());
-        let norm_tag = filter
-            .tag
-            .map(|t| t.trim().to_ascii_lowercase())
+        let norm_tag = filter.tag.map(normalize_tag_key).filter(|t| !t.is_empty());
+        let norm_subtag = filter
+            .subtag
+            .map(normalize_tag_key)
             .filter(|t| !t.is_empty());
         let norm_status = filter.status.and_then(|s| sanitize_status(Some(s)));
         let norm_format = filter
@@ -640,8 +655,12 @@ impl CatalogStore {
                     }
                 }
                 if let Some(tg) = norm_tag.as_deref() {
-                    let has_tag = w.tags.iter().any(|t| t.eq_ignore_ascii_case(tg));
-                    if !has_tag {
+                    if !work_has_tag(&w.tags, tg) {
+                        return None;
+                    }
+                }
+                if let Some(stg) = norm_subtag.as_deref() {
+                    if !work_has_tag(&w.tags, stg) {
                         return None;
                     }
                 }
@@ -1634,14 +1653,23 @@ impl CatalogStore {
             .is_some()
     }
 
-    pub fn list_genres(&self, limit: usize) -> Vec<GenreCount> {
+    pub fn list_genres(&self, parent: Option<&str>, limit: usize) -> Vec<GenreCount> {
         let works = self.works.read().expect("catalog lock");
+        let norm_parent = parent.map(normalize_tag_key).filter(|p| !p.is_empty());
         let mut counts: HashMap<String, usize> = HashMap::new();
         for w in works.values() {
+            if let Some(p) = norm_parent.as_deref() {
+                if !work_has_tag(&w.tags, p) {
+                    continue;
+                }
+            }
             let mut seen = HashSet::new();
             for t in &w.tags {
-                let norm = t.trim().to_ascii_lowercase();
+                let norm = normalize_tag_key(t);
                 if norm.is_empty() || is_format_meta_tag(&norm) {
+                    continue;
+                }
+                if norm_parent.as_deref() == Some(norm.as_str()) {
                     continue;
                 }
                 if seen.insert(norm.clone()) {
@@ -1661,6 +1689,7 @@ impl CatalogStore {
     pub fn list_rankings(
         &self,
         genre: Option<&str>,
+        subgenre: Option<&str>,
         format: Option<&str>,
         limit: usize,
         viewer_sub: Option<&str>,
@@ -1668,9 +1697,8 @@ impl CatalogStore {
         let works = self.works.read().expect("catalog lock");
         let lists = self.reading_lists.read().expect("reading list lock");
 
-        let norm_genre = genre
-            .map(|g| g.trim().to_ascii_lowercase())
-            .filter(|g| !g.is_empty());
+        let norm_genre = genre.map(normalize_tag_key).filter(|g| !g.is_empty());
+        let norm_subgenre = subgenre.map(normalize_tag_key).filter(|g| !g.is_empty());
         let norm_format = format
             .map(|f| f.trim().to_ascii_lowercase())
             .filter(|f| matches!(f.as_str(), "manga" | "manhwa" | "manhua"));
@@ -1688,7 +1716,12 @@ impl CatalogStore {
             .values()
             .filter_map(|w| {
                 if let Some(g) = norm_genre.as_deref() {
-                    if !w.tags.iter().any(|t| t.trim().eq_ignore_ascii_case(g)) {
+                    if !work_has_tag(&w.tags, g) {
+                        return None;
+                    }
+                }
+                if let Some(sg) = norm_subgenre.as_deref() {
+                    if !work_has_tag(&w.tags, sg) {
                         return None;
                     }
                 }
@@ -2054,23 +2087,31 @@ impl CatalogBackend {
         }
     }
 
-    pub async fn list_genres(&self, limit: usize) -> Result<Vec<GenreCount>, sqlx::Error> {
+    pub async fn list_genres(
+        &self,
+        parent: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<GenreCount>, sqlx::Error> {
         match self {
-            Self::Memory(s) => Ok(s.list_genres(limit)),
-            Self::Postgres(pg) => pg.list_genres(limit).await,
+            Self::Memory(s) => Ok(s.list_genres(parent, limit)),
+            Self::Postgres(pg) => pg.list_genres(parent, limit).await,
         }
     }
 
     pub async fn list_rankings(
         &self,
         genre: Option<&str>,
+        subgenre: Option<&str>,
         format: Option<&str>,
         limit: usize,
         viewer_sub: Option<&str>,
     ) -> Result<Vec<RankedWorkEntry>, sqlx::Error> {
         match self {
-            Self::Memory(s) => Ok(s.list_rankings(genre, format, limit, viewer_sub)),
-            Self::Postgres(pg) => pg.list_rankings(genre, format, limit, viewer_sub).await,
+            Self::Memory(s) => Ok(s.list_rankings(genre, subgenre, format, limit, viewer_sub)),
+            Self::Postgres(pg) => {
+                pg.list_rankings(genre, subgenre, format, limit, viewer_sub)
+                    .await
+            }
         }
     }
 }

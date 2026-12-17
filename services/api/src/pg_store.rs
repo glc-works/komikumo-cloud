@@ -13,12 +13,12 @@ use crate::models::{
 };
 use crate::normalize::normalize_text;
 use crate::store::{
-    is_format_meta_tag, is_self_hosted_cover_url, sanitize_alias_record, sanitize_author,
-    sanitize_chapter_number, sanitize_chapter_title, sanitize_cover_url, sanitize_official_link,
-    sanitize_published_at, sanitize_reading_status, sanitize_release_year, sanitize_source_signal,
-    sanitize_status, sanitize_synopsis, sanitize_tags, sanitize_tracker_listing,
-    should_upgrade_cover, DeleteCommentOutcome, AUTO_HIDE_REPORT_THRESHOLD, MAX_CHAPTER_SYNC_BATCH,
-    MAX_COMMENT_CHARS,
+    is_format_meta_tag, is_self_hosted_cover_url, normalize_tag_key, sanitize_alias_record,
+    sanitize_author, sanitize_chapter_number, sanitize_chapter_title, sanitize_cover_url,
+    sanitize_official_link, sanitize_published_at, sanitize_reading_status, sanitize_release_year,
+    sanitize_source_signal, sanitize_status, sanitize_synopsis, sanitize_tags,
+    sanitize_tracker_listing, should_upgrade_cover, DeleteCommentOutcome,
+    AUTO_HIDE_REPORT_THRESHOLD, MAX_CHAPTER_SYNC_BATCH, MAX_COMMENT_CHARS,
 };
 
 const MIGRATION_0001: &str = include_str!("../migrations/0001_initial_catalog_social.sql");
@@ -255,9 +255,10 @@ impl PgCatalogStore {
         viewer_sub: Option<&str>,
     ) -> Result<Vec<WorkSummary>, sqlx::Error> {
         let norm_q = filter.query.map(normalize_text).filter(|q| !q.is_empty());
-        let norm_tag = filter
-            .tag
-            .map(|t| t.trim().to_ascii_lowercase())
+        let norm_tag = filter.tag.map(normalize_tag_key).filter(|t| !t.is_empty());
+        let norm_subtag = filter
+            .subtag
+            .map(normalize_tag_key)
             .filter(|t| !t.is_empty());
         let norm_status = filter.status.and_then(|s| sanitize_status(Some(s)));
         let norm_format = filter
@@ -339,14 +340,17 @@ impl PgCatalogStore {
                 )
                   AND ($3::TEXT IS NULL OR w.status = $3)
                   AND ($4::TEXT IS NULL OR EXISTS (
-                      SELECT 1 FROM unnest(w.canonical_tags) AS t WHERE lower(t) = $4
+                      SELECT 1 FROM unnest(w.canonical_tags) AS t WHERE replace(replace(lower(trim(t)), '-', ' '), '_', ' ') = $4
                   ))
-                  AND ($5::SMALLINT IS NULL OR w.release_year >= $5)
-                  AND ($6::SMALLINT IS NULL OR w.release_year <= $6)
+                  AND ($5::TEXT IS NULL OR EXISTS (
+                      SELECT 1 FROM unnest(w.canonical_tags) AS t WHERE replace(replace(lower(trim(t)), '-', ' '), '_', ' ') = $5
+                  ))
+                  AND ($6::SMALLINT IS NULL OR w.release_year >= $6)
+                  AND ($7::SMALLINT IS NULL OR w.release_year <= $7)
                   {format_clause}
                 GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id
                 ORDER BY similarity(w.normalized_title, $1) DESC, {order_clause}
-                LIMIT $7 OFFSET $8
+                LIMIT $8 OFFSET $9
                 "#,
             )
         } else {
@@ -384,14 +388,17 @@ impl PgCatalogStore {
                 LEFT JOIN work_ratings r ON r.work_id = w.work_id
                 WHERE ($2::TEXT IS NULL OR w.status = $2)
                   AND ($3::TEXT IS NULL OR EXISTS (
-                      SELECT 1 FROM unnest(w.canonical_tags) AS t WHERE lower(t) = $3
+                      SELECT 1 FROM unnest(w.canonical_tags) AS t WHERE replace(replace(lower(trim(t)), '-', ' '), '_', ' ') = $3
                   ))
-                  AND ($4::SMALLINT IS NULL OR w.release_year >= $4)
-                  AND ($5::SMALLINT IS NULL OR w.release_year <= $5)
+                  AND ($4::TEXT IS NULL OR EXISTS (
+                      SELECT 1 FROM unnest(w.canonical_tags) AS t WHERE replace(replace(lower(trim(t)), '-', ' '), '_', ' ') = $4
+                  ))
+                  AND ($5::SMALLINT IS NULL OR w.release_year >= $5)
+                  AND ($6::SMALLINT IS NULL OR w.release_year <= $6)
                   {format_clause}
                 GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id
                 ORDER BY {order_clause}
-                LIMIT $6 OFFSET $7
+                LIMIT $7 OFFSET $8
                 "#,
             )
         };
@@ -402,6 +409,7 @@ impl PgCatalogStore {
                 .bind(viewer_sub)
                 .bind(norm_status.as_deref())
                 .bind(norm_tag.as_deref())
+                .bind(norm_subtag.as_deref())
                 .bind(eff_year_min)
                 .bind(eff_year_max)
                 .bind(limit_i64)
@@ -413,6 +421,7 @@ impl PgCatalogStore {
                 .bind(viewer_sub)
                 .bind(norm_status.as_deref())
                 .bind(norm_tag.as_deref())
+                .bind(norm_subtag.as_deref())
                 .bind(eff_year_min)
                 .bind(eff_year_max)
                 .bind(limit_i64)
@@ -2029,23 +2038,42 @@ impl PgCatalogStore {
         Ok(res.rows_affected() > 0)
     }
 
-    pub async fn list_genres(&self, limit: usize) -> Result<Vec<GenreCount>, sqlx::Error> {
+    pub async fn list_genres(
+        &self,
+        parent: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<GenreCount>, sqlx::Error> {
+        let norm_parent = parent.map(normalize_tag_key).filter(|p| !p.is_empty());
         let rows: Vec<(String, i64)> = sqlx::query_as(
             r#"
-            SELECT lower(trim(t)) AS tag, COUNT(DISTINCT w.work_id)::bigint AS cnt
+            SELECT
+                replace(replace(lower(trim(t)), '-', ' '), '_', ' ') AS tag,
+                COUNT(DISTINCT w.work_id)::bigint AS cnt
             FROM canonical_works w, unnest(w.canonical_tags) AS t
             WHERE trim(t) <> ''
-            GROUP BY lower(trim(t))
+              AND (
+                  $1::TEXT IS NULL
+                  OR EXISTS (
+                      SELECT 1 FROM unnest(w.canonical_tags) AS pt
+                      WHERE replace(replace(lower(trim(pt)), '-', ' '), '_', ' ') = $1
+                  )
+              )
+            GROUP BY replace(replace(lower(trim(t)), '-', ' '), '_', ' ')
             ORDER BY cnt DESC, tag ASC
             LIMIT 80
             "#,
         )
+        .bind(norm_parent.as_deref())
         .fetch_all(&self.pool)
         .await?;
 
         let mut out: Vec<GenreCount> = rows
             .into_iter()
-            .filter(|(tag, _)| !is_format_meta_tag(tag))
+            .filter(|(tag, _)| {
+                !tag.is_empty()
+                    && !is_format_meta_tag(tag)
+                    && norm_parent.as_deref() != Some(tag.as_str())
+            })
             .map(|(tag, cnt)| GenreCount {
                 tag,
                 count: cnt.max(0) as usize,
@@ -2058,13 +2086,13 @@ impl PgCatalogStore {
     pub async fn list_rankings(
         &self,
         genre: Option<&str>,
+        subgenre: Option<&str>,
         format: Option<&str>,
         limit: usize,
         viewer_sub: Option<&str>,
     ) -> Result<Vec<RankedWorkEntry>, sqlx::Error> {
-        let norm_genre = genre
-            .map(|g| g.trim().to_ascii_lowercase())
-            .filter(|g| !g.is_empty());
+        let norm_genre = genre.map(normalize_tag_key).filter(|g| !g.is_empty());
+        let norm_subgenre = subgenre.map(normalize_tag_key).filter(|g| !g.is_empty());
         let norm_format = format
             .map(|f| f.trim().to_ascii_lowercase())
             .filter(|f| matches!(f.as_str(), "manga" | "manhwa" | "manhua"));
@@ -2120,18 +2148,22 @@ impl PgCatalogStore {
             FROM canonical_works w
             LEFT JOIN work_ratings r ON r.work_id = w.work_id
             WHERE ($2::TEXT IS NULL OR EXISTS (
-                SELECT 1 FROM unnest(w.canonical_tags) AS t WHERE lower(t) = $2
+                SELECT 1 FROM unnest(w.canonical_tags) AS t WHERE replace(replace(lower(trim(t)), '-', ' '), '_', ' ') = $2
+            ))
+              AND ($3::TEXT IS NULL OR EXISTS (
+                SELECT 1 FROM unnest(w.canonical_tags) AS t WHERE replace(replace(lower(trim(t)), '-', ' '), '_', ' ') = $3
             ))
               {format_clause}
             GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id
             ORDER BY rank_score DESC, average_rating DESC, chapter_count DESC, w.work_id ASC
-            LIMIT $3
+            LIMIT $4
             "#,
         );
 
         let rows = sqlx::query(&sql)
             .bind(viewer_sub)
             .bind(norm_genre.as_deref())
+            .bind(norm_subgenre.as_deref())
             .bind(limit_i64)
             .fetch_all(&self.pool)
             .await?;
@@ -2538,11 +2570,11 @@ mod pg_tests {
             .expect("list after delete");
         assert!(after_delete.is_empty());
 
-        let genres = store.list_genres(20).await.expect("list genres");
+        let genres = store.list_genres(None, 20).await.expect("list genres");
         assert!(genres.iter().any(|g| g.tag == "action" && g.count >= 1));
 
         let ranked = store
-            .list_rankings(Some("action"), None, 10, Some("user-sub-1"))
+            .list_rankings(Some("action"), None, None, 10, Some("user-sub-1"))
             .await
             .expect("list rankings");
         assert!(!ranked.is_empty());

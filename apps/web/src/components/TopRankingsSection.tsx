@@ -1,5 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { formatTagLabel } from "../lib/formatTag";
+import {
+  GENRE_SUBGENRES,
+  getSearchKeywordsForTag,
+  normalizeTagKey,
+  resolveSubGenres,
+} from "../lib/genreTaxonomy";
 import type { Lang } from "../lib/i18n";
 import type { WorkSummary } from "./CommunityDetail";
 import { UiSelect } from "./UiSelect";
@@ -42,7 +48,11 @@ interface TopRankingsSectionProps {
   selectedWorkId: string | null;
   renderStatusDot: (workId: string) => React.ReactNode;
   onSelectWork: (work: WorkSummary) => void;
-  onBrowseGenre: (tag: string, format: "" | "manga" | "manhwa" | "manhua") => void;
+  onBrowseGenre: (
+    tag: string,
+    subTag: string,
+    format: "" | "manga" | "manhwa" | "manhua",
+  ) => void;
   labels: {
     formatAll: string;
     formatManga: string;
@@ -81,20 +91,101 @@ export function TopRankingsSection({
 }: TopRankingsSectionProps) {
   const isId = lang === "id";
   const [activeGenre, setActiveGenre] = useState<string>("");
+  const [activeSubGenre, setActiveSubGenre] = useState<string>("");
   const [activeFormat, setActiveFormat] = useState<"" | "manga" | "manhwa" | "manhua">("");
+  const [liveSubTags, setLiveSubTags] = useState<GenreCount[]>([]);
   const [entries, setEntries] = useState<RankedWorkEntry[]>([]);
   const [loading, setLoading] = useState(false);
-  const cacheRef = useRef<Map<string, RankedWorkEntry[]>>(new Map());
 
-  const visibleGenres = useMemo(() => genres.slice(0, 10), [genres]);
+  const cacheRef = useRef<Map<string, RankedWorkEntry[]>>(new Map());
+  const subGenreCacheRef = useRef<Map<string, GenreCount[]>>(new Map());
+
+  // Merge live catalog genres with curated parent genres so users can always jump to Sports, Romance, etc.
+  const allGenreOptions = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const g of genres) {
+      const k = normalizeTagKey(g.tag);
+      if (k) map.set(k, (map.get(k) || 0) + g.count);
+    }
+    for (const parent of Object.keys(GENRE_SUBGENRES)) {
+      if (!map.has(parent)) map.set(parent, 0);
+    }
+    return Array.from(map.entries())
+      .map(([tag, count]) => ({ tag, count }))
+      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+  }, [genres]);
+
+  const visibleGenres = useMemo(() => {
+    const top = genres.slice(0, 10);
+    if (activeGenre && !top.some((g) => normalizeTagKey(g.tag) === normalizeTagKey(activeGenre))) {
+      const found = allGenreOptions.find(
+        (g) => normalizeTagKey(g.tag) === normalizeTagKey(activeGenre),
+      );
+      if (found) return [...top.slice(0, 9), found];
+    }
+    return top;
+  }, [genres, activeGenre, allGenreOptions]);
+
+  // Load live co-occurring sub-genres when a parent genre is active
+  useEffect(() => {
+    setActiveSubGenre("");
+    if (!activeGenre) {
+      setLiveSubTags([]);
+      return;
+    }
+    if (apiOffline) {
+      const counts = new Map<string, number>();
+      const parentKey = normalizeTagKey(activeGenre);
+      for (const w of fallbackWorks) {
+        const keys = (w.tags || []).map(normalizeTagKey);
+        if (!keys.includes(parentKey)) continue;
+        for (const k of keys) {
+          if (k && k !== parentKey && !META_TAGS.has(k)) {
+            counts.set(k, (counts.get(k) || 0) + 1);
+          }
+        }
+      }
+      setLiveSubTags(Array.from(counts.entries()).map(([tag, count]) => ({ tag, count })));
+      return;
+    }
+
+    const cached = subGenreCacheRef.current.get(activeGenre);
+    if (cached) {
+      setLiveSubTags(cached);
+      return;
+    }
+
+    const controller = new AbortController();
+    fetch(`${apiBase}/v1/genres?parent=${encodeURIComponent(activeGenre)}&limit=20`, {
+      signal: controller.signal,
+    })
+      .then((r) => (r.ok ? r.json() : { genres: [] }))
+      .then((d: { genres?: GenreCount[] }) => {
+        const list = Array.isArray(d.genres) ? d.genres : [];
+        subGenreCacheRef.current.set(activeGenre, list);
+        setLiveSubTags(list);
+      })
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setLiveSubTags([]);
+      });
+    return () => controller.abort();
+  }, [activeGenre, apiBase, apiOffline, fallbackWorks]);
+
+  const subGenres = useMemo(
+    () => resolveSubGenres(activeGenre, liveSubTags),
+    [activeGenre, liveSubTags],
+  );
 
   useEffect(() => {
     if (apiOffline) {
+      const gKey = normalizeTagKey(activeGenre);
+      const sgKey = normalizeTagKey(activeSubGenre);
       const local = fallbackWorks
         .filter((w) => {
-          if (activeGenre && !(w.tags || []).some((t) => t.toLowerCase() === activeGenre)) {
-            return false;
-          }
+          const keys = (w.tags || []).map(normalizeTagKey);
+          if (gKey && !keys.includes(gKey)) return false;
+          if (sgKey && !keys.includes(sgKey)) return false;
           return matchesFormatClient(w.tags, activeFormat);
         })
         .slice(0, 10)
@@ -103,7 +194,7 @@ export function TopRankingsSection({
       return;
     }
 
-    const cacheKey = `${activeGenre}|${activeFormat}`;
+    const cacheKey = `${activeGenre}|${activeSubGenre}|${activeFormat}`;
     const cached = cacheRef.current.get(cacheKey);
     if (cached) {
       setEntries(cached);
@@ -115,6 +206,7 @@ export function TopRankingsSection({
     const params = new URLSearchParams();
     params.set("limit", "10");
     if (activeGenre) params.set("genre", activeGenre);
+    if (activeSubGenre) params.set("subgenre", activeSubGenre);
     if (activeFormat) params.set("format", activeFormat);
 
     fetch(`${apiBase}/v1/rankings?${params.toString()}`, {
@@ -134,14 +226,16 @@ export function TopRankingsSection({
       .finally(() => setLoading(false));
 
     return () => controller.abort();
-  }, [activeGenre, activeFormat, apiBase, authHeaders, apiOffline, fallbackWorks]);
+  }, [activeGenre, activeSubGenre, activeFormat, apiBase, authHeaders, apiOffline, fallbackWorks]);
 
   if (!loading && entries.length === 0 && !activeGenre && !activeFormat) {
     return null;
   }
 
   const heading = activeGenre
-    ? `Top 10 ${formatTagLabel(activeGenre)}`
+    ? activeSubGenre
+      ? `Top 10 ${formatTagLabel(activeGenre)} · ${formatTagLabel(activeSubGenre)}`
+      : `Top 10 ${formatTagLabel(activeGenre)}`
     : isId
       ? "Top 10 Katalog"
       : "Top 10 Catalog";
@@ -159,6 +253,26 @@ export function TopRankingsSection({
         <div className="rankings-head-actions">
           <UiSelect
             size="sm"
+            searchable
+            ariaLabel={isId ? "Pilih genre peringkat" : "Pick ranking genre"}
+            searchPlaceholder={isId ? "Cari genre (mis. Sports)…" : "Search genre (e.g. Sports)…"}
+            emptyText={isId ? "Genre tidak ditemukan." : "No matching genre."}
+            value={activeGenre}
+            active={Boolean(activeGenre)}
+            onChange={(v) => setActiveGenre(v)}
+            options={[
+              { value: "", label: isId ? "Semua Genre" : "All Genres" },
+              ...allGenreOptions.map((g) => ({
+                value: g.tag,
+                label: formatTagLabel(g.tag),
+                meta: g.count > 0 ? String(g.count) : undefined,
+                keywords: getSearchKeywordsForTag(g.tag),
+              })),
+            ]}
+          />
+
+          <UiSelect
+            size="sm"
             ariaLabel={labels.formatAll}
             value={activeFormat}
             active={Boolean(activeFormat)}
@@ -170,11 +284,12 @@ export function TopRankingsSection({
               { value: "manhua", label: labels.formatManhua },
             ]}
           />
-          {(activeGenre || activeFormat) && (
+
+          {(activeGenre || activeSubGenre || activeFormat) && (
             <button
               type="button"
               className="shelf-more-btn"
-              onClick={() => onBrowseGenre(activeGenre, activeFormat)}
+              onClick={() => onBrowseGenre(activeGenre, activeSubGenre, activeFormat)}
             >
               {isId ? "Lihat semua →" : "See all →"}
             </button>
@@ -193,19 +308,54 @@ export function TopRankingsSection({
           >
             {isId ? "Semua" : "All"}
           </button>
-          {visibleGenres.map((g) => (
-            <button
-              key={g.tag}
-              type="button"
-              role="tab"
-              aria-selected={activeGenre === g.tag}
-              className={activeGenre === g.tag ? "chip active" : "chip"}
-              onClick={() => setActiveGenre((prev) => (prev === g.tag ? "" : g.tag))}
-            >
-              {formatTagLabel(g.tag)}
-              <span className="chip-count">{g.count}</span>
-            </button>
-          ))}
+          {visibleGenres.map((g) => {
+            const key = normalizeTagKey(g.tag);
+            const selected = normalizeTagKey(activeGenre) === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                className={selected ? "chip active" : "chip"}
+                onClick={() => setActiveGenre((prev) => (normalizeTagKey(prev) === key ? "" : key))}
+              >
+                {formatTagLabel(key)}
+                {g.count > 0 && <span className="chip-count">{g.count}</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {activeGenre && subGenres.length > 0 && (
+        <div className="rankings-subgenre-rail" role="group" aria-label="Sub-genre filter">
+          <span className="rankings-subgenre-label">
+            {isId ? "Sub-genre:" : "Sub-genre:"}
+          </span>
+          <button
+            type="button"
+            className={activeSubGenre === "" ? "subchip active" : "subchip"}
+            onClick={() => setActiveSubGenre("")}
+          >
+            {isId ? "Semua" : "All"}
+          </button>
+          {subGenres.slice(0, 12).map((sg) => {
+            const selected = normalizeTagKey(activeSubGenre) === sg.tag;
+            return (
+              <button
+                key={sg.tag}
+                type="button"
+                className={selected ? "subchip active" : "subchip"}
+                onClick={() =>
+                  setActiveSubGenre((prev) => (normalizeTagKey(prev) === sg.tag ? "" : sg.tag))
+                }
+              >
+                {formatTagLabel(sg.tag)}
+                {sg.count > 0 && <span className="chip-count">{sg.count}</span>}
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -217,8 +367,8 @@ export function TopRankingsSection({
                 ? "Memuat peringkat…"
                 : "Loading rankings…"
               : isId
-                ? "Belum ada judul untuk kombinasi genre & format ini."
-                : "No titles match this genre and format yet."}
+                ? "Belum ada judul untuk kombinasi genre & sub-genre ini."
+                : "No titles match this genre and sub-genre yet."}
           </p>
         </div>
       ) : (

@@ -33,6 +33,12 @@ import { UiSelect } from "./components/UiSelect";
 import { WorkCover } from "./components/WorkCover";
 import { CommandPalette } from "./components/CommandPalette";
 import { formatTagLabel } from "./lib/formatTag";
+import {
+  GENRE_SUBGENRES,
+  getSearchKeywordsForTag,
+  normalizeTagKey,
+  resolveSubGenres,
+} from "./lib/genreTaxonomy";
 import { parseRoute, routeToPath, type PageRoute } from "./lib/routing";
 import {
   FALLBACK_STABLE_FEED,
@@ -113,10 +119,12 @@ export function App() {
   const [formatFilter, setFormatFilter] = useState<"" | "manga" | "manhwa" | "manhua">("");
   const [yearEra, setYearEra] = useState<"" | "2020s" | "2010s" | "classic">("");
   const [tagFilter, setTagFilter] = useState<string>("");
+  const [subTagFilter, setSubTagFilter] = useState<string>("");
   const [works, setWorks] = useState<WorkSummary[]>([]);
   const [trendingShelf, setTrendingShelf] = useState<WorkSummary[]>([]);
   const [updatedShelf, setUpdatedShelf] = useState<WorkSummary[]>([]);
   const [genres, setGenres] = useState<GenreCount[]>([]);
+  const [liveSubGenres, setLiveSubGenres] = useState<GenreCount[]>([]);
   const [hoveredCard, setHoveredCard] = useState<{ key: string; side: "left" | "right" } | null>(null);
   const [selected, setSelected] = useState<WorkSummary | null>(null);
   const [reviews, setReviews] = useState<ReviewRecord[]>([]);
@@ -303,6 +311,7 @@ export function App() {
       format?: "" | "manga" | "manhwa" | "manhua";
       year?: "" | "2020s" | "2010s" | "classic";
       tag?: string;
+      subtag?: string;
       sort?: "trending" | "rating" | "comments" | "updated";
     },
   ) => {
@@ -310,6 +319,7 @@ export function App() {
     const activeFormat = opts?.format ?? formatFilter;
     const activeYear = opts?.year ?? yearEra;
     const activeTag = opts?.tag ?? tagFilter;
+    const activeSubTag = opts?.subtag ?? subTagFilter;
     const activeSort = opts?.sort ?? sortBy;
     const params = new URLSearchParams();
     params.set("limit", String(WORKS_PAGE_SIZE));
@@ -319,6 +329,7 @@ export function App() {
     if (activeFormat) params.set("format", activeFormat);
     appendYearEraParams(params, activeYear);
     if (activeTag) params.set("tag", activeTag);
+    if (activeSubTag) params.set("subtag", activeSubTag);
     if (activeSort) params.set("sort", activeSort);
     const url = `${API_BASE}/v1/works?${params.toString()}`;
     return fetch(url, { headers: authHeaders, signal })
@@ -348,6 +359,7 @@ export function App() {
       if (formatFilter) params.set("format", formatFilter);
       appendYearEraParams(params, yearEra);
       if (tagFilter) params.set("tag", tagFilter);
+      if (subTagFilter) params.set("subtag", subTagFilter);
       if (sortBy) params.set("sort", sortBy);
       const resp = await fetch(`${API_BASE}/v1/works?${params.toString()}`, {
         headers: authHeaders,
@@ -381,7 +393,7 @@ export function App() {
       .then((r) => (r.ok ? r.json() : { works: [] }))
       .then((d: { works: WorkSummary[] }) => setUpdatedShelf(Array.isArray(d.works) ? d.works : []))
       .catch(() => setUpdatedShelf([]));
-    fetch(`${API_BASE}/v1/genres?limit=24`, { signal: controller.signal })
+    fetch(`${API_BASE}/v1/genres?limit=40`, { signal: controller.signal })
       .then((r) => (r.ok ? r.json() : { genres: [] }))
       .then((d: { genres?: GenreCount[] }) => setGenres(Array.isArray(d.genres) ? d.genres : []))
       .catch(() => setGenres([]));
@@ -395,22 +407,70 @@ export function App() {
   }, [trendingShelf, updatedShelf]);
 
   const effectiveGenres = useMemo<GenreCount[]>(() => {
-    if (genres.length > 0) return genres;
-    const source = works.length > 0 ? works : SHOWCASE_WORKS;
     const counts = new Map<string, number>();
-    const skip = new Set(["manga", "manhwa", "manhua", "webtoon", "webtoons", "korean", "chinese"]);
-    for (const w of source) {
-      for (const t of w.tags || []) {
-        const k = t.trim().toLowerCase();
-        if (!k || skip.has(k)) continue;
-        counts.set(k, (counts.get(k) || 0) + 1);
+    if (genres.length > 0) {
+      for (const g of genres) {
+        const k = normalizeTagKey(g.tag);
+        if (k) counts.set(k, (counts.get(k) || 0) + g.count);
+      }
+    } else {
+      const source = works.length > 0 ? works : SHOWCASE_WORKS;
+      const skip = new Set(["manga", "manhwa", "manhua", "webtoon", "webtoons", "korean", "chinese"]);
+      for (const w of source) {
+        for (const t of w.tags || []) {
+          const k = normalizeTagKey(t);
+          if (!k || skip.has(k)) continue;
+          counts.set(k, (counts.get(k) || 0) + 1);
+        }
       }
     }
     return Array.from(counts.entries())
       .map(([tag, count]) => ({ tag, count }))
-      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
-      .slice(0, 20);
+      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
   }, [genres, works]);
+
+  const searchableGenreOptions = useMemo<GenreCount[]>(() => {
+    const map = new Map<string, number>();
+    for (const g of effectiveGenres) {
+      map.set(g.tag, g.count);
+    }
+    for (const parent of Object.keys(GENRE_SUBGENRES)) {
+      if (!map.has(parent)) map.set(parent, 0);
+    }
+    return Array.from(map.entries())
+      .map(([tag, count]) => ({ tag, count }))
+      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+  }, [effectiveGenres]);
+
+  useEffect(() => {
+    if (!tagFilter) {
+      setLiveSubGenres([]);
+      setSubTagFilter("");
+      return;
+    }
+    if (apiOffline) {
+      setLiveSubGenres([]);
+      return;
+    }
+    const controller = new AbortController();
+    fetch(`${API_BASE}/v1/genres?parent=${encodeURIComponent(tagFilter)}&limit=24`, {
+      signal: controller.signal,
+    })
+      .then((r) => (r.ok ? r.json() : { genres: [] }))
+      .then((d: { genres?: GenreCount[] }) =>
+        setLiveSubGenres(Array.isArray(d.genres) ? d.genres : []),
+      )
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setLiveSubGenres([]);
+      });
+    return () => controller.abort();
+  }, [tagFilter, apiOffline]);
+
+  const activeSubGenres = useMemo(
+    () => resolveSubGenres(tagFilter, liveSubGenres),
+    [tagFilter, liveSubGenres],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -421,21 +481,25 @@ export function App() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query, statusFilter, formatFilter, yearEra, tagFilter, sortBy, token]);
+  }, [query, statusFilter, formatFilter, yearEra, tagFilter, subTagFilter, sortBy, token]);
 
   const hasActiveFilters = Boolean(
-    query.trim() || statusFilter || formatFilter || yearEra || tagFilter,
+    query.trim() || statusFilter || formatFilter || yearEra || tagFilter || subTagFilter,
   );
   const showingShowcase = apiOffline || (works.length === 0 && !hasActiveFilters);
 
   const visibleWorks = useMemo<WorkSummary[]>(() => {
     if (!showingShowcase) return works;
     const q = query.trim().toLowerCase();
+    const tagKey = normalizeTagKey(tagFilter);
+    const subKey = normalizeTagKey(subTagFilter);
     return SHOWCASE_WORKS.filter((w) => {
       if (statusFilter && (w.status || "").toLowerCase() !== statusFilter) return false;
       if (!matchesFormatLocal(w.tags, formatFilter)) return false;
       if (!matchesYearEraLocal(w.releaseYear, yearEra)) return false;
-      if (tagFilter && !w.tags.some((tg) => tg.toLowerCase() === tagFilter.toLowerCase())) return false;
+      const wKeys = (w.tags || []).map(normalizeTagKey);
+      if (tagKey && !wKeys.includes(tagKey)) return false;
+      if (subKey && !wKeys.includes(subKey)) return false;
       if (!q) return true;
       return (
         w.canonicalTitle.toLowerCase().includes(q) ||
@@ -443,7 +507,7 @@ export function App() {
         w.tags.some((tag) => tag.toLowerCase().includes(q))
       );
     });
-  }, [showingShowcase, works, query, statusFilter, formatFilter, yearEra, tagFilter]);
+  }, [showingShowcase, works, query, statusFilter, formatFilter, yearEra, tagFilter, subTagFilter]);
 
   const sortedWorks = useMemo(() => {
     const copy = [...visibleWorks];
@@ -1091,19 +1155,54 @@ export function App() {
 
                 <div className="filter-select-group">
                   <UiSelect
+                    searchable
                     ariaLabel={lang === "id" ? "Semua Genre" : "All Genres"}
-                    value={tagFilter.toLowerCase()}
+                    searchPlaceholder={lang === "id" ? "Cari genre (mis. Sports)…" : "Search genre (e.g. Sports)…"}
+                    emptyText={lang === "id" ? "Genre tidak ditemukan." : "No matching genre."}
+                    value={normalizeTagKey(tagFilter)}
                     active={Boolean(tagFilter)}
-                    onChange={(v) => setTagFilter(v)}
+                    onChange={(v) => {
+                      setTagFilter(v);
+                      setSubTagFilter("");
+                    }}
                     options={[
                       { value: "", label: lang === "id" ? "Semua Genre" : "All Genres" },
-                      ...effectiveGenres.map((g) => ({
+                      ...searchableGenreOptions.map((g) => ({
                         value: g.tag,
                         label: formatTagLabel(g.tag),
-                        meta: String(g.count),
+                        meta: g.count > 0 ? String(g.count) : undefined,
+                        keywords: getSearchKeywordsForTag(g.tag),
                       })),
                     ]}
                   />
+
+                  {tagFilter && activeSubGenres.length > 0 && (
+                    <UiSelect
+                      searchable
+                      ariaLabel={lang === "id" ? "Semua Sub-Genre" : "All Sub-Genres"}
+                      searchPlaceholder={
+                        lang === "id"
+                          ? `Cari sub-genre ${formatTagLabel(tagFilter)}…`
+                          : `Search ${formatTagLabel(tagFilter)} sub-genre…`
+                      }
+                      emptyText={lang === "id" ? "Sub-genre tidak ditemukan." : "No matching sub-genre."}
+                      value={normalizeTagKey(subTagFilter)}
+                      active={Boolean(subTagFilter)}
+                      onChange={(v) => setSubTagFilter(v)}
+                      options={[
+                        {
+                          value: "",
+                          label: lang === "id" ? "Semua Sub-Genre" : "All Sub-Genres",
+                        },
+                        ...activeSubGenres.map((sg) => ({
+                          value: sg.tag,
+                          label: formatTagLabel(sg.tag),
+                          meta: sg.count > 0 ? String(sg.count) : undefined,
+                          keywords: getSearchKeywordsForTag(sg.tag),
+                        })),
+                      ]}
+                    />
+                  )}
 
                   <UiSelect
                     ariaLabel={t.formatAll}
@@ -1152,15 +1251,17 @@ export function App() {
                 <span className="filter-rail-divider" aria-hidden="true" />
                 {(effectiveGenres.length > 0
                   ? effectiveGenres.slice(0, 8).map((g) => g.tag)
-                  : ["action", "fantasy", "adventure", "romance", "comedy", "drama", "murim", "sci-fi"]
+                  : ["action", "fantasy", "adventure", "romance", "comedy", "drama", "murim", "sci fi"]
                 ).map((tg) => (
                   <button
                     key={`tg-${tg}`}
                     type="button"
-                    className={tagFilter.toLowerCase() === tg.toLowerCase() ? "chip active" : "chip"}
-                    onClick={() =>
-                      setTagFilter((prev) => (prev.toLowerCase() === tg.toLowerCase() ? "" : tg))
-                    }
+                    className={normalizeTagKey(tagFilter) === normalizeTagKey(tg) ? "chip active" : "chip"}
+                    onClick={() => {
+                      const next = normalizeTagKey(tagFilter) === normalizeTagKey(tg) ? "" : tg;
+                      setTagFilter(next);
+                      setSubTagFilter("");
+                    }}
                   >
                     {formatTagLabel(tg)}
                   </button>
@@ -1175,6 +1276,7 @@ export function App() {
                       setFormatFilter("");
                       setYearEra("");
                       setTagFilter("");
+                      setSubTagFilter("");
                     }}
                     aria-label="Reset filters"
                     title="Reset filters"
@@ -1317,8 +1419,9 @@ export function App() {
                     setChapterFilter("");
                     navigate("community", w.workId);
                   }}
-                  onBrowseGenre={(tag, fmt) => {
+                  onBrowseGenre={(tag, subTag, fmt) => {
                     if (tag) setTagFilter(tag);
+                    setSubTagFilter(subTag || "");
                     if (fmt) setFormatFilter(fmt);
                     document.getElementById("catalog-all-grid")?.scrollIntoView({ behavior: "smooth" });
                   }}
