@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Rating, RatingItem } from "@ui-sdk/react/rating";
-import { WorkCover } from "./WorkCover";
+import { resolveSafeCoverSrc, WorkCover } from "./WorkCover";
 
 export interface WorkSummary {
   workId: string;
@@ -73,6 +73,7 @@ export interface CommentRecord {
 
 interface CommunityDetailProps {
   selected: WorkSummary | null;
+  onClose: () => void;
   details?: WorkMetadataDetails | null;
   token: string;
   isPreviewMode: boolean;
@@ -100,6 +101,10 @@ interface CommunityDetailProps {
   labels: {
     worksHeading: string;
     emptyWorks: string;
+    tabOverview: string;
+    tabChapters: string;
+    tabDiscussions: string;
+    closeDetail: string;
     rateHeading: string;
     reviewPlaceholder: string;
     saveRating: string;
@@ -124,6 +129,7 @@ interface CommunityDetailProps {
     spoilerLabel: string;
     postComment: string;
     spoilerBtn: string;
+    statComments: string;
   };
 }
 
@@ -191,8 +197,11 @@ function defaultTrackerUrl(tracker: string, remoteId: string): string | null {
   }
 }
 
+type DetailTab = "overview" | "chapters" | "discussions";
+
 export function CommunityDetail({
   selected,
+  onClose,
   details,
   token,
   isPreviewMode,
@@ -221,6 +230,7 @@ export function CommunityDetail({
 }: CommunityDetailProps) {
   const readOnly = isPreviewMode || Boolean(selected?.isPreview);
 
+  const [activeTab, setActiveTab] = useState<DetailTab>("overview");
   const [chapterQuery, setChapterQuery] = useState("");
   const [chapterSort, setChapterSort] = useState<"desc" | "asc">("desc");
   const [showAllAliases, setShowAllAliases] = useState(false);
@@ -228,7 +238,22 @@ export function CommunityDetail({
   useEffect(() => {
     setChapterQuery("");
     setShowAllAliases(false);
+    setActiveTab("overview");
   }, [selected?.workId]);
+
+  useEffect(() => {
+    if (!selected) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") onClose();
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [selected, onClose]);
 
   const distinctAliases = useMemo(() => {
     if (!details || !selected || details.workId !== selected.workId) return [];
@@ -270,6 +295,8 @@ export function CommunityDetail({
     return list;
   }, [chapters, chapterQuery, chapterSort]);
 
+  if (!selected) return null;
+
   const handleSelectChapter = (chNum: number) => {
     const chStr = String(chNum);
     if (chapterFilter.trim() === chStr) {
@@ -277,50 +304,75 @@ export function CommunityDetail({
     } else {
       setChapterFilter(chStr);
       setCommentChapter(chStr);
+      setActiveTab("discussions");
     }
   };
 
-  const msyncSearchUrl = selected
-    ? `${webReaderUrl.replace(/\/+$/, "")}/?q=${encodeURIComponent(selected.canonicalTitle)}`
-    : webReaderUrl;
-  const totalIndexedChapters = Math.max(selected?.chapterCount ?? 0, chapters.length);
+  const msyncSearchUrl = `${webReaderUrl.replace(/\/+$/, "")}/?q=${encodeURIComponent(selected.canonicalTitle)}`;
+  const totalIndexedChapters = Math.max(selected.chapterCount ?? 0, chapters.length);
+  const coverBgSrc = resolveSafeCoverSrc(selected.coverUrl, apiBase);
+  const statusLabel = formatStatusLabel(selected.status);
 
   return (
-    <section className="panel detail-panel">
-      {selected ? (
-        <>
-          <div className="detail-hero">
+    <div className="detail-sheet-root" role="dialog" aria-modal="true" aria-label={selected.canonicalTitle}>
+      <div className="detail-sheet-backdrop" onClick={onClose} aria-hidden="true" />
+      <aside className="detail-sheet">
+        <header className="detail-sheet-hero">
+          {coverBgSrc && (
+            <div
+              className="detail-sheet-hero-bg"
+              style={{ backgroundImage: `url("${coverBgSrc.replace(/"/g, '\\"')}")` }}
+              aria-hidden="true"
+            />
+          )}
+          <div className="detail-sheet-topbar">
+            <div className="detail-sheet-status-row">
+              {statusLabel && <span className="status-pill">{statusLabel}</span>}
+              {selected.releaseYear && <span className="mono-pill">{selected.releaseYear}</span>}
+            </div>
+            <button
+              type="button"
+              className="sheet-close-btn"
+              onClick={onClose}
+              aria-label={labels.closeDetail}
+              title={labels.closeDetail}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+                <line x1="6" y1="6" x2="18" y2="18" />
+                <line x1="18" y1="6" x2="6" y2="18" />
+              </svg>
+            </button>
+          </div>
+
+          <div className="detail-sheet-hero-content">
             <WorkCover
-              className="detail-cover"
+              className="detail-sheet-cover"
               title={selected.canonicalTitle}
               coverUrl={selected.coverUrl}
               apiBase={apiBase}
               decorative={false}
             />
-            <div className="detail-hero-info">
-              <h2>{selected.canonicalTitle}</h2>
-              {selected.author && <p className="meta">{selected.author}</p>}
-              <p className="meta">
-                ★ <strong>{selected.averageRating.toFixed(1)}</strong> ({selected.ratingCount})
-                {selected.status ? ` · ${formatStatusLabel(selected.status)}` : ""}
-                {selected.releaseYear ? ` · ${selected.releaseYear}` : ""}
-                {totalIndexedChapters > 0 ? ` · ${totalIndexedChapters} ch` : ""}
-              </p>
-              {selected.tags && selected.tags.length > 0 && (
-                <div className="tag-row">
-                  {selected.tags.map((tag) => (
-                    <span key={tag} className="pill">
-                      {tag}
-                    </span>
-                  ))}
-                </div>
-              )}
-              <div className="detail-actions">
+            <div className="detail-sheet-head">
+              <h2 className="detail-sheet-title">{selected.canonicalTitle}</h2>
+              {selected.author && <p className="detail-sheet-author">{selected.author}</p>}
+              <div className="detail-sheet-stats">
+                <span className="rating-pill">
+                  ★ <strong>{selected.averageRating.toFixed(1)}</strong>
+                  <span className="rating-pill-count">({selected.ratingCount})</span>
+                </span>
+                {totalIndexedChapters > 0 && (
+                  <span className="detail-stat-item">{totalIndexedChapters} ch</span>
+                )}
+                <span className="detail-stat-item">
+                  {selected.commentCount} {labels.statComments}
+                </span>
+              </div>
+              <div className="detail-sheet-cta">
                 <a
                   href={msyncSearchUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="btn-secondary btn-sm"
+                  className="btn-primary btn-sm"
                 >
                   {labels.openInMsyncBtn}
                 </a>
@@ -328,312 +380,371 @@ export function CommunityDetail({
             </div>
           </div>
 
-          {selected.synopsis && <p className="detail-synopsis">{selected.synopsis}</p>}
+          {selected.tags && selected.tags.length > 0 && (
+            <div className="detail-sheet-tags">
+              {selected.tags.map((tag) => (
+                <span key={tag} className="tag-pill">
+                  {tag}
+                </span>
+              ))}
+            </div>
+          )}
+        </header>
 
-          {(distinctAliases.length > 0 || trackerListings.length > 0 || officialLinks.length > 0) && (
-            <div className="detail-meta-grid">
-              {distinctAliases.length > 0 && (
-                <div className="detail-meta-block">
-                  <span className="detail-meta-label">{labels.aliasesHeading}</span>
-                  <div className="alias-list">
-                    {(showAllAliases ? distinctAliases : distinctAliases.slice(0, 8)).map((a) => (
-                      <span key={a.title} className="alias-chip">
-                        {a.title}
-                      </span>
-                    ))}
-                    {distinctAliases.length > 8 && (
-                      <button
-                        type="button"
-                        className="chip"
-                        onClick={() => setShowAllAliases((v) => !v)}
-                      >
-                        {showAllAliases ? "−" : `+${distinctAliases.length - 8}`}
-                      </button>
-                    )}
-                  </div>
+        <nav className="detail-sheet-tabs" role="tablist" aria-label="Detail sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "overview"}
+            className={activeTab === "overview" ? "sheet-tab active" : "sheet-tab"}
+            onClick={() => setActiveTab("overview")}
+          >
+            {labels.tabOverview}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "chapters"}
+            className={activeTab === "chapters" ? "sheet-tab active" : "sheet-tab"}
+            onClick={() => setActiveTab("chapters")}
+          >
+            {labels.tabChapters}
+            {chapters.length > 0 && <span className="sheet-tab-count">{chapters.length}</span>}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "discussions"}
+            className={activeTab === "discussions" ? "sheet-tab active" : "sheet-tab"}
+            onClick={() => setActiveTab("discussions")}
+          >
+            {labels.tabDiscussions}
+            {(comments.length > 0 || selected.commentCount > 0) && (
+              <span className="sheet-tab-count">{Math.max(comments.length, selected.commentCount)}</span>
+            )}
+          </button>
+        </nav>
+
+        <div className="detail-sheet-body">
+          {activeTab === "overview" && (
+            <div className="sheet-section-stack">
+              {selected.synopsis && <p className="detail-synopsis">{selected.synopsis}</p>}
+
+              {(distinctAliases.length > 0 || trackerListings.length > 0 || officialLinks.length > 0) && (
+                <div className="detail-meta-grid">
+                  {distinctAliases.length > 0 && (
+                    <div className="detail-meta-block">
+                      <span className="detail-meta-label">{labels.aliasesHeading}</span>
+                      <div className="alias-list">
+                        {(showAllAliases ? distinctAliases : distinctAliases.slice(0, 8)).map((a) => (
+                          <span key={a.title} className="alias-chip">
+                            {a.title}
+                          </span>
+                        ))}
+                        {distinctAliases.length > 8 && (
+                          <button
+                            type="button"
+                            className="chip"
+                            onClick={() => setShowAllAliases((v) => !v)}
+                          >
+                            {showAllAliases ? "−" : `+${distinctAliases.length - 8}`}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {trackerListings.length > 0 && (
+                    <div className="detail-meta-block">
+                      <span className="detail-meta-label">{labels.trackersHeading}</span>
+                      <div className="tracker-list">
+                        {trackerListings.map((tr) => {
+                          const href = tr.url || defaultTrackerUrl(tr.tracker, tr.remoteId);
+                          const showTitle =
+                            tr.listedTitle &&
+                            tr.listedTitle.trim().toLowerCase() !==
+                              selected.canonicalTitle.trim().toLowerCase();
+                          const inner = (
+                            <>
+                              <span className="tracker-badge-name">
+                                {formatTrackerLabel(tr.tracker)}
+                              </span>
+                              <span className="tracker-badge-title">
+                                {showTitle ? tr.listedTitle : `#${tr.remoteId}`}
+                              </span>
+                            </>
+                          );
+                          return href ? (
+                            <a
+                              key={`${tr.tracker}:${tr.remoteId}`}
+                              className="tracker-badge"
+                              href={href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              {inner} ↗
+                            </a>
+                          ) : (
+                            <span key={`${tr.tracker}:${tr.remoteId}`} className="tracker-badge">
+                              {inner}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {officialLinks.length > 0 && (
+                    <div className="detail-meta-block">
+                      <span className="detail-meta-label">{labels.officialLinksHeading}</span>
+                      <div className="tracker-list">
+                        {officialLinks.map((lk) => (
+                          <a
+                            key={`${lk.site}:${lk.url}`}
+                            className="tracker-badge"
+                            href={lk.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            <span className="tracker-badge-name">{lk.site}</span>
+                            {lk.lang && <span className="tracker-badge-title">{lk.lang}</span>} ↗
+                          </a>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
-              {trackerListings.length > 0 && (
-                <div className="detail-meta-block">
-                  <span className="detail-meta-label">{labels.trackersHeading}</span>
-                  <div className="tracker-list">
-                    {trackerListings.map((tr) => {
-                      const href = tr.url || defaultTrackerUrl(tr.tracker, tr.remoteId);
-                      const showTitle =
-                        tr.listedTitle &&
-                        tr.listedTitle.trim().toLowerCase() !==
-                          selected.canonicalTitle.trim().toLowerCase();
-                      const inner = (
-                        <>
-                          <span className="tracker-badge-name">
-                            {formatTrackerLabel(tr.tracker)}
-                          </span>
-                          <span className="tracker-badge-title">
-                            {showTitle ? tr.listedTitle : `#${tr.remoteId}`}
-                          </span>
-                        </>
-                      );
-                      return href ? (
-                        <a
-                          key={`${tr.tracker}:${tr.remoteId}`}
-                          className="tracker-badge"
-                          href={href}
-                          target="_blank"
-                          rel="noopener noreferrer"
+              <div className="sheet-card">
+                <h3>{labels.rateHeading}</h3>
+                {readOnly ? (
+                  <p className="muted">{labels.previewReadOnly}</p>
+                ) : token ? (
+                  <form className="stack" onSubmit={onRateSubmit}>
+                    <div className="star-row">
+                      <Rating
+                        className="uisdk-rating"
+                        value={stars}
+                        max={5}
+                        previewOnHover
+                        onValueChange={(next) => {
+                          if (next != null) setStars(next);
+                        }}
+                      >
+                        <RatingItem
+                          className={(s) =>
+                            s.fill > 0 || s.highlighted ? "star-btn active" : "star-btn"
+                          }
                         >
-                          {inner} ↗
-                        </a>
-                      ) : (
-                        <span key={`${tr.tracker}:${tr.remoteId}`} className="tracker-badge">
-                          {inner}
-                        </span>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
+                          ★
+                        </RatingItem>
+                      </Rating>
+                      <span className="meta">{stars} / 5</span>
+                    </div>
+                    <textarea
+                      className="input"
+                      rows={2}
+                      value={reviewText}
+                      onChange={(e) => setReviewText(e.target.value)}
+                      placeholder={labels.reviewPlaceholder}
+                    />
+                    <div>
+                      <button className="btn-primary btn-sm" type="submit">
+                        {labels.saveRating}
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <p className="muted" style={{ margin: 0 }}>{labels.signInPrompt}</p>
+                )}
+              </div>
 
-              {officialLinks.length > 0 && (
-                <div className="detail-meta-block">
-                  <span className="detail-meta-label">{labels.officialLinksHeading}</span>
-                  <div className="tracker-list">
-                    {officialLinks.map((lk) => (
-                      <a
-                        key={`${lk.site}:${lk.url}`}
-                        className="tracker-badge"
-                        href={lk.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        <span className="tracker-badge-name">{lk.site}</span>
-                        {lk.lang && <span className="tracker-badge-title">{lk.lang}</span>} ↗
-                      </a>
+              {reviews.length > 0 && (
+                <div>
+                  <h3 className="sheet-subhead">{labels.reviewsHeading}</h3>
+                  <ul className="comment-list">
+                    {reviews.map((r, i) => (
+                      <li key={`${r.authorHandle}-${i}`} className="comment-card">
+                        <div className="comment-head">
+                          <strong>{r.authorHandle}</strong>
+                          <span className="pill gold-pill">{"★".repeat(r.stars)}</span>
+                        </div>
+                        <p>{r.review}</p>
+                      </li>
                     ))}
-                  </div>
+                  </ul>
                 </div>
               )}
             </div>
           )}
 
-          <div className="divider" />
-          <div className="section-head wrap-head">
-            <div>
-              <h3>
-                {labels.chaptersHeading} ({chapters.length})
-              </h3>
-              <p className="meta" style={{ margin: "2px 0 0" }}>
-                {labels.chaptersNotice}
-              </p>
-            </div>
-            <div className="inline-form">
-              {chapters.length > 3 && (
-                <input
-                  className="input-sm"
-                  type="search"
-                  value={chapterQuery}
-                  onChange={(e) => setChapterQuery(e.target.value)}
-                  placeholder={labels.chaptersSearchPlaceholder}
-                />
-              )}
-              {chapters.length > 1 && (
-                <button
-                  type="button"
-                  className="chip"
-                  onClick={() => setChapterSort((s) => (s === "desc" ? "asc" : "desc"))}
-                >
-                  {chapterSort === "desc" ? labels.chaptersSortNewest : labels.chaptersSortOldest}
-                </button>
-              )}
-            </div>
-          </div>
-
-          {filteredChapters.length === 0 ? (
-            <p className="muted">{labels.chaptersEmpty}</p>
-          ) : (
-            <ul className="chapter-index-list">
-              {filteredChapters.map((ch) => {
-                const isSelected = chapterFilter.trim() === String(ch.chapterNumber);
-                const dateText = formatChapterDate(ch.publishedAtMs);
-                return (
-                  <li key={ch.chapterNumber}>
+          {activeTab === "chapters" && (
+            <div className="sheet-section-stack">
+              <div className="section-head wrap-head" style={{ marginBottom: 0 }}>
+                <p className="meta" style={{ margin: 0 }}>{labels.chaptersNotice}</p>
+                <div className="inline-form">
+                  {chapters.length > 3 && (
+                    <input
+                      className="input-sm"
+                      type="search"
+                      value={chapterQuery}
+                      onChange={(e) => setChapterQuery(e.target.value)}
+                      placeholder={labels.chaptersSearchPlaceholder}
+                    />
+                  )}
+                  {chapters.length > 1 && (
                     <button
                       type="button"
-                      className={isSelected ? "chapter-index-row active" : "chapter-index-row"}
-                      onClick={() => handleSelectChapter(ch.chapterNumber)}
+                      className="chip"
+                      onClick={() => setChapterSort((s) => (s === "desc" ? "asc" : "desc"))}
                     >
-                      <div className="chapter-row-main">
-                        <span className="chapter-num-mono">Ch. {ch.chapterNumber}</span>
-                        {ch.volumeNumber != null && (
-                          <span className="pill">Vol. {ch.volumeNumber}</span>
-                        )}
-                        <span className={ch.chapterTitle ? "chapter-title-text" : "chapter-title-text muted"}>
-                          {ch.chapterTitle || `Chapter ${ch.chapterNumber}`}
-                        </span>
-                      </div>
-                      <div className="chapter-meta-right">
-                        {dateText && <span className="meta">{dateText}</span>}
-                        {ch.commentCount > 0 && (
-                          <span className="pill">💬 {ch.commentCount}</span>
-                        )}
-                      </div>
+                      {chapterSort === "desc" ? labels.chaptersSortNewest : labels.chaptersSortOldest}
                     </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-
-          <div className="divider" />
-          <h3>{labels.rateHeading}</h3>
-          {readOnly ? (
-            <p className="muted">{labels.previewReadOnly}</p>
-          ) : token ? (
-            <form className="stack" onSubmit={onRateSubmit}>
-              <div className="star-row">
-                <Rating
-                  className="uisdk-rating"
-                  value={stars}
-                  max={5}
-                  previewOnHover
-                  onValueChange={(next) => {
-                    if (next != null) setStars(next);
-                  }}
-                >
-                  <RatingItem
-                    className={(s) =>
-                      s.fill > 0 || s.highlighted ? "star-btn active" : "star-btn"
-                    }
-                  >
-                    ★
-                  </RatingItem>
-                </Rating>
-                <span className="meta">{stars} / 5</span>
+                  )}
+                </div>
               </div>
-              <textarea
-                className="input"
-                rows={2}
-                value={reviewText}
-                onChange={(e) => setReviewText(e.target.value)}
-                placeholder={labels.reviewPlaceholder}
-              />
-              <button className="btn-primary" type="submit">
-                {labels.saveRating}
-              </button>
-            </form>
-          ) : (
-            <p className="muted">{labels.signInPrompt}</p>
-          )}
 
-          {reviews.length > 0 && (
-            <>
-              <div className="divider" />
-              <h3>{labels.reviewsHeading}</h3>
-              <ul className="comment-list">
-                {reviews.map((r, i) => (
-                  <li key={`${r.authorHandle}-${i}`} className="comment-card">
-                    <div className="comment-head">
-                      <strong>{r.authorHandle}</strong>
-                      <span className="pill gold-pill">{"★".repeat(r.stars)}</span>
-                    </div>
-                    <p>{r.review}</p>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-
-          <div className="divider" />
-          <div className="section-head wrap-head">
-            <div className="inline-form">
-              <h3>{labels.discussionsHeading}</h3>
-              {chapterFilter.trim() && (
-                <button
-                  type="button"
-                  className="chip active"
-                  onClick={() => setChapterFilter("")}
-                >
-                  Ch. {chapterFilter.trim()} ×
-                </button>
+              {filteredChapters.length === 0 ? (
+                <p className="muted">{labels.chaptersEmpty}</p>
+              ) : (
+                <ul className="chapter-index-list">
+                  {filteredChapters.map((ch) => {
+                    const isSelected = chapterFilter.trim() === String(ch.chapterNumber);
+                    const dateText = formatChapterDate(ch.publishedAtMs);
+                    return (
+                      <li key={ch.chapterNumber}>
+                        <button
+                          type="button"
+                          className={isSelected ? "chapter-index-row active" : "chapter-index-row"}
+                          onClick={() => handleSelectChapter(ch.chapterNumber)}
+                        >
+                          <div className="chapter-row-main">
+                            <span className="chapter-num-mono">Ch. {ch.chapterNumber}</span>
+                            {ch.volumeNumber != null && (
+                              <span className="pill">Vol. {ch.volumeNumber}</span>
+                            )}
+                            <span className={ch.chapterTitle ? "chapter-title-text" : "chapter-title-text muted"}>
+                              {ch.chapterTitle || `Chapter ${ch.chapterNumber}`}
+                            </span>
+                          </div>
+                          <div className="chapter-meta-right">
+                            {dateText && <span className="meta">{dateText}</span>}
+                            {ch.commentCount > 0 && (
+                              <span className="pill" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                                </svg>
+                                {ch.commentCount}
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
               )}
             </div>
-            <input
-              className="input-sm"
-              type="text"
-              value={chapterFilter}
-              onChange={(e) => setChapterFilter(e.target.value)}
-              placeholder={labels.chapterFilterPlaceholder}
-            />
-          </div>
+          )}
 
-          {!readOnly && token && (
-            <form className="stack" onSubmit={onCommentSubmit}>
-              <textarea
-                className="input"
-                rows={2}
-                value={commentBody}
-                onChange={(e) => setCommentBody(e.target.value)}
-                placeholder={labels.commentPlaceholder}
-                required
-              />
-              <div className="inline-form">
+          {activeTab === "discussions" && (
+            <div className="sheet-section-stack">
+              <div className="section-head wrap-head" style={{ marginBottom: 0 }}>
+                <div className="inline-form">
+                  {chapterFilter.trim() ? (
+                    <button
+                      type="button"
+                      className="chip active"
+                      onClick={() => setChapterFilter("")}
+                    >
+                      Ch. {chapterFilter.trim()} ×
+                    </button>
+                  ) : (
+                    <span className="meta">{labels.clearChapterFilter}</span>
+                  )}
+                </div>
                 <input
                   className="input-sm"
-                  type="number"
-                  step="0.1"
-                  value={commentChapter}
-                  onChange={(e) => setCommentChapter(e.target.value)}
-                  placeholder={labels.chapterNumPlaceholder}
+                  type="text"
+                  value={chapterFilter}
+                  onChange={(e) => setChapterFilter(e.target.value)}
+                  placeholder={labels.chapterFilterPlaceholder}
                 />
-                <label className="checkbox-label">
-                  <input
-                    type="checkbox"
-                    checked={commentSpoiler}
-                    onChange={(e) => setCommentSpoiler(e.target.checked)}
-                  />
-                  {labels.spoilerLabel}
-                </label>
-                <button className="btn-primary" type="submit">
-                  {labels.postComment}
-                </button>
               </div>
-            </form>
-          )}
 
-          {comments.length === 0 ? (
-            <p className="muted">—</p>
-          ) : (
-            <ul className="comment-list">
-              {comments.map((c) => {
-                const isHidden = c.isSpoiler && !revealed[c.id];
-                return (
-                  <li key={c.id} className="comment-card">
-                    <div className="comment-head">
-                      <strong>{c.authorHandle}</strong>
-                      {c.chapterNumber != null && (
-                        <span className="pill">Ch. {c.chapterNumber}</span>
-                      )}
-                    </div>
-                    {isHidden ? (
-                      <button
-                        type="button"
-                        className="spoiler-btn"
-                        onClick={() => onReveal(c.id)}
-                      >
-                        {labels.spoilerBtn}
-                      </button>
-                    ) : (
-                      <p>{c.body}</p>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+              {!readOnly && token ? (
+                <form className="stack" onSubmit={onCommentSubmit}>
+                  <textarea
+                    className="input"
+                    rows={2}
+                    value={commentBody}
+                    onChange={(e) => setCommentBody(e.target.value)}
+                    placeholder={labels.commentPlaceholder}
+                    required
+                  />
+                  <div className="inline-form">
+                    <input
+                      className="input-sm"
+                      type="number"
+                      step="0.1"
+                      value={commentChapter}
+                      onChange={(e) => setCommentChapter(e.target.value)}
+                      placeholder={labels.chapterNumPlaceholder}
+                    />
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={commentSpoiler}
+                        onChange={(e) => setCommentSpoiler(e.target.checked)}
+                      />
+                      {labels.spoilerLabel}
+                    </label>
+                    <button className="btn-primary btn-sm" type="submit">
+                      {labels.postComment}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <p className="muted" style={{ margin: 0 }}>
+                  {readOnly ? labels.previewReadOnly : labels.signInPrompt}
+                </p>
+              )}
+
+              {comments.length === 0 ? (
+                <p className="muted">—</p>
+              ) : (
+                <ul className="comment-list">
+                  {comments.map((c) => {
+                    const isHidden = c.isSpoiler && !revealed[c.id];
+                    return (
+                      <li key={c.id} className="comment-card">
+                        <div className="comment-head">
+                          <strong>{c.authorHandle}</strong>
+                          {c.chapterNumber != null && (
+                            <span className="pill">Ch. {c.chapterNumber}</span>
+                          )}
+                        </div>
+                        {isHidden ? (
+                          <button
+                            type="button"
+                            className="spoiler-btn"
+                            onClick={() => onReveal(c.id)}
+                          >
+                            {labels.spoilerBtn}
+                          </button>
+                        ) : (
+                          <p>{c.body}</p>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
           )}
-        </>
-      ) : (
-        <p className="muted">{labels.emptyWorks}</p>
-      )}
-    </section>
+        </div>
+      </aside>
+    </div>
   );
 }

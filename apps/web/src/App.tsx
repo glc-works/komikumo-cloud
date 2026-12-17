@@ -352,21 +352,15 @@ export function App() {
     return copy;
   }, [visibleWorks, sortBy]);
 
-  // Keep selected work in sync with deep link (/work/:workId) or default to top item
+  // Keep selected work in sync with deep link (/work/:workId) — default to pure grid view
   useEffect(() => {
-    if (sortedWorks.length === 0) {
+    if (!routeWorkId) {
       setSelected(null);
       return;
     }
-    if (routeWorkId) {
-      const found = sortedWorks.find((w) => w.workId === routeWorkId);
-      if (found) {
-        setSelected(found);
-        return;
-      }
-    }
-    if (!selected || !sortedWorks.some((w) => w.workId === selected.workId)) {
-      setSelected(sortedWorks[0]);
+    const found = sortedWorks.find((w) => w.workId === routeWorkId);
+    if (found) {
+      setSelected(found);
     }
   }, [sortedWorks, routeWorkId]);
 
@@ -527,7 +521,7 @@ export function App() {
           >
             <img src="/favicon.svg" alt="" className="brand-icon" />
             <div>
-              <div className="brand-title">Mihon Sync</div>
+              <div className="brand-title">MSync</div>
               <div className="brand-sub">{t.brandSub}</div>
             </div>
           </a>
@@ -689,7 +683,7 @@ export function App() {
           <>
             {!introDismissed && !token && !routeWorkId && (
               <div className="catalog-intro-strip">
-                <span>{t.introStripText}</span>
+                <span className="catalog-intro-copy">{t.introStripText}</span>
                 <div className="catalog-intro-actions">
                   <button
                     type="button"
@@ -723,152 +717,169 @@ export function App() {
               <div className="hub-heading">
                 <h1 className="hub-title">{t.worksHeading}</h1>
                 {stats && (
-                  <span className="meta">
-                    {stats.workCount} {t.statWorks} · {stats.ratingCount} {t.statRatings} ·{" "}
-                    {stats.commentCount} {t.statComments}
+                  <span className="hub-count-pill">
+                    {stats.workCount} {t.statWorks}
                   </span>
                 )}
               </div>
 
-              {import.meta.env.DEV && !token && !isOidcConfigured() && !apiOffline && (
-                <form
-                  className="inline-form"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    setStoredToken(devTokenInput);
-                    setToken(devTokenInput.trim());
-                    setDevTokenInput("");
-                  }}
-                >
-                  <input
-                    className="input-sm"
-                    type="password"
-                    value={devTokenInput}
-                    onChange={(e) => setDevTokenInput(e.target.value)}
-                    placeholder={t.devTokenPlaceholder}
-                  />
-                  <button className="btn-primary btn-sm" type="submit">
-                    {t.applyToken}
+              <div className="hub-bar-right">
+                <div className="segmented-control" role="tablist" aria-label="Sort catalog">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={sortBy === "rating"}
+                    className={sortBy === "rating" ? "seg-btn active" : "seg-btn"}
+                    onClick={() => setSortBy("rating")}
+                  >
+                    {t.sortRating}
                   </button>
-                </form>
-              )}
-            </div>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={sortBy === "comments"}
+                    className={sortBy === "comments" ? "seg-btn active" : "seg-btn"}
+                    onClick={() => setSortBy("comments")}
+                  >
+                    {t.sortDiscussed}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={sortBy === "updated"}
+                    className={sortBy === "updated" ? "seg-btn active" : "seg-btn"}
+                    onClick={() => setSortBy("updated")}
+                  >
+                    {t.sortUpdated}
+                  </button>
+                </div>
 
-            {apiOffline && <div className="notice">{t.previewBanner}</div>}
-            {error && <div className="notice">{error}</div>}
-            {statusMsg && <div className="notice success">{statusMsg}</div>}
-
-            <div className="toolbar">
-              <input
-                className="search"
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={t.searchPlaceholder}
-              />
-              <div className="toolbar-right">
-                <button
-                  type="button"
-                  className={sortBy === "rating" ? "chip active" : "chip"}
-                  onClick={() => setSortBy("rating")}
-                >
-                  {t.sortRating}
-                </button>
-                <button
-                  type="button"
-                  className={sortBy === "comments" ? "chip active" : "chip"}
-                  onClick={() => setSortBy("comments")}
-                >
-                  {t.sortDiscussed}
-                </button>
-                <button
-                  type="button"
-                  className={sortBy === "updated" ? "chip active" : "chip"}
-                  onClick={() => setSortBy("updated")}
-                >
-                  {t.sortUpdated}
-                </button>
+                {import.meta.env.DEV && !token && !isOidcConfigured() && !apiOffline && (
+                  <form
+                    className="inline-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      setStoredToken(devTokenInput);
+                      setToken(devTokenInput.trim());
+                      setDevTokenInput("");
+                    }}
+                  >
+                    <input
+                      className="input-sm"
+                      type="password"
+                      value={devTokenInput}
+                      onChange={(e) => setDevTokenInput(e.target.value)}
+                      placeholder={t.devTokenPlaceholder}
+                    />
+                    <button className="btn-primary btn-sm" type="submit">
+                      {t.applyToken}
+                    </button>
+                  </form>
+                )}
               </div>
             </div>
 
-            <div
-              className="discovery-filters"
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                gap: "6px",
-                alignItems: "center",
-                marginTop: "-4px",
-                marginBottom: "12px",
-              }}
-            >
-              {[
-                { id: "", label: t.filterAll },
-                { id: "ongoing", label: "Ongoing" },
-                { id: "completed", label: "Completed" },
-                { id: "hiatus", label: "Hiatus" },
-              ].map((st) => (
-                <button
-                  key={`st-${st.id || "all"}`}
-                  type="button"
-                  className={statusFilter === st.id ? "chip active" : "chip"}
-                  onClick={() => setStatusFilter(st.id)}
+            {apiOffline && <div className="notice compact-notice">{t.previewBanner}</div>}
+            {error && <div className="notice compact-notice">{error}</div>}
+            {statusMsg && <div className="notice compact-notice success">{statusMsg}</div>}
+
+            <div className="catalog-controls">
+              <label className="search-field">
+                <svg
+                  className="search-field-icon"
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  aria-hidden="true"
                 >
-                  {st.label}
-                </button>
-              ))}
-              <span style={{ width: 1, height: 16, background: "var(--border)", margin: "0 2px" }} />
-              {["Action", "Fantasy", "Manhwa", "Adventure", "Romance", "Comedy", "Drama", "Sci-Fi"].map(
-                (tg) => (
+                  <circle cx="11" cy="11" r="7.5" />
+                  <line x1="20.5" y1="20.5" x2="16.4" y2="16.4" />
+                </svg>
+                <input
+                  className="search-field-input"
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={t.searchPlaceholder}
+                />
+              </label>
+
+              <div className="filter-rail" role="group" aria-label="Filter status and genre">
+                {[
+                  { id: "", label: t.filterAll },
+                  { id: "ongoing", label: "Ongoing" },
+                  { id: "completed", label: "Completed" },
+                  { id: "hiatus", label: "Hiatus" },
+                ].map((st) => (
                   <button
-                    key={`tg-${tg}`}
+                    key={`st-${st.id || "all"}`}
                     type="button"
-                    className={tagFilter.toLowerCase() === tg.toLowerCase() ? "chip active" : "chip"}
-                    onClick={() =>
-                      setTagFilter((prev) => (prev.toLowerCase() === tg.toLowerCase() ? "" : tg))
-                    }
+                    className={statusFilter === st.id ? "chip active" : "chip"}
+                    onClick={() => setStatusFilter(st.id)}
                   >
-                    #{tg}
+                    {st.label}
                   </button>
-                ),
-              )}
-              {(statusFilter || tagFilter || query.trim()) && (
-                <button
-                  type="button"
-                  className="link-inline"
-                  onClick={() => {
-                    setQuery("");
-                    setStatusFilter("");
-                    setTagFilter("");
-                  }}
-                >
-                  ✕
-                </button>
-              )}
+                ))}
+                <span className="filter-rail-divider" aria-hidden="true" />
+                {["Action", "Fantasy", "Manhwa", "Adventure", "Romance", "Comedy", "Drama", "Sci-Fi"].map(
+                  (tg) => (
+                    <button
+                      key={`tg-${tg}`}
+                      type="button"
+                      className={tagFilter.toLowerCase() === tg.toLowerCase() ? "chip active" : "chip"}
+                      onClick={() =>
+                        setTagFilter((prev) => (prev.toLowerCase() === tg.toLowerCase() ? "" : tg))
+                      }
+                    >
+                      {tg}
+                    </button>
+                  ),
+                )}
+                {(statusFilter || tagFilter || query.trim()) && (
+                  <button
+                    type="button"
+                    className="filter-reset-btn"
+                    onClick={() => {
+                      setQuery("");
+                      setStatusFilter("");
+                      setTagFilter("");
+                    }}
+                    aria-label="Reset filters"
+                    title="Reset filters"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
             </div>
 
-            <main className="grid">
-              <section className="panel">
-                {!hasActiveFilters &&
-                  !showingShowcase &&
-                  stats &&
-                  stats.workCount > sortedWorks.length && (
-                    <p className="muted" style={{ marginTop: 0, marginBottom: 10, fontSize: "0.82rem" }}>
-                      {lang === "id"
-                        ? `Menampilkan ${sortedWorks.length} dari ${stats.workCount} judul.`
-                        : `Showing ${sortedWorks.length} of ${stats.workCount} titles.`}
-                    </p>
-                  )}
-                {sortedWorks.length === 0 ? (
+            <main className="catalog-stage">
+              {sortedWorks.length === 0 ? (
+                <div className="empty-catalog-state">
                   <p className="muted">{t.emptyWorks}</p>
-                ) : (
-                  <>
-                    <ul className="work-list">
-                      {sortedWorks.map((w) => (
-                        <li
+                </div>
+              ) : (
+                <>
+                  <div className="catalog-grid">
+                    {sortedWorks.map((w) => {
+                      const chLabel =
+                        w.latestChapter != null
+                          ? `Ch. ${w.latestChapter}`
+                          : w.chapterCount
+                            ? `${w.chapterCount} ch`
+                            : null;
+                      return (
+                        <button
                           key={w.workId}
+                          type="button"
                           className={
-                            selected?.workId === w.workId ? "work-item active" : "work-item"
+                            selected?.workId === w.workId
+                              ? "catalog-card active"
+                              : "catalog-card"
                           }
                           onClick={() => {
                             setSelected(w);
@@ -876,55 +887,76 @@ export function App() {
                             navigate("community", w.workId);
                           }}
                         >
-                          <div className="work-row">
+                          <div className="catalog-cover-wrap">
                             <WorkCover
-                              className="work-thumb"
+                              className="catalog-cover"
                               title={w.canonicalTitle}
                               coverUrl={w.coverUrl}
                               apiBase={API_BASE}
                             />
-                            <div className="work-info">
-                              <strong>{w.canonicalTitle}</strong>
-                              {w.author && <span className="meta">{w.author}</span>}
-                              <span className="meta">
-                                ★ {w.averageRating.toFixed(1)} ({w.ratingCount})
-                                {w.latestChapter != null
-                                  ? ` · Ch. ${w.latestChapter}`
-                                  : w.chapterCount
-                                    ? ` · ${w.chapterCount} ch`
-                                    : ""}
-                                {" · "}
-                                {w.commentCount} {t.statComments}
+                            <div className="catalog-cover-scrim" aria-hidden="true" />
+                            {chLabel && <span className="cover-badge-ch">{chLabel}</span>}
+                            {w.ratingCount > 0 && (
+                              <span className="cover-badge-rating">
+                                ★ {w.averageRating.toFixed(1)}
                               </span>
+                            )}
+                          </div>
+                          <div className="catalog-card-meta">
+                            <strong className="catalog-card-title">{w.canonicalTitle}</strong>
+                            <div className="catalog-card-sub">
+                              <span className="catalog-card-author">
+                                {w.author || (w.status ? w.status : "—")}
+                              </span>
+                              {w.commentCount > 0 && (
+                                <span className="catalog-card-comments" aria-label={`${w.commentCount} ${t.statComments}`}>
+                                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                                  </svg>
+                                  {w.commentCount}
+                                </span>
+                              )}
                             </div>
                           </div>
-                        </li>
-                      ))}
-                    </ul>
-                    {!showingShowcase && hasMoreWorks && (
-                      <div style={{ marginTop: 12, textAlign: "center" }}>
-                        <button
-                          type="button"
-                          className="btn-ghost btn-sm"
-                          disabled={loadingMoreWorks}
-                          onClick={() => void loadMoreWorks()}
-                        >
-                          {loadingMoreWorks
-                            ? lang === "id"
-                              ? "Memuat…"
-                              : "Loading…"
-                            : lang === "id"
-                              ? "Muat Lebih Banyak"
-                              : "Load More Titles"}
                         </button>
-                      </div>
-                    )}
-                  </>
-                )}
-              </section>
+                      );
+                    })}
+                  </div>
+
+                  {!showingShowcase && hasMoreWorks && (
+                    <div className="catalog-load-more">
+                      {!hasActiveFilters && stats && stats.workCount > sortedWorks.length && (
+                        <span className="meta">
+                          {lang === "id"
+                            ? `Menampilkan ${sortedWorks.length} dari ${stats.workCount} judul`
+                            : `Showing ${sortedWorks.length} of ${stats.workCount} titles`}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={loadingMoreWorks}
+                        onClick={() => void loadMoreWorks()}
+                      >
+                        {loadingMoreWorks
+                          ? lang === "id"
+                            ? "Memuat…"
+                            : "Loading…"
+                          : lang === "id"
+                            ? "Muat Lebih Banyak"
+                            : "Load More Titles"}
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
 
               <CommunityDetail
                 selected={selected}
+                onClose={() => {
+                  setSelected(null);
+                  navigate("community", null);
+                }}
                 details={workDetails}
                 token={token}
                 isPreviewMode={apiOffline}

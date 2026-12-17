@@ -74,33 +74,43 @@ export function WorkCover({
 }: WorkCoverProps) {
   const src = resolveSafeCoverSrc(coverUrl, apiBase);
   const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     setFailed(false);
+    setLoaded(false);
   }, [src]);
 
+  const gradient = FALLBACK_GRADIENTS[hashTitle(title) % FALLBACK_GRADIENTS.length];
+
   if (!src || failed) {
-    const gradient = FALLBACK_GRADIENTS[hashTitle(title) % FALLBACK_GRADIENTS.length];
     return (
       <div
         className={`${className} work-cover-fallback`}
         style={{ background: gradient }}
         aria-hidden="true"
       >
-        <span>{titleInitials(title)}</span>
+        <span className="work-cover-fallback-initials">{titleInitials(title)}</span>
+        <span className="work-cover-fallback-title">{title}</span>
       </div>
     );
   }
 
   return (
-    <img
-      className={className}
-      src={src}
-      alt={decorative ? "" : title}
-      loading="lazy"
-      decoding="async"
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
-    />
+    <div
+      className={`${className} cover-frame${loaded ? " is-loaded" : " is-loading"}`}
+      style={{ background: gradient }}
+    >
+      <img
+        className={loaded ? "cover-img loaded" : "cover-img"}
+        src={src}
+        alt={decorative ? "" : title}
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        onLoad={() => setLoaded(true)}
+        onError={() => setFailed(true)}
+      />
+    </div>
   );
 }
