@@ -412,3 +412,32 @@ pub struct PostCommentRequest {
     #[serde(default)]
     pub is_spoiler: bool,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserLibraryEntry {
+    pub work: WorkSummary,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress_chapter: Option<f64>,
+    #[serde(default)]
+    pub is_favorite: bool,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserLibraryResponse {
+    pub entries: Vec<UserLibraryEntry>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertUserLibraryRequest {
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub progress_chapter: Option<f64>,
+    #[serde(default)]
+    pub is_favorite: Option<bool>,
+}

@@ -1,5 +1,6 @@
 export type PageRoute =
   | "community"
+  | "library"
   | "creators"
   | "download"
   | "plugin-builder"
@@ -24,6 +25,9 @@ export function parseRoute(pathname: string, hash = ""): ParsedRoute {
   const cleanHash = hash.replace(/^#/, "").trim().toLowerCase();
   const normalized = pathname.replace(/\/+$/, "") || "/";
 
+  if (normalized === "/library" || normalized === "/library.html") {
+    return { page: "library", workId: null, hash: cleanHash };
+  }
   if (normalized === "/creators" || normalized === "/creators.html") {
     return { page: "creators", workId: null, creatorSlug: null, hash: cleanHash };
   }

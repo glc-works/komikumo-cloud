@@ -10,8 +10,9 @@ use crate::models::{
     ChapterMetadataInput, CommentRecord, CommentSort, CommentVoteResponse, OfficialLinkRecord,
     PostCommentRequest, RateRequest, ReportCommentResponse, ReviewRecord, SourceAvailabilityRecord,
     SourceAvailabilitySignal, SyncChaptersResponse, TrackerListingRecord,
-    UpdateWorkMetadataRequest, WireExternalIds, WorkAliasRecord, WorkChapterMetadata,
-    WorkMetadataDetailsResponse, WorkResolveRequest, WorkSummary,
+    UpdateWorkMetadataRequest, UpsertUserLibraryRequest, UserLibraryEntry, WireExternalIds,
+    WorkAliasRecord, WorkChapterMetadata, WorkMetadataDetailsResponse, WorkResolveRequest,
+    WorkSummary,
 };
 use crate::normalize::{normalize_text, trigram_similarity};
 use crate::pg_store::PgCatalogStore;
@@ -37,6 +38,18 @@ pub(crate) fn sanitize_status(raw: Option<&str>) -> Option<String> {
         "completed" | "finished" | "complete" => Some("completed".to_string()),
         "hiatus" | "on hiatus" => Some("hiatus".to_string()),
         "cancelled" | "canceled" | "dropped" => Some("cancelled".to_string()),
+        _ => None,
+    }
+}
+
+pub(crate) fn sanitize_reading_status(raw: Option<&str>) -> Option<String> {
+    let norm = raw?.trim().to_ascii_lowercase();
+    match norm.as_str() {
+        "reading" => Some("reading".to_string()),
+        "plan_to_read" | "planning" | "plan" => Some("plan_to_read".to_string()),
+        "completed" | "complete" => Some("completed".to_string()),
+        "on_hold" | "paused" | "hold" => Some("on_hold".to_string()),
+        "dropped" => Some("dropped".to_string()),
         _ => None,
     }
 }
@@ -398,8 +411,17 @@ struct WorkRecord {
     comments: Vec<StoredComment>,
 }
 
+#[derive(Debug, Clone)]
+struct StoredLibraryEntry {
+    status: String,
+    progress_chapter: Option<f64>,
+    is_favorite: bool,
+    updated_at_ms: i64,
+}
+
 pub struct CatalogStore {
     works: RwLock<HashMap<String, WorkRecord>>,
+    reading_lists: RwLock<HashMap<(String, String), StoredLibraryEntry>>,
 }
 
 impl Default for CatalogStore {
@@ -412,6 +434,7 @@ impl CatalogStore {
     pub fn new() -> Self {
         Self {
             works: RwLock::new(HashMap::new()),
+            reading_lists: RwLock::new(HashMap::new()),
         }
     }
 
@@ -1504,6 +1527,94 @@ impl CatalogStore {
             source_signal_count,
         }
     }
+
+    pub fn list_user_library(
+        &self,
+        user_sub: &str,
+        status_filter: Option<&str>,
+    ) -> Vec<UserLibraryEntry> {
+        let works = self.works.read().expect("catalog lock");
+        let lists = self.reading_lists.read().expect("reading list lock");
+        let norm_status = sanitize_reading_status(status_filter);
+        let mut entries: Vec<UserLibraryEntry> = lists
+            .iter()
+            .filter_map(|((sub, work_id), entry)| {
+                if sub != user_sub {
+                    return None;
+                }
+                if let Some(st) = norm_status.as_deref() {
+                    if entry.status != st {
+                        return None;
+                    }
+                }
+                let record = works.get(work_id)?;
+                Some(UserLibraryEntry {
+                    work: summarize(record, Some(user_sub)),
+                    status: entry.status.clone(),
+                    progress_chapter: entry.progress_chapter,
+                    is_favorite: entry.is_favorite,
+                    updated_at_ms: entry.updated_at_ms,
+                })
+            })
+            .collect();
+        entries.sort_by(|a, b| {
+            b.updated_at_ms
+                .cmp(&a.updated_at_ms)
+                .then_with(|| a.work.canonical_title.cmp(&b.work.canonical_title))
+        });
+        entries
+    }
+
+    pub fn upsert_user_library(
+        &self,
+        user_sub: &str,
+        work_id: &str,
+        req: UpsertUserLibraryRequest,
+    ) -> Option<UserLibraryEntry> {
+        let works = self.works.read().expect("catalog lock");
+        let record = works.get(work_id)?;
+        let summary = summarize(record, Some(user_sub));
+        drop(works);
+
+        let now = now_ms();
+        let mut lists = self.reading_lists.write().expect("reading list lock");
+        let key = (user_sub.to_string(), work_id.to_string());
+        let existing = lists.get(&key).cloned();
+
+        let status = sanitize_reading_status(req.status.as_deref())
+            .or_else(|| existing.as_ref().map(|e| e.status.clone()))
+            .unwrap_or_else(|| "plan_to_read".to_string());
+        let progress_chapter = match req.progress_chapter {
+            Some(ch) => sanitize_chapter_number(ch),
+            None => existing.as_ref().and_then(|e| e.progress_chapter),
+        };
+        let is_favorite = req
+            .is_favorite
+            .unwrap_or_else(|| existing.as_ref().is_some_and(|e| e.is_favorite));
+
+        let stored = StoredLibraryEntry {
+            status: status.clone(),
+            progress_chapter,
+            is_favorite,
+            updated_at_ms: now,
+        };
+        lists.insert(key, stored);
+
+        Some(UserLibraryEntry {
+            work: summary,
+            status,
+            progress_chapter,
+            is_favorite,
+            updated_at_ms: now,
+        })
+    }
+
+    pub fn delete_user_library(&self, user_sub: &str, work_id: &str) -> bool {
+        let mut lists = self.reading_lists.write().expect("reading list lock");
+        lists
+            .remove(&(user_sub.to_string(), work_id.to_string()))
+            .is_some()
+    }
 }
 
 pub enum CatalogBackend {
@@ -1764,6 +1875,40 @@ impl CatalogBackend {
         match self {
             Self::Memory(s) => Ok(s.stats()),
             Self::Postgres(pg) => pg.stats().await,
+        }
+    }
+
+    pub async fn list_user_library(
+        &self,
+        user_sub: &str,
+        status_filter: Option<&str>,
+    ) -> Result<Vec<UserLibraryEntry>, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.list_user_library(user_sub, status_filter)),
+            Self::Postgres(pg) => pg.list_user_library(user_sub, status_filter).await,
+        }
+    }
+
+    pub async fn upsert_user_library(
+        &self,
+        user_sub: &str,
+        work_id: &str,
+        req: UpsertUserLibraryRequest,
+    ) -> Result<Option<UserLibraryEntry>, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.upsert_user_library(user_sub, work_id, req)),
+            Self::Postgres(pg) => pg.upsert_user_library(user_sub, work_id, req).await,
+        }
+    }
+
+    pub async fn delete_user_library(
+        &self,
+        user_sub: &str,
+        work_id: &str,
+    ) -> Result<bool, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.delete_user_library(user_sub, work_id)),
+            Self::Postgres(pg) => pg.delete_user_library(user_sub, work_id).await,
         }
     }
 }

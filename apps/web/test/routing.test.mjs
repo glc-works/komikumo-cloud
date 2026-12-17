@@ -30,6 +30,8 @@ test("parseRoute maps root, subpages, legacy .html URLs, work deep links, and in
     creatorSlug: "pendekar-langit-12ab",
     hash: "",
   });
+  assert.deepEqual(parseRoute("/library"), { page: "library", workId: null, hash: "" });
+  assert.deepEqual(parseRoute("/library.html"), { page: "library", workId: null, hash: "" });
   assert.deepEqual(parseRoute("/download"), { page: "download", workId: null, hash: "" });
   assert.deepEqual(parseRoute("/download.html"), { page: "download", workId: null, hash: "" });
   assert.deepEqual(parseRoute("/plugin-builder"), { page: "plugin-builder", workId: null, hash: "" });
@@ -43,6 +45,7 @@ test("parseRoute maps root, subpages, legacy .html URLs, work deep links, and in
   assert.deepEqual(parseRoute("/", "#guide"), { page: "docs", workId: null, hash: "guide" });
   assert.deepEqual(parseRoute("/", "#privacy"), { page: "docs", workId: null, hash: "privacy" });
   assert.equal(routeToPath("community", "msw_abc"), "/work/msw_abc");
+  assert.equal(routeToPath("library"), "/library");
   assert.equal(routeToPath("download"), "/download");
   assert.equal(routeToPath("plugin-builder"), "/plugin-builder");
   assert.equal(routeToPath("creators"), "/creators");

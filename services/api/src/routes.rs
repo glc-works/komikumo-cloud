@@ -28,8 +28,8 @@ use crate::models::{
     CatalogCheckResponse, ChapterCountsResponse, ChapterMetadataInput, CommentRecord, CommentSort,
     CommentVoteResponse, CommentsResponse, EnrichWorkResponse, PostCommentRequest, RateRequest,
     ReportCommentRequest, ReportCommentResponse, ReviewsResponse, SyncChaptersRequest,
-    SyncChaptersResponse, UpdateWorkMetadataRequest, WorkChaptersResponse, WorkListResponse,
-    WorkResolveRequest, WorkSummary,
+    SyncChaptersResponse, UpdateWorkMetadataRequest, UpsertUserLibraryRequest, UserLibraryResponse,
+    WorkChaptersResponse, WorkListResponse, WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::normalize_text;
 use crate::store::{is_self_hosted_cover_url, CatalogBackend, DeleteCommentOutcome};
@@ -183,6 +183,11 @@ pub struct ListCommentsQuery {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct ListUserLibraryQuery {
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct ListCreatorSeriesQuery {
     pub q: Option<String>,
     pub lang: Option<String>,
@@ -292,11 +297,92 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/v1/creators/media/{asset_id}", get(get_creator_media))
         .route("/v1/media/covers/{cover_id}", get(get_catalog_cover))
+        .route("/v1/me/library", get(list_my_library))
+        .route(
+            "/v1/me/library/{work_id}",
+            put(upsert_my_library).delete(delete_my_library),
+        )
         .merge(media_upload_route)
         .merge(batch_contribute_route)
         .layer(TraceLayer::new_for_http())
         .layer(cors)
         .with_state(state)
+}
+
+async fn list_my_library(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<ListUserLibraryQuery>,
+) -> Result<axum::response::Response, StatusCode> {
+    let actor = state
+        .auth
+        .authenticate(&headers)
+        .await
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !check_read_rate(&state, &headers, Some(&actor.sub)) {
+        return Ok(rate_limited_response());
+    }
+    let entries = state
+        .store
+        .list_user_library(&actor.sub, q.status.as_deref())
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "list_my_library failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(UserLibraryResponse { entries }),
+    )
+        .into_response())
+}
+
+async fn upsert_my_library(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(work_id): Path<String>,
+    Json(req): Json<UpsertUserLibraryRequest>,
+) -> Result<axum::response::Response, StatusCode> {
+    let actor = state
+        .auth
+        .authenticate(&headers)
+        .await
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let entry = state
+        .store
+        .upsert_user_library(&actor.sub, &work_id, req)
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "upsert_my_library failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(entry)).into_response())
+}
+
+async fn delete_my_library(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(work_id): Path<String>,
+) -> Result<StatusCode, StatusCode> {
+    let actor = state
+        .auth
+        .authenticate(&headers)
+        .await
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let deleted = state
+        .store
+        .delete_user_library(&actor.sub, &work_id)
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "delete_my_library failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+    if deleted {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(StatusCode::NOT_FOUND)
+    }
 }
 
 async fn health(State(state): State<AppState>) -> Json<serde_json::Value> {
@@ -3338,5 +3424,224 @@ mod tests {
         assert_eq!(details.score_distribution, [0, 0, 0, 1, 1]);
         assert_eq!(details.similar_works.len(), 2);
         assert_eq!(details.similar_works[0].canonical_title, "Modern Blade");
+    }
+
+    #[tokio::test]
+    async fn personal_reading_list_crud_and_isolation() {
+        let app = build_router(test_state(OidcConfig::dev_only()));
+
+        // Anonymous request must be rejected with 401
+        let unauth = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/me/library")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+        // Create a work first
+        let create_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/works/resolve")
+                    .header("content-type", "application/json")
+                    .header("authorization", "Bearer dev:u1:alice")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "title": "Frieren: Beyond Journey's End",
+                            "status": "ongoing",
+                            "fingerprint": {
+                                "normalizedTitle": "frieren beyond journeys end",
+                                "canonicalTags": ["Fantasy", "Adventure"]
+                            }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(create_res.status(), StatusCode::OK);
+        let work: WorkSummary =
+            serde_json::from_slice(&create_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+
+        // Upsert for unknown work returns 404
+        let missing_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/v1/me/library/wrk_nonexistent")
+                    .header("content-type", "application/json")
+                    .header("authorization", "Bearer dev:u1:alice")
+                    .body(Body::from(
+                        serde_json::json!({ "status": "reading" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(missing_res.status(), StatusCode::NOT_FOUND);
+
+        // Alice saves work as reading ch 12, favorite
+        let put_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/v1/me/library/{}", work.work_id))
+                    .header("content-type", "application/json")
+                    .header("authorization", "Bearer dev:u1:alice")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "status": "reading",
+                            "progressChapter": 12.0,
+                            "isFavorite": true
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(put_res.status(), StatusCode::OK);
+        assert_eq!(
+            put_res
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("private, no-store")
+        );
+        let saved: crate::models::UserLibraryEntry =
+            serde_json::from_slice(&put_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(saved.status, "reading");
+        assert_eq!(saved.progress_chapter, Some(12.0));
+        assert!(saved.is_favorite);
+
+        // Alice updates only progressChapter -> status & favorite preserved
+        let patch_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/v1/me/library/{}", work.work_id))
+                    .header("content-type", "application/json")
+                    .header("authorization", "Bearer dev:u1:alice")
+                    .body(Body::from(
+                        serde_json::json!({ "progressChapter": 15.0 }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(patch_res.status(), StatusCode::OK);
+        let updated: crate::models::UserLibraryEntry =
+            serde_json::from_slice(&patch_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(updated.status, "reading");
+        assert_eq!(updated.progress_chapter, Some(15.0));
+        assert!(updated.is_favorite);
+
+        // Bob's library is isolated (empty)
+        let bob_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/me/library")
+                    .header("authorization", "Bearer dev:u2:bob")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bob_res.status(), StatusCode::OK);
+        let bob_list: UserLibraryResponse =
+            serde_json::from_slice(&bob_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert!(bob_list.entries.is_empty());
+
+        // Alice's list filtered by status=reading returns 1 entry; status=completed returns 0
+        let alice_reading = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/me/library?status=reading")
+                    .header("authorization", "Bearer dev:u1:alice")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let alice_list: UserLibraryResponse = serde_json::from_slice(
+            &alice_reading
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes(),
+        )
+        .unwrap();
+        assert_eq!(alice_list.entries.len(), 1);
+        assert_eq!(alice_list.entries[0].progress_chapter, Some(15.0));
+
+        let alice_completed = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/me/library?status=completed")
+                    .header("authorization", "Bearer dev:u1:alice")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let alice_completed_list: UserLibraryResponse = serde_json::from_slice(
+            &alice_completed
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes(),
+        )
+        .unwrap();
+        assert!(alice_completed_list.entries.is_empty());
+
+        // Delete returns 204 and empties Alice's library
+        let del_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/v1/me/library/{}", work.work_id))
+                    .header("authorization", "Bearer dev:u1:alice")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(del_res.status(), StatusCode::NO_CONTENT);
+
+        let after_del = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/me/library")
+                    .header("authorization", "Bearer dev:u1:alice")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let after_list: UserLibraryResponse =
+            serde_json::from_slice(&after_del.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert!(after_list.entries.is_empty());
     }
 }

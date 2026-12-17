@@ -77,6 +77,8 @@ export interface CommentRecord {
   isOwn?: boolean;
 }
 
+import type { ReadingStatus, UserLibraryEntry } from "./LibraryPage";
+
 interface CommunityDetailProps {
   selected: WorkSummary | null;
   onClose: () => void;
@@ -84,6 +86,16 @@ interface CommunityDetailProps {
   fallbackSimilarWorks?: WorkSummary[];
   details?: WorkMetadataDetails | null;
   token: string;
+  canSignIn?: boolean;
+  onSignIn?: () => void;
+  libraryEntry?: UserLibraryEntry | null;
+  librarySaving?: boolean;
+  onSaveLibrary?: (payload: {
+    status?: ReadingStatus;
+    progressChapter?: number;
+    isFavorite?: boolean;
+  }) => void;
+  onRemoveLibrary?: () => void;
   isPreviewMode: boolean;
   webReaderUrl: string;
   apiBase: string;
@@ -135,6 +147,15 @@ interface CommunityDetailProps {
     chaptersEmpty: string;
     chaptersNotice: string;
     openInMsyncBtn: string;
+    continueReadingBtn: string;
+    saveToLibrary: string;
+    removeFromLibrary: string;
+    statusReading: string;
+    statusPlan: string;
+    statusCompleted: string;
+    statusOnHold: string;
+    statusDropped: string;
+    libraryFilterFav: string;
     aliasesHeading: string;
     trackersHeading: string;
     officialLinksHeading: string;
@@ -252,6 +273,12 @@ export function CommunityDetail({
   fallbackSimilarWorks = [],
   details,
   token,
+  canSignIn = false,
+  onSignIn,
+  libraryEntry = null,
+  librarySaving = false,
+  onSaveLibrary,
+  onRemoveLibrary,
   isPreviewMode,
   webReaderUrl,
   apiBase,
@@ -461,9 +488,111 @@ export function CommunityDetail({
                   rel="noopener noreferrer"
                   className="btn-primary btn-sm"
                 >
-                  {labels.openInMsyncBtn}
+                  {libraryEntry ? labels.continueReadingBtn : labels.openInMsyncBtn}
                 </a>
+
+                {!readOnly && onSaveLibrary && !libraryEntry && (token || canSignIn) && (
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    disabled={librarySaving}
+                    onClick={() => {
+                      if (!token) {
+                        onSignIn?.();
+                        return;
+                      }
+                      onSaveLibrary({ status: "plan_to_read" });
+                    }}
+                  >
+                    {librarySaving ? "…" : labels.saveToLibrary}
+                  </button>
+                )}
               </div>
+
+              {!readOnly && onSaveLibrary && libraryEntry && (
+                <div className="detail-library-bar" aria-label="Reading list controls">
+                  <select
+                    className={`detail-status-select status-${libraryEntry.status}`}
+                    value={libraryEntry.status}
+                    disabled={librarySaving}
+                    aria-label="Reading status"
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === "__remove__") {
+                        onRemoveLibrary?.();
+                        return;
+                      }
+                      onSaveLibrary({ status: val as ReadingStatus });
+                    }}
+                  >
+                    <option value="reading">{labels.statusReading}</option>
+                    <option value="plan_to_read">{labels.statusPlan}</option>
+                    <option value="completed">{labels.statusCompleted}</option>
+                    <option value="on_hold">{labels.statusOnHold}</option>
+                    <option value="dropped">{labels.statusDropped}</option>
+                    {onRemoveLibrary && (
+                      <option value="__remove__">✕ {labels.removeFromLibrary}</option>
+                    )}
+                  </select>
+
+                  <div className="progress-stepper">
+                    <button
+                      type="button"
+                      className="stepper-btn"
+                      disabled={librarySaving || (libraryEntry.progressChapter ?? 0) <= 0}
+                      aria-label="Decrease chapter progress"
+                      onClick={() => {
+                        const cur = libraryEntry.progressChapter ?? 0;
+                        const next = Math.max(0, Math.floor(cur) - 1);
+                        onSaveLibrary({ progressChapter: next });
+                      }}
+                    >
+                      −
+                    </button>
+                    <span className="stepper-val">
+                      Ch. {libraryEntry.progressChapter ?? 0}
+                      {selected.latestChapter != null && selected.latestChapter > 0
+                        ? ` / ${selected.latestChapter}`
+                        : ""}
+                    </span>
+                    <button
+                      type="button"
+                      className="stepper-btn"
+                      disabled={librarySaving}
+                      aria-label="Increase chapter progress"
+                      onClick={() => {
+                        const cur = libraryEntry.progressChapter ?? 0;
+                        const next = Math.floor(cur) + 1;
+                        onSaveLibrary({
+                          progressChapter: next,
+                          status:
+                            libraryEntry.status === "plan_to_read"
+                              ? "reading"
+                              : libraryEntry.status,
+                        });
+                      }}
+                    >
+                      +
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    className={
+                      libraryEntry.isFavorite ? "fav-toggle-btn active" : "fav-toggle-btn"
+                    }
+                    disabled={librarySaving}
+                    aria-pressed={libraryEntry.isFavorite}
+                    aria-label={labels.libraryFilterFav}
+                    title={labels.libraryFilterFav}
+                    onClick={() =>
+                      onSaveLibrary({ isFavorite: !libraryEntry.isFavorite })
+                    }
+                  >
+                    {libraryEntry.isFavorite ? "★" : "☆"}
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 

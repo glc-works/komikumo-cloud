@@ -16,6 +16,12 @@ import {
   type WorkSummary,
 } from "./components/CommunityDetail";
 import { DownloadPage } from "./components/DownloadPage";
+import {
+  formatReadingStatus,
+  LibraryPage,
+  type ReadingStatus,
+  type UserLibraryEntry,
+} from "./components/LibraryPage";
 import { DocsPage } from "./components/DocsPage";
 import { FaqPage } from "./components/FaqPage";
 import { ChangelogsPage } from "./components/ChangelogsPage";
@@ -129,6 +135,10 @@ export function App() {
   const [releaseFeed, setReleaseFeed] = useState<ReleaseFeed>(FALLBACK_STABLE_FEED);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [introDismissed, setIntroDismissed] = useState<boolean>(readInitialIntroDismissed);
+
+  const [libraryEntries, setLibraryEntries] = useState<UserLibraryEntry[]>([]);
+  const [libraryLoading, setLibraryLoading] = useState(false);
+  const [librarySavingWorkId, setLibrarySavingWorkId] = useState<string | null>(null);
 
   function dismissIntro() {
     setIntroDismissed(true);
@@ -621,8 +631,102 @@ export function App() {
     }
   }
 
+  const libraryMap = useMemo(() => {
+    const map = new Map<string, UserLibraryEntry>();
+    for (const entry of libraryEntries) {
+      map.set(entry.work.workId, entry);
+    }
+    return map;
+  }, [libraryEntries]);
+
+  function renderCardStatusDot(workId: string) {
+    const entry = libraryMap.get(workId);
+    if (!entry) return null;
+    const label = formatReadingStatus(entry.status, t);
+    const chSuffix = entry.progressChapter != null ? ` · Ch. ${entry.progressChapter}` : "";
+    return (
+      <span
+        className={`card-status-dot status-${entry.status}`}
+        title={`${label}${chSuffix}`}
+        aria-label={`${label}${chSuffix}`}
+      />
+    );
+  }
+
+  useEffect(() => {
+    if (!token || apiOffline) {
+      setLibraryEntries([]);
+      setLibraryLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setLibraryLoading(true);
+    fetch(`${API_BASE}/v1/me/library`, {
+      headers: authHeaders,
+      signal: controller.signal,
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { entries: UserLibraryEntry[] } | null) => {
+        if (data && Array.isArray(data.entries)) {
+          setLibraryEntries(data.entries);
+        }
+      })
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+      })
+      .finally(() => {
+        setLibraryLoading(false);
+      });
+    return () => controller.abort();
+  }, [token, apiOffline, authHeaders]);
+
+  async function handleSaveLibrary(
+    workId: string,
+    payload: { status?: ReadingStatus; progressChapter?: number; isFavorite?: boolean },
+  ) {
+    if (!token || apiOffline) return;
+    setLibrarySavingWorkId(workId);
+    try {
+      const safeId = encodeURIComponent(workId);
+      const res = await fetch(`${API_BASE}/v1/me/library/${safeId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", ...authHeaders },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const saved = (await res.json()) as UserLibraryEntry;
+      setLibraryEntries((prev) => {
+        const rest = prev.filter((e) => e.work.workId !== saved.work.workId);
+        return [saved, ...rest];
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update library");
+    } finally {
+      setLibrarySavingWorkId((cur) => (cur === workId ? null : cur));
+    }
+  }
+
+  async function handleRemoveLibrary(workId: string) {
+    if (!token || apiOffline) return;
+    setLibrarySavingWorkId(workId);
+    try {
+      const safeId = encodeURIComponent(workId);
+      const res = await fetch(`${API_BASE}/v1/me/library/${safeId}`, {
+        method: "DELETE",
+        headers: authHeaders,
+      });
+      if (!res.ok && res.status !== 404) throw new Error(`HTTP ${res.status}`);
+      setLibraryEntries((prev) => prev.filter((e) => e.work.workId !== workId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to remove from library");
+    } finally {
+      setLibrarySavingWorkId((cur) => (cur === workId ? null : cur));
+    }
+  }
+
   const navItems = [
     ["community", t.navCommunity],
+    ["library", t.navLibrary],
     ["creators", t.navCreators],
     ["download", t.navDownload],
     ["plugin-builder", t.navPluginBuilder],
@@ -662,6 +766,9 @@ export function App() {
                 }}
               >
                 {label}
+                {key === "library" && token && libraryEntries.length > 0 && (
+                  <span className="nav-badge">{libraryEntries.length}</span>
+                )}
               </a>
             ))}
             <a
@@ -1091,7 +1198,10 @@ export function App() {
                                 )}
                               </div>
                               <div className="catalog-card-meta">
-                                <strong className="catalog-card-title">{w.canonicalTitle}</strong>
+                                <strong className="catalog-card-title">
+                                  {renderCardStatusDot(w.workId)}
+                                  {w.canonicalTitle}
+                                </strong>
                                 <div className="catalog-card-sub">
                                   <span className="catalog-card-author">
                                     {w.author || (w.status ? w.status : "—")}
@@ -1203,7 +1313,10 @@ export function App() {
                                 )}
                               </div>
                               <div className="catalog-card-meta">
-                                <strong className="catalog-card-title">{w.canonicalTitle}</strong>
+                                <strong className="catalog-card-title">
+                                  {renderCardStatusDot(w.workId)}
+                                  {w.canonicalTitle}
+                                </strong>
                                 <div className="catalog-card-sub">
                                   <span className="catalog-card-author">
                                     {w.author || (w.status ? w.status : "—")}
@@ -1313,7 +1426,10 @@ export function App() {
                               )}
                             </div>
                             <div className="catalog-card-meta">
-                              <strong className="catalog-card-title">{w.canonicalTitle}</strong>
+                              <strong className="catalog-card-title">
+                                  {renderCardStatusDot(w.workId)}
+                                  {w.canonicalTitle}
+                                </strong>
                               <div className="catalog-card-sub">
                                 <span className="catalog-card-author">
                                   {w.author || (w.status ? w.status : "—")}
@@ -1387,49 +1503,36 @@ export function App() {
                 </>
               )}
 
-              <CommunityDetail
-                selected={selected}
-                onClose={() => {
-                  setSelected(null);
-                  navigate("community", null);
-                }}
-                onSelectWork={(nextWork) => {
-                  setSelected(nextWork);
-                  setChapterFilter("");
-                  navigate("community", nextWork.workId);
-                }}
-                fallbackSimilarWorks={fallbackSimilarWorks}
-                details={workDetails}
-                token={token}
-                isPreviewMode={apiOffline}
-                webReaderUrl={WEB_READER_URL}
-                apiBase={API_BASE}
-                chapters={chapters}
-                stars={stars}
-                setStars={setStars}
-                reviewText={reviewText}
-                setReviewText={setReviewText}
-                reviews={reviews}
-                comments={comments}
-                commentSort={commentSort}
-                setCommentSort={setCommentSort}
-                onVoteComment={(cid) => void handleVoteComment(cid)}
-                chapterFilter={chapterFilter}
-                setChapterFilter={setChapterFilter}
-                commentBody={commentBody}
-                setCommentBody={setCommentBody}
-                commentChapter={commentChapter}
-                setCommentChapter={setCommentChapter}
-                commentSpoiler={commentSpoiler}
-                setCommentSpoiler={setCommentSpoiler}
-                revealed={revealed}
-                onReveal={(id) => setRevealed((prev) => ({ ...prev, [id]: true }))}
-                onRateSubmit={(e) => void handleRateSubmit(e)}
-                onCommentSubmit={(e) => void handleCommentSubmit(e)}
-                labels={t}
-              />
             </main>
           </>
+        )}
+
+        {page === "library" && (
+          <LibraryPage
+            lang={lang}
+            token={token}
+            canSignIn={isOidcConfigured()}
+            apiBase={API_BASE}
+            webReaderUrl={WEB_READER_URL}
+            entries={libraryEntries}
+            loading={libraryLoading}
+            savingWorkId={librarySavingWorkId}
+            selectedWorkId={selected?.workId ?? null}
+            onSelectWork={(w) => {
+              setSelected(w);
+              setChapterFilter("");
+            }}
+            onQuickIncrement={(entry) => {
+              const cur = entry.progressChapter ?? 0;
+              void handleSaveLibrary(entry.work.workId, {
+                progressChapter: Math.floor(cur) + 1,
+                status: entry.status === "plan_to_read" ? "reading" : entry.status,
+              });
+            }}
+            onSignIn={() => void startOidcLogin()}
+            onBrowseCatalog={() => navigate("community", null)}
+            labels={t}
+          />
         )}
 
         {page === "download" && (
@@ -1466,6 +1569,62 @@ export function App() {
         {page === "support" && (
           <SupportPage lang={lang} onNavigateCreators={() => navigate("creators")} />
         )}
+
+        <CommunityDetail
+          selected={selected}
+          onClose={() => {
+            setSelected(null);
+            if (page === "community" && routeWorkId) {
+              navigate("community", null);
+            }
+          }}
+          onSelectWork={(nextWork) => {
+            setSelected(nextWork);
+            setChapterFilter("");
+            if (page === "community") {
+              navigate("community", nextWork.workId);
+            }
+          }}
+          fallbackSimilarWorks={fallbackSimilarWorks}
+          details={workDetails}
+          token={token}
+          canSignIn={isOidcConfigured()}
+          onSignIn={() => void startOidcLogin()}
+          libraryEntry={selected ? (libraryMap.get(selected.workId) ?? null) : null}
+          librarySaving={Boolean(selected && librarySavingWorkId === selected.workId)}
+          onSaveLibrary={(payload) => {
+            if (selected) void handleSaveLibrary(selected.workId, payload);
+          }}
+          onRemoveLibrary={() => {
+            if (selected) void handleRemoveLibrary(selected.workId);
+          }}
+          isPreviewMode={apiOffline}
+          webReaderUrl={WEB_READER_URL}
+          apiBase={API_BASE}
+          chapters={chapters}
+          stars={stars}
+          setStars={setStars}
+          reviewText={reviewText}
+          setReviewText={setReviewText}
+          reviews={reviews}
+          comments={comments}
+          commentSort={commentSort}
+          setCommentSort={setCommentSort}
+          onVoteComment={(cid) => void handleVoteComment(cid)}
+          chapterFilter={chapterFilter}
+          setChapterFilter={setChapterFilter}
+          commentBody={commentBody}
+          setCommentBody={setCommentBody}
+          commentChapter={commentChapter}
+          setCommentChapter={setCommentChapter}
+          commentSpoiler={commentSpoiler}
+          setCommentSpoiler={setCommentSpoiler}
+          revealed={revealed}
+          onReveal={(id) => setRevealed((prev) => ({ ...prev, [id]: true }))}
+          onRateSubmit={(e) => void handleRateSubmit(e)}
+          onCommentSubmit={(e) => void handleCommentSubmit(e)}
+          labels={t}
+        />
       </div>
 
       <footer className="site-footer">

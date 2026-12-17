@@ -126,6 +126,14 @@ export function CommandPalette({
                   <CommandShortcut className="cmd-kbd">/</CommandShortcut>
                 </CommandItem>
                 <CommandItem
+                  value="page:library"
+                  keywords={["pustaka", "pustakaku", "library", "daftar baca", "reading list", "bookmarks", "favorit"]}
+                  className={(s) => (s.highlighted ? "cmd-item active" : "cmd-item")}
+                >
+                  <span>{isId ? "Pustakaku (Daftar Bacaan)" : "My Library (Reading List)"}</span>
+                  <CommandShortcut className="cmd-kbd">/library</CommandShortcut>
+                </CommandItem>
+                <CommandItem
                   value="page:creators"
                   keywords={["author", "komikus", "original", "upload", "studio"]}
                   className={(s) => (s.highlighted ? "cmd-item active" : "cmd-item")}

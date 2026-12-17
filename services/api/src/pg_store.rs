@@ -7,16 +7,17 @@ use crate::models::{
     ChapterMetadataInput, CommentRecord, CommentSort, CommentVoteResponse, OfficialLinkRecord,
     PostCommentRequest, RateRequest, ReportCommentResponse, ReviewRecord, SourceAvailabilityRecord,
     SourceAvailabilitySignal, SyncChaptersResponse, TrackerListingRecord,
-    UpdateWorkMetadataRequest, WireExternalIds, WorkAliasRecord, WorkChapterMetadata,
-    WorkMetadataDetailsResponse, WorkResolveRequest, WorkSummary,
+    UpdateWorkMetadataRequest, UpsertUserLibraryRequest, UserLibraryEntry, WireExternalIds,
+    WorkAliasRecord, WorkChapterMetadata, WorkMetadataDetailsResponse, WorkResolveRequest,
+    WorkSummary,
 };
 use crate::normalize::normalize_text;
 use crate::store::{
     is_self_hosted_cover_url, sanitize_alias_record, sanitize_author, sanitize_chapter_number,
     sanitize_chapter_title, sanitize_cover_url, sanitize_official_link, sanitize_published_at,
-    sanitize_release_year, sanitize_source_signal, sanitize_status, sanitize_synopsis,
-    sanitize_tags, sanitize_tracker_listing, should_upgrade_cover, DeleteCommentOutcome,
-    AUTO_HIDE_REPORT_THRESHOLD, MAX_CHAPTER_SYNC_BATCH, MAX_COMMENT_CHARS,
+    sanitize_reading_status, sanitize_release_year, sanitize_source_signal, sanitize_status,
+    sanitize_synopsis, sanitize_tags, sanitize_tracker_listing, should_upgrade_cover,
+    DeleteCommentOutcome, AUTO_HIDE_REPORT_THRESHOLD, MAX_CHAPTER_SYNC_BATCH, MAX_COMMENT_CHARS,
 };
 
 const MIGRATION_0001: &str = include_str!("../migrations/0001_initial_catalog_social.sql");
@@ -25,6 +26,7 @@ const MIGRATION_0003: &str = include_str!("../migrations/0003_creators_publishin
 const MIGRATION_0004: &str = include_str!("../migrations/0004_work_metadata_chapters.sql");
 const MIGRATION_0005: &str = include_str!("../migrations/0005_creator_follows_support.sql");
 const MIGRATION_0006: &str = include_str!("../migrations/0006_work_aliases_trackers_sources.sql");
+const MIGRATION_0007: &str = include_str!("../migrations/0007_user_reading_list.sql");
 
 #[derive(Clone)]
 pub struct PgCatalogStore {
@@ -40,6 +42,7 @@ impl PgCatalogStore {
         sqlx::raw_sql(MIGRATION_0004).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0005).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0006).execute(&pool).await?;
+        sqlx::raw_sql(MIGRATION_0007).execute(&pool).await?;
         Ok(Self { pool })
     }
 
@@ -1877,6 +1880,147 @@ impl PgCatalogStore {
             source_signal_count: source_signal_count.max(0) as usize,
         })
     }
+
+    pub async fn list_user_library(
+        &self,
+        user_sub: &str,
+        status_filter: Option<&str>,
+    ) -> Result<Vec<UserLibraryEntry>, sqlx::Error> {
+        let norm_status = sanitize_reading_status(status_filter);
+        let rows = sqlx::query(
+            r#"
+            SELECT
+                w.work_id,
+                w.canonical_title,
+                w.author,
+                w.synopsis,
+                w.status,
+                w.release_year,
+                w.cover_url,
+                w.canonical_tags,
+                w.mal_id,
+                w.anilist_id,
+                w.kitsu_id,
+                w.mangadex_id,
+                w.mangaupdates_id,
+                COALESCE(ROUND(AVG(r.stars)::numeric, 1)::float8, 0.0) AS average_rating,
+                COUNT(DISTINCT r.user_sub)::bigint AS rating_count,
+                (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) AS comment_count,
+                MAX(CASE WHEN r.user_sub = $1 THEN r.stars ELSE NULL END)::SMALLINT AS user_rating,
+                (SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id) AS chapter_count,
+                (SELECT MAX(wc.chapter_number) FROM work_chapters wc WHERE wc.work_id = w.work_id) AS latest_chapter,
+                rl.status AS list_status,
+                rl.progress_chapter AS list_progress_chapter,
+                rl.is_favorite AS list_is_favorite,
+                rl.updated_at_ms AS list_updated_at_ms
+            FROM user_reading_list rl
+            INNER JOIN canonical_works w ON w.work_id = rl.work_id
+            LEFT JOIN work_ratings r ON r.work_id = w.work_id
+            WHERE rl.user_sub = $1
+              AND ($2::TEXT IS NULL OR rl.status = $2)
+            GROUP BY
+                w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year,
+                w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id,
+                w.mangaupdates_id, rl.status, rl.progress_chapter, rl.is_favorite, rl.updated_at_ms
+            ORDER BY list_updated_at_ms DESC, w.canonical_title ASC
+            LIMIT 500
+            "#,
+        )
+        .bind(user_sub)
+        .bind(norm_status.as_deref())
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let status: String = row.get("list_status");
+                let progress_chapter: Option<f64> = row.get("list_progress_chapter");
+                let is_favorite: bool = row.get("list_is_favorite");
+                let updated_at_ms: i64 = row.get("list_updated_at_ms");
+                let work = row_to_summary(row);
+                UserLibraryEntry {
+                    work,
+                    status,
+                    progress_chapter,
+                    is_favorite,
+                    updated_at_ms,
+                }
+            })
+            .collect())
+    }
+
+    pub async fn upsert_user_library(
+        &self,
+        user_sub: &str,
+        work_id: &str,
+        req: UpsertUserLibraryRequest,
+    ) -> Result<Option<UserLibraryEntry>, sqlx::Error> {
+        let Some(work) = self.get_work(work_id, Some(user_sub)).await? else {
+            return Ok(None);
+        };
+
+        let existing: Option<(String, Option<f64>, bool)> = sqlx::query_as(
+            "SELECT status, progress_chapter, is_favorite FROM user_reading_list WHERE user_sub = $1 AND work_id = $2",
+        )
+        .bind(user_sub)
+        .bind(work_id)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        let status = sanitize_reading_status(req.status.as_deref())
+            .or_else(|| existing.as_ref().map(|e| e.0.clone()))
+            .unwrap_or_else(|| "plan_to_read".to_string());
+        let progress_chapter = match req.progress_chapter {
+            Some(ch) => sanitize_chapter_number(ch),
+            None => existing.as_ref().and_then(|e| e.1),
+        };
+        let is_favorite = req
+            .is_favorite
+            .unwrap_or_else(|| existing.as_ref().is_some_and(|e| e.2));
+        let now = now_ms();
+
+        sqlx::query(
+            r#"
+            INSERT INTO user_reading_list (user_sub, work_id, status, progress_chapter, is_favorite, updated_at_ms)
+            VALUES ($1, $2, $3, $4, $5, $6)
+            ON CONFLICT (user_sub, work_id) DO UPDATE SET
+                status = EXCLUDED.status,
+                progress_chapter = EXCLUDED.progress_chapter,
+                is_favorite = EXCLUDED.is_favorite,
+                updated_at_ms = EXCLUDED.updated_at_ms
+            "#,
+        )
+        .bind(user_sub)
+        .bind(work_id)
+        .bind(&status)
+        .bind(progress_chapter)
+        .bind(is_favorite)
+        .bind(now)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(Some(UserLibraryEntry {
+            work,
+            status,
+            progress_chapter,
+            is_favorite,
+            updated_at_ms: now,
+        }))
+    }
+
+    pub async fn delete_user_library(
+        &self,
+        user_sub: &str,
+        work_id: &str,
+    ) -> Result<bool, sqlx::Error> {
+        let res = sqlx::query("DELETE FROM user_reading_list WHERE user_sub = $1 AND work_id = $2")
+            .bind(user_sub)
+            .bind(work_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(res.rows_affected() > 0)
+    }
 }
 
 fn row_to_summary(row: sqlx::postgres::PgRow) -> WorkSummary {
@@ -2226,5 +2370,41 @@ mod pg_tests {
         assert!(listed_creators
             .iter()
             .any(|s| s.series_id == series.series_id && s.viewer_following));
+
+        // Verify per-user reading list table & queries against real Postgres
+        let saved = store
+            .upsert_user_library(
+                "user-sub-1",
+                &w1.work_id,
+                UpsertUserLibraryRequest {
+                    status: Some("reading".into()),
+                    progress_chapter: Some(45.5),
+                    is_favorite: Some(true),
+                },
+            )
+            .await
+            .expect("upsert user library")
+            .expect("work exists");
+        assert_eq!(saved.status, "reading");
+        assert_eq!(saved.progress_chapter, Some(45.5));
+        assert!(saved.is_favorite);
+
+        let user_list = store
+            .list_user_library("user-sub-1", Some("reading"))
+            .await
+            .expect("list user library");
+        assert_eq!(user_list.len(), 1);
+        assert_eq!(user_list[0].work.work_id, w1.work_id);
+
+        let deleted = store
+            .delete_user_library("user-sub-1", &w1.work_id)
+            .await
+            .expect("delete user library");
+        assert!(deleted);
+        let after_delete = store
+            .list_user_library("user-sub-1", None)
+            .await
+            .expect("list after delete");
+        assert!(after_delete.is_empty());
     }
 }
