@@ -18,18 +18,18 @@ use uuid::Uuid;
 use crate::auth::AuthVerifier;
 use crate::creators::{
     media_url_for, CreateChapterRequest, CreateSeriesRequest, CreatorBackend,
-    CreatorChapterPagesResponse, CreatorChapterSummary, CreatorError, CreatorSeriesDetailResponse,
-    CreatorSeriesListResponse, CreatorSeriesSummary, FollowCreatorResponse, MediaUploadResponse,
-    ReportSeriesRequest, ReportSeriesResponse, UpdateSeriesRequest,
+    CreatorChapterSummary, CreatorError, CreatorSeriesListResponse, CreatorSeriesSummary,
+    FollowCreatorResponse, MediaUploadResponse, ReportSeriesRequest, ReportSeriesResponse,
+    UpdateSeriesRequest,
 };
 use crate::media::{detect_image_mime, MediaError, MediaStore, MAX_MEDIA_BYTES};
 use crate::models::{
     BatchContributeRequest, BatchContributeResponse, CanonicalWorkFingerprint, CatalogCheckRequest,
-    CatalogCheckResponse, CatalogStatsResponse, ChapterCountsResponse, ChapterMetadataInput,
-    CommentRecord, CommentSort, CommentVoteResponse, CommentsResponse, EnrichWorkResponse,
-    PostCommentRequest, RateRequest, ReportCommentRequest, ReportCommentResponse, ReviewsResponse,
-    SyncChaptersRequest, SyncChaptersResponse, UpdateWorkMetadataRequest, WorkChaptersResponse,
-    WorkListResponse, WorkMetadataDetailsResponse, WorkResolveRequest, WorkSummary,
+    CatalogCheckResponse, ChapterCountsResponse, ChapterMetadataInput, CommentRecord, CommentSort,
+    CommentVoteResponse, CommentsResponse, EnrichWorkResponse, PostCommentRequest, RateRequest,
+    ReportCommentRequest, ReportCommentResponse, ReviewsResponse, SyncChaptersRequest,
+    SyncChaptersResponse, UpdateWorkMetadataRequest, WorkChaptersResponse, WorkListResponse,
+    WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::normalize_text;
 use crate::store::{is_self_hosted_cover_url, CatalogBackend, DeleteCommentOutcome};
@@ -50,6 +50,61 @@ const CATALOG_CHECK_RATE_WINDOW: Duration = Duration::from_secs(60);
 const CATALOG_CHECK_RATE_MAX_PER_WINDOW: usize = 60;
 const CATALOG_CHECK_MAX_ITEMS: usize = 200;
 const MAX_BATCH_CONTRIBUTE_BODY_BYTES: usize = 1_048_576;
+const READ_RATE_WINDOW: Duration = Duration::from_secs(60);
+const READ_ANON_RATE_MAX_PER_WINDOW: usize = 90;
+const READ_AUTH_RATE_MAX_PER_WINDOW: usize = 180;
+const LIST_WORKS_MAX_LIMIT: usize = 60;
+const LIST_WORKS_ANON_MAX_OFFSET: usize = 1_800;
+const LIST_WORKS_AUTH_MAX_OFFSET: usize = 10_000;
+const MAX_SEARCH_QUERY_CHARS: usize = 120;
+
+fn client_ip_key(headers: &HeaderMap) -> String {
+    if let Some(ip) = headers
+        .get("cf-connecting-ip")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return ip.chars().take(64).collect();
+    }
+    if let Some(ip) = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(',').next())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return ip.chars().take(64).collect();
+    }
+    if let Some(ip) = headers
+        .get("x-real-ip")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return ip.chars().take(64).collect();
+    }
+    "direct".to_string()
+}
+
+fn check_read_rate(state: &AppState, headers: &HeaderMap, viewer_sub: Option<&str>) -> bool {
+    match viewer_sub {
+        Some(sub) => state.rate_limiter.allow(
+            &format!("read:sub:{sub}"),
+            READ_AUTH_RATE_MAX_PER_WINDOW,
+            READ_RATE_WINDOW,
+        ),
+        None => state.rate_limiter.allow(
+            &format!("read:ip:{}", client_ip_key(headers)),
+            READ_ANON_RATE_MAX_PER_WINDOW,
+            READ_RATE_WINDOW,
+        ),
+    }
+}
+
+fn rate_limited_response() -> axum::response::Response {
+    (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, "60")]).into_response()
+}
 
 fn has_private_index_tag(tags: Option<&[String]>) -> bool {
     let Some(tags) = tags else {
@@ -164,6 +219,7 @@ pub fn build_router(state: AppState) -> Router {
 
     Router::new()
         .route("/health", get(health))
+        .route("/robots.txt", get(api_robots_txt))
         .route("/v1/stats", get(get_stats))
         .route("/v1/works", get(list_works))
         .route("/v1/works/catalog-check", post(catalog_check))
@@ -251,38 +307,86 @@ async fn health(State(state): State<AppState>) -> Json<serde_json::Value> {
     }))
 }
 
+async fn api_robots_txt() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        "User-agent: *\nDisallow: /\n",
+    )
+}
+
 async fn get_stats(
     State(state): State<AppState>,
-) -> Result<Json<CatalogStatsResponse>, StatusCode> {
-    state.store.stats().await.map(Json).map_err(|err| {
+    headers: HeaderMap,
+) -> Result<axum::response::Response, StatusCode> {
+    if !check_read_rate(&state, &headers, None) {
+        return Ok(rate_limited_response());
+    }
+    let stats = state.store.stats().await.map_err(|err| {
         tracing::error!(error = %err, "get_stats failed");
         StatusCode::INTERNAL_SERVER_ERROR
-    })
+    })?;
+    Ok((
+        [(header::CACHE_CONTROL, "public, max-age=30, s-maxage=120")],
+        Json(stats),
+    )
+        .into_response())
 }
 
 async fn list_works(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(query): Query<ListWorksQuery>,
-) -> Result<Json<WorkListResponse>, StatusCode> {
+) -> Result<axum::response::Response, StatusCode> {
     let viewer = state.auth.authenticate(&headers).await;
+    let viewer_sub = viewer.as_ref().map(|v| v.sub.as_str());
+    if !check_read_rate(&state, &headers, viewer_sub) {
+        return Ok(rate_limited_response());
+    }
+    let offset = query.offset.unwrap_or(0);
+    let max_offset = if viewer.is_some() {
+        LIST_WORKS_AUTH_MAX_OFFSET
+    } else {
+        LIST_WORKS_ANON_MAX_OFFSET
+    };
+    if offset > max_offset {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let capped_q = query
+        .q
+        .as_deref()
+        .map(|s| s.chars().take(MAX_SEARCH_QUERY_CHARS).collect::<String>());
     let filter = crate::store::ListWorksFilter {
-        query: query.q.as_deref(),
+        query: capped_q.as_deref(),
         tag: query.tag.as_deref(),
         status: query.status.as_deref(),
         sort: query.sort.as_deref(),
-        limit: query.limit.unwrap_or(60).clamp(1, 200),
-        offset: query.offset.unwrap_or(0),
+        limit: query.limit.unwrap_or(60).clamp(1, LIST_WORKS_MAX_LIMIT),
+        offset,
     };
     let works = state
         .store
-        .list_works(&filter, viewer.as_ref().map(|v| v.sub.as_str()))
+        .list_works(&filter, viewer_sub)
         .await
         .map_err(|err| {
             tracing::error!(error = %err, "list_works failed");
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
-    Ok(Json(WorkListResponse { works }))
+    let cache_control = if viewer.is_some() {
+        "private, max-age=30"
+    } else {
+        "public, max-age=30, s-maxage=120"
+    };
+    Ok((
+        [
+            (header::CACHE_CONTROL, cache_control),
+            (header::VARY, "Authorization"),
+        ],
+        Json(WorkListResponse { works }),
+    )
+        .into_response())
 }
 
 fn spawn_enrich_and_mirror(
@@ -312,6 +416,17 @@ async fn resolve_work(
         return Err(StatusCode::BAD_REQUEST);
     }
     let viewer = state.auth.authenticate(&headers).await;
+    let bucket = viewer
+        .as_ref()
+        .map(|a| format!("resolve:{}", a.sub))
+        .unwrap_or_else(|| format!("resolve:ip:{}", client_ip_key(&headers)));
+    if !state.rate_limiter.allow(
+        &bucket,
+        CATALOG_CHECK_RATE_MAX_PER_WINDOW,
+        CATALOG_CHECK_RATE_WINDOW,
+    ) {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
     let summary = state
         .store
         .resolve_or_create(req, viewer.as_ref().map(|v| v.sub.as_str()))
@@ -355,7 +470,7 @@ async fn catalog_check(
     let bucket = actor
         .as_ref()
         .map(|a| format!("check:{}", a.sub))
-        .unwrap_or_else(|| "check:pub".to_string());
+        .unwrap_or_else(|| format!("check:ip:{}", client_ip_key(&headers)));
     if !state.rate_limiter.allow(
         &bucket,
         CATALOG_CHECK_RATE_MAX_PER_WINDOW,
@@ -423,7 +538,7 @@ async fn contribute_works_batch(
     let bucket = actor
         .as_ref()
         .map(|a| format!("batch:{}", a.sub))
-        .unwrap_or_else(|| "batch:pub".to_string());
+        .unwrap_or_else(|| format!("batch:ip:{}", client_ip_key(&headers)));
     if !state.rate_limiter.allow(
         &bucket,
         BATCH_CONTRIBUTE_RATE_MAX_PER_WINDOW,
@@ -524,22 +639,44 @@ async fn get_work(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(work_id): Path<String>,
-) -> Result<Json<WorkSummary>, StatusCode> {
+) -> Result<axum::response::Response, StatusCode> {
     let viewer = state.auth.authenticate(&headers).await;
-    state
+    let viewer_sub = viewer.as_ref().map(|v| v.sub.as_str());
+    if !check_read_rate(&state, &headers, viewer_sub) {
+        return Ok(rate_limited_response());
+    }
+    let work = state
         .store
-        .get_work(&work_id, viewer.as_ref().map(|v| v.sub.as_str()))
+        .get_work(&work_id, viewer_sub)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .map(Json)
-        .ok_or(StatusCode::NOT_FOUND)
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let cache_control = if viewer.is_some() {
+        "private, max-age=30"
+    } else {
+        "public, max-age=60, s-maxage=300"
+    };
+    Ok((
+        [
+            (header::CACHE_CONTROL, cache_control),
+            (header::VARY, "Authorization"),
+        ],
+        Json(work),
+    )
+        .into_response())
 }
 
 async fn get_work_details(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(work_id): Path<String>,
-) -> Result<Json<WorkMetadataDetailsResponse>, StatusCode> {
-    state
+) -> Result<axum::response::Response, StatusCode> {
+    let viewer = state.auth.authenticate(&headers).await;
+    let viewer_sub = viewer.as_ref().map(|v| v.sub.as_str());
+    if !check_read_rate(&state, &headers, viewer_sub) {
+        return Ok(rate_limited_response());
+    }
+    let mut details = state
         .store
         .get_work_details(&work_id)
         .await
@@ -547,8 +684,25 @@ async fn get_work_details(
             tracing::error!(error = %err, "get_work_details failed");
             StatusCode::INTERNAL_SERVER_ERROR
         })?
-        .map(Json)
-        .ok_or(StatusCode::NOT_FOUND)
+        .ok_or(StatusCode::NOT_FOUND)?;
+    // Gate crowdsourced opaque sourceAvailability behind GLC OIDC authentication so anonymous
+    // web scrapers only receive public catalog metadata (aliases, trackers, official links).
+    if viewer.is_none() {
+        details.source_availability.clear();
+    }
+    let cache_control = if viewer.is_some() {
+        "private, max-age=60"
+    } else {
+        "public, max-age=60, s-maxage=300"
+    };
+    Ok((
+        [
+            (header::CACHE_CONTROL, cache_control),
+            (header::VARY, "Authorization"),
+        ],
+        Json(details),
+    )
+        .into_response())
 }
 
 async fn rate_work(
@@ -573,15 +727,23 @@ async fn rate_work(
 
 async fn list_reviews(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(work_id): Path<String>,
-) -> Result<Json<ReviewsResponse>, StatusCode> {
-    state
+) -> Result<axum::response::Response, StatusCode> {
+    if !check_read_rate(&state, &headers, None) {
+        return Ok(rate_limited_response());
+    }
+    let reviews = state
         .store
         .list_reviews(&work_id)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .map(|reviews| Json(ReviewsResponse { reviews }))
-        .ok_or(StatusCode::NOT_FOUND)
+        .ok_or(StatusCode::NOT_FOUND)?;
+    Ok((
+        [(header::CACHE_CONTROL, "public, max-age=30, s-maxage=120")],
+        Json(ReviewsResponse { reviews }),
+    )
+        .into_response())
 }
 
 async fn update_work_metadata(
@@ -664,9 +826,13 @@ async fn enrich_work(
 
 async fn list_work_chapters(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(work_id): Path<String>,
-) -> Result<Json<WorkChaptersResponse>, StatusCode> {
-    state
+) -> Result<axum::response::Response, StatusCode> {
+    if !check_read_rate(&state, &headers, None) {
+        return Ok(rate_limited_response());
+    }
+    let chapters = state
         .store
         .list_work_chapters(&work_id)
         .await
@@ -674,8 +840,12 @@ async fn list_work_chapters(
             tracing::error!(error = %err, "list_work_chapters failed");
             StatusCode::INTERNAL_SERVER_ERROR
         })?
-        .map(|chapters| Json(WorkChaptersResponse { chapters }))
-        .ok_or(StatusCode::NOT_FOUND)
+        .ok_or(StatusCode::NOT_FOUND)?;
+    Ok((
+        [(header::CACHE_CONTROL, "public, max-age=60, s-maxage=300")],
+        Json(WorkChaptersResponse { chapters }),
+    )
+        .into_response())
 }
 
 async fn sync_work_chapters(
@@ -688,7 +858,7 @@ async fn sync_work_chapters(
     let bucket = actor
         .as_ref()
         .map(|a| format!("chsync:{}", a.sub))
-        .unwrap_or_else(|| format!("chsync:pub:{work_id}"));
+        .unwrap_or_else(|| format!("chsync:ip:{}:{work_id}", client_ip_key(&headers)));
     if !state.rate_limiter.allow(
         &bucket,
         CHAPTER_SYNC_RATE_MAX_PER_WINDOW,
@@ -710,15 +880,23 @@ async fn sync_work_chapters(
 
 async fn list_chapter_counts(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(work_id): Path<String>,
-) -> Result<Json<ChapterCountsResponse>, StatusCode> {
-    state
+) -> Result<axum::response::Response, StatusCode> {
+    if !check_read_rate(&state, &headers, None) {
+        return Ok(rate_limited_response());
+    }
+    let counts = state
         .store
         .list_chapter_counts(&work_id)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .map(|counts| Json(ChapterCountsResponse { counts }))
-        .ok_or(StatusCode::NOT_FOUND)
+        .ok_or(StatusCode::NOT_FOUND)?;
+    Ok((
+        [(header::CACHE_CONTROL, "public, max-age=30, s-maxage=120")],
+        Json(ChapterCountsResponse { counts }),
+    )
+        .into_response())
 }
 
 async fn list_comments(
@@ -726,20 +904,31 @@ async fn list_comments(
     headers: HeaderMap,
     Path(work_id): Path<String>,
     Query(query): Query<ListCommentsQuery>,
-) -> Result<Json<CommentsResponse>, StatusCode> {
+) -> Result<axum::response::Response, StatusCode> {
     let viewer = state.auth.authenticate(&headers).await;
-    state
+    let viewer_sub = viewer.as_ref().map(|v| v.sub.as_str());
+    if !check_read_rate(&state, &headers, viewer_sub) {
+        return Ok(rate_limited_response());
+    }
+    let comments = state
         .store
-        .list_comments(
-            &work_id,
-            query.chapter,
-            query.sort,
-            viewer.as_ref().map(|v| v.sub.as_str()),
-        )
+        .list_comments(&work_id, query.chapter, query.sort, viewer_sub)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .map(|comments| Json(CommentsResponse { comments }))
-        .ok_or(StatusCode::NOT_FOUND)
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let cache_control = if viewer.is_some() {
+        "private, max-age=15"
+    } else {
+        "public, max-age=30, s-maxage=60"
+    };
+    Ok((
+        [
+            (header::CACHE_CONTROL, cache_control),
+            (header::VARY, "Authorization"),
+        ],
+        Json(CommentsResponse { comments }),
+    )
+        .into_response())
 }
 
 async fn post_comment(
@@ -847,8 +1036,12 @@ async fn list_creator_series(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(query): Query<ListCreatorSeriesQuery>,
-) -> Result<Json<CreatorSeriesListResponse>, StatusCode> {
+) -> Result<axum::response::Response, StatusCode> {
     let viewer = state.auth.authenticate(&headers).await;
+    let viewer_sub = viewer.as_ref().map(|v| v.sub.as_str());
+    if !check_read_rate(&state, &headers, viewer_sub) {
+        return Ok(rate_limited_response());
+    }
     if (query.mine || query.following) && viewer.is_none() {
         return Err(StatusCode::UNAUTHORIZED);
     }
@@ -862,11 +1055,23 @@ async fn list_creator_series(
             sort,
             query.mine,
             query.following,
-            viewer.as_ref().map(|v| v.sub.as_str()),
+            viewer_sub,
         )
         .await
         .map_err(map_creator_err)?;
-    Ok(Json(CreatorSeriesListResponse { series }))
+    let cache_control = if viewer.is_some() || query.mine || query.following {
+        "private, max-age=30"
+    } else {
+        "public, max-age=30, s-maxage=120"
+    };
+    Ok((
+        [
+            (header::CACHE_CONTROL, cache_control),
+            (header::VARY, "Authorization"),
+        ],
+        Json(CreatorSeriesListResponse { series }),
+    )
+        .into_response())
 }
 
 async fn create_creator_series(
@@ -923,14 +1128,18 @@ async fn get_creator_series(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id_or_slug): Path<String>,
-) -> Result<Json<CreatorSeriesDetailResponse>, StatusCode> {
+) -> Result<axum::response::Response, StatusCode> {
     let viewer = state.auth.authenticate(&headers).await;
+    let viewer_sub = viewer.as_ref().map(|v| v.sub.as_str());
+    if !check_read_rate(&state, &headers, viewer_sub) {
+        return Ok(rate_limited_response());
+    }
     let detail = state
         .creators
-        .get_series_detail(&id_or_slug, viewer.as_ref().map(|v| v.sub.as_str()))
+        .get_series_detail(&id_or_slug, viewer_sub)
         .await
         .map_err(map_creator_err)?;
-    Ok(Json(detail))
+    Ok(Json(detail).into_response())
 }
 
 async fn update_creator_series(
@@ -1033,14 +1242,18 @@ async fn get_creator_chapter_pages(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(chapter_id): Path<String>,
-) -> Result<Json<CreatorChapterPagesResponse>, StatusCode> {
+) -> Result<axum::response::Response, StatusCode> {
     let viewer = state.auth.authenticate(&headers).await;
+    let viewer_sub = viewer.as_ref().map(|v| v.sub.as_str());
+    if !check_read_rate(&state, &headers, viewer_sub) {
+        return Ok(rate_limited_response());
+    }
     let pages = state
         .creators
-        .get_chapter_pages(&chapter_id, viewer.as_ref().map(|v| v.sub.as_str()))
+        .get_chapter_pages(&chapter_id, viewer_sub)
         .await
         .map_err(map_creator_err)?;
-    Ok(Json(pages))
+    Ok(Json(pages).into_response())
 }
 
 async fn upload_creator_media(
@@ -1189,6 +1402,8 @@ async fn toggle_follow_creator(
 mod tests {
     use super::*;
     use crate::auth::OidcConfig;
+    use crate::creators::{CreatorChapterPagesResponse, CreatorSeriesDetailResponse};
+    use crate::models::{CatalogStatsResponse, WorkMetadataDetailsResponse};
     use axum::body::Body;
     use axum::http::Request;
     use http_body_util::BodyExt;
@@ -2675,8 +2890,9 @@ mod tests {
         assert!(!chk.results[1].exists);
         assert!(chk.results[1].needs_metadata);
 
-        // Fetch work details and verify URL-shaped sourceKey was rejected while opaque ID persisted
-        let det_resp = app
+        // Anonymous fetch receives public metadata (aliases, trackers) but hides sourceAvailability
+        let anon_det_resp = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .method("GET")
@@ -2686,12 +2902,52 @@ mod tests {
             )
             .await
             .unwrap();
+        assert_eq!(anon_det_resp.status(), StatusCode::OK);
+        assert!(anon_det_resp
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .contains("public"));
+        let anon_det: WorkMetadataDetailsResponse = serde_json::from_slice(
+            &anon_det_resp
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes(),
+        )
+        .unwrap();
+        assert_eq!(anon_det.tracker_listings.len(), 1);
+        assert_eq!(
+            anon_det.tracker_listings[0].listed_title,
+            "Na Honjaman Level Up"
+        );
+        assert!(anon_det.source_availability.is_empty());
+
+        // Authenticated fetch receives opaque non-URL sourceAvailability with private cache header
+        let det_resp = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/v1/works/{work_id}/details"))
+                    .header("authorization", "Bearer dev:reader-1:reader1")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
         assert_eq!(det_resp.status(), StatusCode::OK);
+        assert!(det_resp
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .contains("private"));
         let det: WorkMetadataDetailsResponse =
             serde_json::from_slice(&det_resp.into_body().collect().await.unwrap().to_bytes())
                 .unwrap();
         assert_eq!(det.tracker_listings.len(), 1);
-        assert_eq!(det.tracker_listings[0].listed_title, "Na Honjaman Level Up");
         assert_eq!(det.source_availability.len(), 1);
         assert_eq!(det.source_availability[0].source_key, "mihon:987654321");
         assert_eq!(det.source_availability[0].latest_chapter, Some(200.0));
@@ -2829,5 +3085,133 @@ mod tests {
         assert_eq!(stats.enriched_work_count, 1);
         assert!(stats.alias_count >= 2);
         assert_eq!(stats.source_signal_count, 1);
+    }
+
+    #[tokio::test]
+    async fn anti_crawl_rate_limit_offset_cap_and_robots_txt() {
+        let app = build_router(test_state(OidcConfig::dev_only()));
+
+        // 1. API /robots.txt blocks indexing of raw JSON endpoints
+        let robots_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/robots.txt")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(robots_resp.status(), StatusCode::OK);
+        let robots_body = String::from_utf8(
+            robots_resp
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(robots_body.contains("Disallow: /"));
+
+        // 2. Anonymous deep offset scraping is rejected with 400
+        let deep_anon = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/v1/works?offset=5000")
+                    .header("cf-connecting-ip", "203.0.113.10")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(deep_anon.status(), StatusCode::BAD_REQUEST);
+
+        // Authenticated user can paginate deeper
+        let deep_auth = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/v1/works?offset=5000")
+                    .header("authorization", "Bearer dev:reader-2:reader2")
+                    .header("cf-connecting-ip", "203.0.113.10")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(deep_auth.status(), StatusCode::OK);
+
+        // 3. Per-IP anonymous read rate limiter trips at 91st request with 429 + Retry-After,
+        // without blocking a different IP or an authenticated user on the same CG-NAT IP
+        for _ in 0..READ_ANON_RATE_MAX_PER_WINDOW {
+            let r = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("GET")
+                        .uri("/v1/stats")
+                        .header("cf-connecting-ip", "198.51.100.77")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(r.status(), StatusCode::OK);
+        }
+
+        let blocked = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/v1/stats")
+                    .header("cf-connecting-ip", "198.51.100.77")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(blocked.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(
+            blocked
+                .headers()
+                .get(header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok()),
+            Some("60")
+        );
+
+        let other_ip = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/v1/stats")
+                    .header("cf-connecting-ip", "198.51.100.88")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(other_ip.status(), StatusCode::OK);
+
+        let same_ip_auth = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/v1/works")
+                    .header("cf-connecting-ip", "198.51.100.77")
+                    .header("authorization", "Bearer dev:reader-3:reader3")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(same_ip_auth.status(), StatusCode::OK);
     }
 }
