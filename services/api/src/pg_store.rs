@@ -2368,6 +2368,12 @@ fn now_ms() -> i64 {
 }
 
 #[cfg(test)]
+pub(crate) fn test_pg_lock() -> &'static tokio::sync::Mutex<()> {
+    static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+#[cfg(test)]
 mod pg_tests {
     use super::*;
     use crate::models::{CanonicalWorkFingerprint, WireExternalIds};
@@ -2377,9 +2383,16 @@ mod pg_tests {
         let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
             return;
         };
+        let _guard = test_pg_lock().lock().await;
         let store = PgCatalogStore::connect(&url)
             .await
             .expect("connect test postgres");
+        sqlx::query(
+            "TRUNCATE TABLE user_reading_list, work_source_availability, work_official_links, work_tracker_listings, work_chapters, comment_reports, comment_votes, work_comments, work_ratings, work_aliases, canonical_works, creator_reports, creator_follows, creator_chapters, creator_series, creator_media, catalog_seed_state RESTART IDENTITY CASCADE",
+        )
+        .execute(&store.pool())
+        .await
+        .expect("truncate test tables");
 
         // Resolve same work via MAL ID + edition suffix, ensure deduplication & idempotency
         let w1 = store

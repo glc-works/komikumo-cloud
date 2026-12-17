@@ -136,7 +136,7 @@ export function PluginBuilderPage({ lang }: Props) {
         ok: true as const,
         jsonText: JSON.stringify(bundle, null, 2),
         pluginId:
-          ((bundle.manifest as { pluginId?: string } | undefined)?.pluginId) ||
+          (bundle.manifest as { pluginId?: string } | undefined)?.pluginId ||
           slugifyPluginId(sourceLang, name),
       };
     } catch (err) {
@@ -214,9 +214,7 @@ export function PluginBuilderPage({ lang }: Props) {
       const parsed = new URL(cleanUrl);
       if (parsed.protocol !== "https:") {
         throw new Error(
-          isId
-            ? "URL repo harus menggunakan https://"
-            : "Repository URL must use https://",
+          isId ? "URL repo harus menggunakan https://" : "Repository URL must use https://",
         );
       }
       const res = await fetch(cleanUrl, { headers: { Accept: "application/json" } });
@@ -280,11 +278,7 @@ export function PluginBuilderPage({ lang }: Props) {
         <div className="pb-header">
           <div className="pb-header-copy">
             <p className="kicker">NO-CODE PORTABLE PLUGIN STUDIO · BYOR</p>
-            <h1>
-              {isId
-                ? "Plugin Studio & Repo Inspector"
-                : "Plugin Studio & Repo Inspector"}
-            </h1>
+            <h1>{isId ? "Plugin Studio & Repo Inspector" : "Plugin Studio & Repo Inspector"}</h1>
             <p className="muted">
               {isId
                 ? "Buat plugin sumber lintas platform (.msync-src.json) tanpa compile APK, atau audit & pasang repo komunitas pihak ketiga langsung dari browsermu."
@@ -315,551 +309,570 @@ export function PluginBuilderPage({ lang }: Props) {
 
           <TabsPanel value="builder">
             <div className="pb-workspace">
-            <div className="pb-card">
-              <div className="pb-card-head">
-                <h3>{isId ? "1. Konfigurasi Sumber" : "1. Source Configuration"}</h3>
-                <span className="pill">
-                  {selectedMeta.kind === "declarative_json" ? "JSON API" : "HTML"}
-                </span>
-              </div>
-
-              <label className="pb-field">
-                <span>{isId ? "Keluarga CMS" : "CMS Family"}</span>
-                <UiSelect
-                  fullWidth
-                  searchable
-                  ariaLabel={isId ? "Keluarga CMS" : "CMS Family"}
-                  searchPlaceholder={isId ? "Cari CMS…" : "Search CMS…"}
-                  emptyText={isId ? "CMS tidak ditemukan." : "No matching CMS."}
-                  value={template}
-                  onChange={(v) => setTemplate(v as PluginTemplateKey)}
-                  options={PLUGIN_TEMPLATES.map((tpl) => ({
-                    value: tpl.key,
-                    label: tpl.label,
-                    meta: tpl.kind === "declarative_json" ? "JSON API" : "HTML",
-                  }))}
-                />
-                <small className="muted">
-                  {isId ? selectedMeta.summaryId : selectedMeta.summaryEn}
-                </small>
-              </label>
-
-              <div className="pb-row-split">
-                <label className="pb-field">
-                  <span>{isId ? "Nama Sumber" : "Source Name"}</span>
-                  <input
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="My Favorite Reader"
-                  />
-                </label>
+              <div className="pb-card">
+                <div className="pb-card-head">
+                  <h3>{isId ? "1. Konfigurasi Sumber" : "1. Source Configuration"}</h3>
+                  <span className="pill">
+                    {selectedMeta.kind === "declarative_json" ? "JSON API" : "HTML"}
+                  </span>
+                </div>
 
                 <label className="pb-field">
-                  <span>{isId ? "Bahasa" : "Lang"}</span>
-                  <input
-                    type="text"
-                    value={sourceLang}
-                    onChange={(e) => setSourceLang(e.target.value)}
-                    placeholder="id / en"
+                  <span>{isId ? "Keluarga CMS" : "CMS Family"}</span>
+                  <UiSelect
+                    fullWidth
+                    searchable
+                    ariaLabel={isId ? "Keluarga CMS" : "CMS Family"}
+                    searchPlaceholder={isId ? "Cari CMS…" : "Search CMS…"}
+                    emptyText={isId ? "CMS tidak ditemukan." : "No matching CMS."}
+                    value={template}
+                    onChange={(v) => setTemplate(v as PluginTemplateKey)}
+                    options={PLUGIN_TEMPLATES.map((tpl) => ({
+                      value: tpl.key,
+                      label: tpl.label,
+                      meta: tpl.kind === "declarative_json" ? "JSON API" : "HTML",
+                    }))}
                   />
+                  <small className="muted">
+                    {isId ? selectedMeta.summaryId : selectedMeta.summaryEn}
+                  </small>
                 </label>
-              </div>
 
-              <label className="pb-field">
-                <span>Base URL (HTTPS)</span>
-                <input
-                  type="url"
-                  value={baseUrl}
-                  onChange={(e) => setBaseUrl(e.target.value)}
-                  placeholder="https://example.org"
-                />
-              </label>
-
-              {template === "mangathemesia" && (
-                <label className="pb-field">
-                  <span>Manga URL Directory</span>
-                  <input
-                    type="text"
-                    value={mangaUrlDirectory}
-                    onChange={(e) => setMangaUrlDirectory(e.target.value)}
-                    placeholder="/manga atau /series atau /komik"
-                  />
-                </label>
-              )}
-
-              {template === "madara" && (
-                <div className="pb-subbox">
+                <div className="pb-row-split">
                   <label className="pb-field">
-                    <span>Manga URL Path Segment</span>
+                    <span>{isId ? "Nama Sumber" : "Source Name"}</span>
                     <input
                       type="text"
-                      value={mangaSubString}
-                      onChange={(e) => setMangaSubString(e.target.value)}
-                      placeholder="manga"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="My Favorite Reader"
                     />
                   </label>
-                  <label className="checkbox-label">
+
+                  <label className="pb-field">
+                    <span>{isId ? "Bahasa" : "Lang"}</span>
                     <input
-                      type="checkbox"
-                      checked={useAjaxChapters}
-                      onChange={(e) => setUseAjaxChapters(e.target.checked)}
+                      type="text"
+                      value={sourceLang}
+                      onChange={(e) => setSourceLang(e.target.value)}
+                      placeholder="id / en"
                     />
-                    <span>Use POST /ajax/chapters/</span>
                   </label>
                 </div>
-              )}
 
-              {(template === "heancms" || template === "iken") && (
                 <label className="pb-field">
-                  <span>
-                    API Base URL ({isId ? "kosongkan untuk api.<domain>" : "blank for api.<domain>"})
-                  </span>
+                  <span>Base URL (HTTPS)</span>
                   <input
                     type="url"
-                    value={apiUrl}
-                    onChange={(e) => setApiUrl(e.target.value)}
-                    placeholder="https://api.example.org"
+                    value={baseUrl}
+                    onChange={(e) => setBaseUrl(e.target.value)}
+                    placeholder="https://example.org"
                   />
                 </label>
-              )}
 
-              {template === "custom" && (
-                <div className="pb-subbox">
-                  <strong className="pb-subbox-title">
-                    Custom URL Templates &amp; CSS Selectors
-                  </strong>
-                  <input
-                    type="text"
-                    value={custom.popularUrlTemplate}
-                    onChange={(e) =>
-                      setCustom((prev) => ({ ...prev, popularUrlTemplate: e.target.value }))
-                    }
-                    placeholder="Popular URL template"
-                  />
-                  <input
-                    type="text"
-                    value={custom.searchUrlTemplate}
-                    onChange={(e) =>
-                      setCustom((prev) => ({ ...prev, searchUrlTemplate: e.target.value }))
-                    }
-                    placeholder="Search URL template ({query}, {page})"
-                  />
-                  <div className="pb-row-equal">
+                {template === "mangathemesia" && (
+                  <label className="pb-field">
+                    <span>Manga URL Directory</span>
                     <input
                       type="text"
-                      value={custom.searchItem}
-                      onChange={(e) =>
-                        setCustom((prev) => ({ ...prev, searchItem: e.target.value }))
-                      }
-                      placeholder="Card (.manga-card)"
+                      value={mangaUrlDirectory}
+                      onChange={(e) => setMangaUrlDirectory(e.target.value)}
+                      placeholder="/manga atau /series atau /komik"
                     />
-                    <input
-                      type="text"
-                      value={custom.searchTitle}
-                      onChange={(e) =>
-                        setCustom((prev) => ({ ...prev, searchTitle: e.target.value }))
-                      }
-                      placeholder="Title (.title)"
-                    />
-                    <input
-                      type="text"
-                      value={custom.chapterItem}
-                      onChange={(e) =>
-                        setCustom((prev) => ({ ...prev, chapterItem: e.target.value }))
-                      }
-                      placeholder="Chapter (.chapter-list li)"
-                    />
-                    <input
-                      type="text"
-                      value={custom.pageImage}
-                      onChange={(e) =>
-                        setCustom((prev) => ({ ...prev, pageImage: e.target.value }))
-                      }
-                      placeholder="Page img (.reader img)"
-                    />
-                  </div>
-                </div>
-              )}
+                  </label>
+                )}
 
-              <details className="pb-advanced">
-                <summary>
-                  {isId
-                    ? "Opsi Lanjutan, Login Akun Situs & Host CDN"
-                    : "Advanced Options, Source Account Login & CDN Hosts"}
-                </summary>
-                <div className="pb-advanced-body">
-                  <div className="pb-row-split">
+                {template === "madara" && (
+                  <div className="pb-subbox">
                     <label className="pb-field">
-                      <span>Plugin ID ({isId ? "otomatis jika kosong" : "auto if blank"})</span>
+                      <span>Manga URL Path Segment</span>
                       <input
                         type="text"
-                        value={customPluginId}
-                        onChange={(e) => setCustomPluginId(e.target.value)}
-                        placeholder={slugifyPluginId(sourceLang, name)}
+                        value={mangaSubString}
+                        onChange={(e) => setMangaSubString(e.target.value)}
+                        placeholder="manga"
                       />
                     </label>
-                    <label className="pb-field">
-                      <span>Version</span>
+                    <label className="checkbox-label">
                       <input
-                        type="text"
-                        value={version}
-                        onChange={(e) => setVersion(e.target.value)}
-                        placeholder="1.0.0"
+                        type="checkbox"
+                        checked={useAjaxChapters}
+                        onChange={(e) => setUseAjaxChapters(e.target.checked)}
                       />
+                      <span>Use POST /ajax/chapters/</span>
                     </label>
                   </div>
+                )}
 
+                {(template === "heancms" || template === "iken") && (
                   <label className="pb-field">
                     <span>
-                      {isId
-                        ? "Host CDN Gambar Tambahan (pisah koma)"
-                        : "Extra Image CDN Hosts (comma-separated)"}
+                      API Base URL (
+                      {isId ? "kosongkan untuk api.<domain>" : "blank for api.<domain>"})
                     </span>
                     <input
-                      type="text"
-                      value={extraHostsRaw}
-                      onChange={(e) => setExtraHostsRaw(e.target.value)}
-                      placeholder="cdn.example.org, img.example.net"
+                      type="url"
+                      value={apiUrl}
+                      onChange={(e) => setApiUrl(e.target.value)}
+                      placeholder="https://api.example.org"
                     />
                   </label>
+                )}
 
+                {template === "custom" && (
                   <div className="pb-subbox">
                     <strong className="pb-subbox-title">
-                      {isId
-                        ? "Dukungan Login Akun Situs (Lokal di Device)"
-                        : "Optional Site Account Login (Stored Locally on Device)"}
+                      Custom URL Templates &amp; CSS Selectors
                     </strong>
+                    <input
+                      type="text"
+                      value={custom.popularUrlTemplate}
+                      onChange={(e) =>
+                        setCustom((prev) => ({ ...prev, popularUrlTemplate: e.target.value }))
+                      }
+                      placeholder="Popular URL template"
+                    />
+                    <input
+                      type="text"
+                      value={custom.searchUrlTemplate}
+                      onChange={(e) =>
+                        setCustom((prev) => ({ ...prev, searchUrlTemplate: e.target.value }))
+                      }
+                      placeholder="Search URL template ({query}, {page})"
+                    />
+                    <div className="pb-row-equal">
+                      <input
+                        type="text"
+                        value={custom.searchItem}
+                        onChange={(e) =>
+                          setCustom((prev) => ({ ...prev, searchItem: e.target.value }))
+                        }
+                        placeholder="Card (.manga-card)"
+                      />
+                      <input
+                        type="text"
+                        value={custom.searchTitle}
+                        onChange={(e) =>
+                          setCustom((prev) => ({ ...prev, searchTitle: e.target.value }))
+                        }
+                        placeholder="Title (.title)"
+                      />
+                      <input
+                        type="text"
+                        value={custom.chapterItem}
+                        onChange={(e) =>
+                          setCustom((prev) => ({ ...prev, chapterItem: e.target.value }))
+                        }
+                        placeholder="Chapter (.chapter-list li)"
+                      />
+                      <input
+                        type="text"
+                        value={custom.pageImage}
+                        onChange={(e) =>
+                          setCustom((prev) => ({ ...prev, pageImage: e.target.value }))
+                        }
+                        placeholder="Page img (.reader img)"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <details className="pb-advanced">
+                  <summary>
+                    {isId
+                      ? "Opsi Lanjutan, Login Akun Situs & Host CDN"
+                      : "Advanced Options, Source Account Login & CDN Hosts"}
+                  </summary>
+                  <div className="pb-advanced-body">
+                    <div className="pb-row-split">
+                      <label className="pb-field">
+                        <span>Plugin ID ({isId ? "otomatis jika kosong" : "auto if blank"})</span>
+                        <input
+                          type="text"
+                          value={customPluginId}
+                          onChange={(e) => setCustomPluginId(e.target.value)}
+                          placeholder={slugifyPluginId(sourceLang, name)}
+                        />
+                      </label>
+                      <label className="pb-field">
+                        <span>Version</span>
+                        <input
+                          type="text"
+                          value={version}
+                          onChange={(e) => setVersion(e.target.value)}
+                          placeholder="1.0.0"
+                        />
+                      </label>
+                    </div>
+
                     <label className="pb-field">
-                      <span>{isId ? "Metode Login Sumber" : "Source Auth Method"}</span>
-                      <UiSelect
-                        fullWidth
-                        ariaLabel={isId ? "Metode Login Sumber" : "Source Auth Method"}
-                        value={authType}
-                        onChange={(v) => setAuthType(v as PluginAuthType)}
-                        options={[
-                          {
-                            value: "none",
-                            label: isId ? "Tidak perlu login (Publik)" : "No login required (Public)",
-                          },
-                          {
-                            value: "webview_cookie",
-                            label: isId
-                              ? "Session Cookie / WebView (VIP / Bookmark)"
-                              : "Session Cookie / WebView (VIP / Bookmarks)",
-                          },
-                          {
-                            value: "bearer_token",
-                            label: "API Bearer Token / Header Key",
-                          },
-                          { value: "basic_auth", label: "HTTP Basic Auth" },
-                        ]}
+                      <span>
+                        {isId
+                          ? "Host CDN Gambar Tambahan (pisah koma)"
+                          : "Extra Image CDN Hosts (comma-separated)"}
+                      </span>
+                      <input
+                        type="text"
+                        value={extraHostsRaw}
+                        onChange={(e) => setExtraHostsRaw(e.target.value)}
+                        placeholder="cdn.example.org, img.example.net"
                       />
                     </label>
 
-                    {authType !== "none" && (
+                    <div className="pb-subbox">
+                      <strong className="pb-subbox-title">
+                        {isId
+                          ? "Dukungan Login Akun Situs (Lokal di Device)"
+                          : "Optional Site Account Login (Stored Locally on Device)"}
+                      </strong>
                       <label className="pb-field">
-                        <span>Login URL (HTTPS, {isId ? "opsional" : "optional"})</span>
-                        <input
-                          type="url"
-                          value={authLoginUrl}
-                          onChange={(e) => setAuthLoginUrl(e.target.value)}
-                          placeholder={`${baseUrl.replace(/\/+$/, "")}/login`}
+                        <span>{isId ? "Metode Login Sumber" : "Source Auth Method"}</span>
+                        <UiSelect
+                          fullWidth
+                          ariaLabel={isId ? "Metode Login Sumber" : "Source Auth Method"}
+                          value={authType}
+                          onChange={(v) => setAuthType(v as PluginAuthType)}
+                          options={[
+                            {
+                              value: "none",
+                              label: isId
+                                ? "Tidak perlu login (Publik)"
+                                : "No login required (Public)",
+                            },
+                            {
+                              value: "webview_cookie",
+                              label: isId
+                                ? "Session Cookie / WebView (VIP / Bookmark)"
+                                : "Session Cookie / WebView (VIP / Bookmarks)",
+                            },
+                            {
+                              value: "bearer_token",
+                              label: "API Bearer Token / Header Key",
+                            },
+                            { value: "basic_auth", label: "HTTP Basic Auth" },
+                          ]}
                         />
                       </label>
-                    )}
 
-                    {authType === "bearer_token" && (
-                      <label className="pb-field">
-                        <span>
-                          {isId
-                            ? "Nama Header (kosongkan = Authorization)"
-                            : "Header Name (blank = Authorization)"}
-                        </span>
-                        <input
-                          type="text"
-                          value={authHeaderName}
-                          onChange={(e) => setAuthHeaderName(e.target.value)}
-                          placeholder="Authorization / X-Api-Key"
-                        />
-                      </label>
-                    )}
+                      {authType !== "none" && (
+                        <label className="pb-field">
+                          <span>Login URL (HTTPS, {isId ? "opsional" : "optional"})</span>
+                          <input
+                            type="url"
+                            value={authLoginUrl}
+                            onChange={(e) => setAuthLoginUrl(e.target.value)}
+                            placeholder={`${baseUrl.replace(/\/+$/, "")}/login`}
+                          />
+                        </label>
+                      )}
+
+                      {authType === "bearer_token" && (
+                        <label className="pb-field">
+                          <span>
+                            {isId
+                              ? "Nama Header (kosongkan = Authorization)"
+                              : "Header Name (blank = Authorization)"}
+                          </span>
+                          <input
+                            type="text"
+                            value={authHeaderName}
+                            onChange={(e) => setAuthHeaderName(e.target.value)}
+                            placeholder="Authorization / X-Api-Key"
+                          />
+                        </label>
+                      )}
+                    </div>
+
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={isNsfw}
+                        onChange={(e) => setIsNsfw(e.target.checked)}
+                      />
+                      <span>
+                        {isId
+                          ? "Tandai konten dewasa (18+ / NSFW — terisolasi ke Private Vault)"
+                          : "Mark as 18+ / NSFW (isolated to Private Vault profiles)"}
+                      </span>
+                    </label>
                   </div>
-
-                  <label className="checkbox-label">
-                    <input
-                      type="checkbox"
-                      checked={isNsfw}
-                      onChange={(e) => setIsNsfw(e.target.checked)}
-                    />
-                    <span>
-                      {isId
-                        ? "Tandai konten dewasa (18+ / NSFW — terisolasi ke Private Vault)"
-                        : "Mark as 18+ / NSFW (isolated to Private Vault profiles)"}
-                    </span>
-                  </label>
-                </div>
-              </details>
-            </div>
-
-            <div className="pb-card pb-preview-col">
-              <div className="pb-card-head">
-                <h3>{isId ? "2. Hasil Bundle" : "2. Generated Bundle"}</h3>
-                <span className={built.ok ? "badge teal" : "badge accent"}>
-                  {built.ok ? `${built.pluginId}.msync-src.json` : isId ? "Perlu Perbaikan" : "Fix Input"}
-                </span>
+                </details>
               </div>
 
-              {!built.ok ? (
-                <div className="notice" style={{ borderColor: "var(--danger)", color: "var(--danger)" }}>
-                  {built.error}
+              <div className="pb-card pb-preview-col">
+                <div className="pb-card-head">
+                  <h3>{isId ? "2. Hasil Bundle" : "2. Generated Bundle"}</h3>
+                  <span className={built.ok ? "badge teal" : "badge accent"}>
+                    {built.ok
+                      ? `${built.pluginId}.msync-src.json`
+                      : isId
+                        ? "Perlu Perbaikan"
+                        : "Fix Input"}
+                  </span>
                 </div>
-              ) : (
-                <>
-                  <div className="pb-actions">
-                    <button type="button" className="btn-primary btn-sm" onClick={handleDownload}>
-                      {isId ? "⬇ Unduh .msync-src.json" : "⬇ Download .msync-src.json"}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-secondary btn-sm"
-                      onClick={() => void handleCopyJson()}
-                    >
-                      {copiedJson
-                        ? isId
-                          ? "Tersalin!"
-                          : "Copied!"
-                        : isId
-                          ? "Salin JSON"
-                          : "Copy JSON"}
-                    </button>
-                    <a
-                      className="btn-ghost btn-sm"
-                      href={WEB_READER_URL}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      {isId ? "Tes di MSync ↗" : "Test in MSync ↗"}
-                    </a>
-                  </div>
 
-                  <pre className="code-block pb-code-pre">{built.jsonText}</pre>
-                </>
-              )}
-
-              <details className="pb-advanced">
-                <summary>
-                  {isId
-                    ? "Perintah CLI untuk Repo GitHub Pages (Ed25519 Signed)"
-                    : "CLI Command for Signed GitHub Pages Repo (Ed25519)"}
-                </summary>
-                <div className="pb-advanced-body">
-                  <code className="code-block pb-cli-code">{cliCommand}</code>
-                  <div>
-                    <button
-                      type="button"
-                      className="btn-ghost btn-sm"
-                      onClick={() => void handleCopyCli()}
-                    >
-                      {copiedCli
-                        ? isId
-                          ? "Perintah Tersalin!"
-                          : "Command Copied!"
-                        : isId
-                          ? "Salin Perintah CLI"
-                          : "Copy CLI Command"}
-                    </button>
+                {!built.ok ? (
+                  <div
+                    className="notice"
+                    style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
+                  >
+                    {built.error}
                   </div>
-                </div>
-              </details>
-            </div>
+                ) : (
+                  <>
+                    <div className="pb-actions">
+                      <button type="button" className="btn-primary btn-sm" onClick={handleDownload}>
+                        {isId ? "⬇ Unduh .msync-src.json" : "⬇ Download .msync-src.json"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm"
+                        onClick={() => void handleCopyJson()}
+                      >
+                        {copiedJson
+                          ? isId
+                            ? "Tersalin!"
+                            : "Copied!"
+                          : isId
+                            ? "Salin JSON"
+                            : "Copy JSON"}
+                      </button>
+                      <a
+                        className="btn-ghost btn-sm"
+                        href={WEB_READER_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {isId ? "Tes di MSync ↗" : "Test in MSync ↗"}
+                      </a>
+                    </div>
+
+                    <pre className="code-block pb-code-pre">{built.jsonText}</pre>
+                  </>
+                )}
+
+                <details className="pb-advanced">
+                  <summary>
+                    {isId
+                      ? "Perintah CLI untuk Repo GitHub Pages (Ed25519 Signed)"
+                      : "CLI Command for Signed GitHub Pages Repo (Ed25519)"}
+                  </summary>
+                  <div className="pb-advanced-body">
+                    <code className="code-block pb-cli-code">{cliCommand}</code>
+                    <div>
+                      <button
+                        type="button"
+                        className="btn-ghost btn-sm"
+                        onClick={() => void handleCopyCli()}
+                      >
+                        {copiedCli
+                          ? isId
+                            ? "Perintah Tersalin!"
+                            : "Command Copied!"
+                          : isId
+                            ? "Salin Perintah CLI"
+                            : "Copy CLI Command"}
+                      </button>
+                    </div>
+                  </div>
+                </details>
+              </div>
             </div>
           </TabsPanel>
 
           <TabsPanel value="explorer">
             <div className="pb-explorer">
-            <div className="notice">
-              {isId
-                ? "Zero-Server BYOR: msync.glcode.id tidak menyimpan atau me-listing situs pihak ketiga. Tempel URL index.json repo komunitas (atau buka file .msync-src.json lokal) untuk mengaudit host yang diakses, status tanda tangan Ed25519, lalu pasang 1-klik ke MSync."
-                : "Zero-Server BYOR: msync.glcode.id never stores or lists third-party piracy repositories. Paste any community repo index.json URL (or load a local .msync-src.json) right in your browser to audit its allowed hosts, Ed25519 signature, and 1-click install to MSync."}
-            </div>
+              <div className="notice">
+                {isId
+                  ? "Zero-Server BYOR: msync.glcode.id tidak menyimpan atau me-listing situs pihak ketiga. Tempel URL index.json repo komunitas (atau buka file .msync-src.json lokal) untuk mengaudit host yang diakses, status tanda tangan Ed25519, lalu pasang 1-klik ke MSync."
+                  : "Zero-Server BYOR: msync.glcode.id never stores or lists third-party piracy repositories. Paste any community repo index.json URL (or load a local .msync-src.json) right in your browser to audit its allowed hosts, Ed25519 signature, and 1-click install to MSync."}
+              </div>
 
-            <form
-              className="pb-explorer-bar"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void handleInspectRepoUrl();
-              }}
-            >
-              <input
-                type="url"
-                value={repoUrlInput}
-                onChange={(e) => setRepoUrlInput(e.target.value)}
-                placeholder="https://komunitas.github.io/msync-repo/index.json"
-                required
-              />
-              <button type="submit" className="btn-primary" disabled={inspectLoading}>
-                {inspectLoading
-                  ? isId
-                    ? "Memeriksa…"
-                    : "Inspecting…"
-                  : isId
-                    ? "Inspeksi Repo"
-                    : "Inspect Repo"}
-              </button>
-              <label className="btn-secondary file-btn">
-                {isId ? "Buka File .json" : "Load .json File"}
-                <input
-                  type="file"
-                  accept=".json,application/json"
-                  hidden
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void handleInspectLocalFile(f);
-                    e.currentTarget.value = "";
-                  }}
-                />
-              </label>
-            </form>
-
-            <div className="pb-explorer-hints">
-              <span className="meta">{isId ? "Coba format standar:" : "Try standard format:"}</span>
-              <button
-                type="button"
-                className="chip"
-                onClick={() => {
-                  setRepoUrlInput(TEMPLATE_REPO_SAMPLE_URL);
-                  void handleInspectRepoUrl(TEMPLATE_REPO_SAMPLE_URL);
+              <form
+                className="pb-explorer-bar"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleInspectRepoUrl();
                 }}
               >
-                msync-plugin-repo-template/index.json
-              </button>
-            </div>
+                <input
+                  type="url"
+                  value={repoUrlInput}
+                  onChange={(e) => setRepoUrlInput(e.target.value)}
+                  placeholder="https://komunitas.github.io/msync-repo/index.json"
+                  required
+                />
+                <button type="submit" className="btn-primary" disabled={inspectLoading}>
+                  {inspectLoading
+                    ? isId
+                      ? "Memeriksa…"
+                      : "Inspecting…"
+                    : isId
+                      ? "Inspeksi Repo"
+                      : "Inspect Repo"}
+                </button>
+                <label className="btn-secondary file-btn">
+                  {isId ? "Buka File .json" : "Load .json File"}
+                  <input
+                    type="file"
+                    accept=".json,application/json"
+                    hidden
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleInspectLocalFile(f);
+                      e.currentTarget.value = "";
+                    }}
+                  />
+                </label>
+              </form>
 
-            {inspectError && (
-              <div className="notice" style={{ borderColor: "var(--danger)", color: "var(--danger)" }}>
-                {inspectError}
+              <div className="pb-explorer-hints">
+                <span className="meta">
+                  {isId ? "Coba format standar:" : "Try standard format:"}
+                </span>
+                <button
+                  type="button"
+                  className="chip"
+                  onClick={() => {
+                    setRepoUrlInput(TEMPLATE_REPO_SAMPLE_URL);
+                    void handleInspectRepoUrl(TEMPLATE_REPO_SAMPLE_URL);
+                  }}
+                >
+                  msync-plugin-repo-template/index.json
+                </button>
               </div>
-            )}
 
-            {inspected && (
-              <div className="pb-card">
-                <div className="pb-card-head">
-                  <div>
-                    <h3>{inspected.repoName}</h3>
-                    <p className="meta" style={{ margin: "2px 0 0" }}>
-                      {inspected.plugins.length} plugin
-                      {inspected.signingKeyHex
-                        ? ` · Ed25519: ${inspected.signingKeyHex.slice(0, 12)}…`
-                        : ""}
-                    </p>
-                  </div>
-                  <div className="pb-actions">
-                    <span className={inspected.hasEd25519Signature ? "badge teal" : "badge gold"}>
-                      {inspected.hasEd25519Signature
-                        ? isId
-                          ? "✓ Ed25519 Signed"
-                          : "✓ Ed25519 Signed"
-                        : isId
-                          ? "Tanpa Tanda Tangan Repo"
-                          : "Unsigned / Local Bundle"}
-                    </span>
-                    {inspected.mode === "repo" && inspected.indexUrl && (
-                      <>
-                        <a
-                          className="btn-primary btn-sm"
-                          href={buildMsyncAddRepoUrl(
-                            WEB_READER_URL,
-                            inspected.indexUrl,
-                            inspected.signingKeyHex,
-                          )}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          {isId ? "Pasang Repo di MSync ↗" : "Add Repo to MSync ↗"}
-                        </a>
-                        <button
-                          type="button"
-                          className="btn-secondary btn-sm"
-                          onClick={() => void handleCopyRepoUrl()}
-                        >
-                          {copiedRepoUrl
-                            ? isId
-                              ? "Tersalin!"
-                              : "Copied!"
-                            : isId
-                              ? "Salin URL"
-                              : "Copy URL"}
-                        </button>
-                      </>
-                    )}
-                  </div>
+              {inspectError && (
+                <div
+                  className="notice"
+                  style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
+                >
+                  {inspectError}
                 </div>
+              )}
 
-                {inspected.plugins.length > 1 && (
-                  <div className="inline-form">
-                    <input
-                      className="input-sm"
-                      type="search"
-                      value={explorerQuery}
-                      onChange={(e) => setExplorerQuery(e.target.value)}
-                      placeholder={
-                        isId ? "Cari nama plugin atau domain…" : "Filter plugins or host…"
-                      }
-                      style={{ flex: "1 1 220px" }}
-                    />
-                    <UiSelect
-                      size="sm"
-                      ariaLabel={isId ? "Filter bahasa plugin" : "Filter plugin language"}
-                      value={explorerLang}
-                      active={explorerLang !== "all"}
-                      onChange={(v) => setExplorerLang(v)}
-                      options={[
-                        { value: "all", label: isId ? "Semua Bahasa" : "All Languages" },
-                        ...explorerLanguages.map((l) => ({
-                          value: l,
-                          label: l.toUpperCase(),
-                        })),
-                      ]}
-                    />
-                  </div>
-                )}
-
-                <div className="repo-audit-grid">
-                  {filteredExploredPlugins.map((p) => (
-                    <article key={p.pluginId} className="repo-plugin-card">
-                      <div className="pb-card-head">
-                        <strong>{p.name}</strong>
-                        <span className="pill">{p.lang.toUpperCase()} · v{p.version}</span>
-                      </div>
-                      <code className="meta">{p.pluginId}</code>
-                      <div className="tag-row">
-                        <span className="pill">{p.kind.replace("declarative_", "").toUpperCase()}</span>
-                        {p.hasSha256 && <span className="badge teal">SHA-256</span>}
-                        {p.authType && (
-                          <span className="badge">🔑 {p.authType.replace("_", " ")}</span>
-                        )}
-                        {p.isNsfw && <span className="badge accent">18+ Vault</span>}
-                      </div>
-                      {p.allowedHosts.length > 0 && (
-                        <div className="repo-hosts">
-                          <span className="meta">
-                            {isId ? "Host diizinkan:" : "Allowed hosts:"}
-                          </span>
-                          <div className="tag-row">
-                            {p.allowedHosts.map((h) => (
-                              <span key={h} className="host-pill">
-                                {h}
-                              </span>
-                            ))}
-                          </div>
-                        </div>
+              {inspected && (
+                <div className="pb-card">
+                  <div className="pb-card-head">
+                    <div>
+                      <h3>{inspected.repoName}</h3>
+                      <p className="meta" style={{ margin: "2px 0 0" }}>
+                        {inspected.plugins.length} plugin
+                        {inspected.signingKeyHex
+                          ? ` · Ed25519: ${inspected.signingKeyHex.slice(0, 12)}…`
+                          : ""}
+                      </p>
+                    </div>
+                    <div className="pb-actions">
+                      <span className={inspected.hasEd25519Signature ? "badge teal" : "badge gold"}>
+                        {inspected.hasEd25519Signature
+                          ? isId
+                            ? "✓ Ed25519 Signed"
+                            : "✓ Ed25519 Signed"
+                          : isId
+                            ? "Tanpa Tanda Tangan Repo"
+                            : "Unsigned / Local Bundle"}
+                      </span>
+                      {inspected.mode === "repo" && inspected.indexUrl && (
+                        <>
+                          <a
+                            className="btn-primary btn-sm"
+                            href={buildMsyncAddRepoUrl(
+                              WEB_READER_URL,
+                              inspected.indexUrl,
+                              inspected.signingKeyHex,
+                            )}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            {isId ? "Pasang Repo di MSync ↗" : "Add Repo to MSync ↗"}
+                          </a>
+                          <button
+                            type="button"
+                            className="btn-secondary btn-sm"
+                            onClick={() => void handleCopyRepoUrl()}
+                          >
+                            {copiedRepoUrl
+                              ? isId
+                                ? "Tersalin!"
+                                : "Copied!"
+                              : isId
+                                ? "Salin URL"
+                                : "Copy URL"}
+                          </button>
+                        </>
                       )}
-                    </article>
-                  ))}
+                    </div>
+                  </div>
+
+                  {inspected.plugins.length > 1 && (
+                    <div className="inline-form">
+                      <input
+                        className="input-sm"
+                        type="search"
+                        value={explorerQuery}
+                        onChange={(e) => setExplorerQuery(e.target.value)}
+                        placeholder={
+                          isId ? "Cari nama plugin atau domain…" : "Filter plugins or host…"
+                        }
+                        style={{ flex: "1 1 220px" }}
+                      />
+                      <UiSelect
+                        size="sm"
+                        ariaLabel={isId ? "Filter bahasa plugin" : "Filter plugin language"}
+                        value={explorerLang}
+                        active={explorerLang !== "all"}
+                        onChange={(v) => setExplorerLang(v)}
+                        options={[
+                          { value: "all", label: isId ? "Semua Bahasa" : "All Languages" },
+                          ...explorerLanguages.map((l) => ({
+                            value: l,
+                            label: l.toUpperCase(),
+                          })),
+                        ]}
+                      />
+                    </div>
+                  )}
+
+                  <div className="repo-audit-grid">
+                    {filteredExploredPlugins.map((p) => (
+                      <article key={p.pluginId} className="repo-plugin-card">
+                        <div className="pb-card-head">
+                          <strong>{p.name}</strong>
+                          <span className="pill">
+                            {p.lang.toUpperCase()} · v{p.version}
+                          </span>
+                        </div>
+                        <code className="meta">{p.pluginId}</code>
+                        <div className="tag-row">
+                          <span className="pill">
+                            {p.kind.replace("declarative_", "").toUpperCase()}
+                          </span>
+                          {p.hasSha256 && <span className="badge teal">SHA-256</span>}
+                          {p.authType && (
+                            <span className="badge">🔑 {p.authType.replace("_", " ")}</span>
+                          )}
+                          {p.isNsfw && <span className="badge accent">18+ Vault</span>}
+                        </div>
+                        {p.allowedHosts.length > 0 && (
+                          <div className="repo-hosts">
+                            <span className="meta">
+                              {isId ? "Host diizinkan:" : "Allowed hosts:"}
+                            </span>
+                            <div className="tag-row">
+                              {p.allowedHosts.map((h) => (
+                                <span key={h} className="host-pill">
+                                  {h}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </article>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
             </div>
           </TabsPanel>
         </Tabs>

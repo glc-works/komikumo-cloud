@@ -153,9 +153,7 @@ export function UiSelect({
                 aria-hidden="true"
               />
             )}
-            <SelectItemText className="ui-select-item-label">
-              {opt.label}
-            </SelectItemText>
+            <SelectItemText className="ui-select-item-label">{opt.label}</SelectItemText>
           </span>
           <span className="ui-select-item-right">
             {opt.meta && <span className="ui-select-item-meta">{opt.meta}</span>}
@@ -292,9 +290,7 @@ export function UiSelect({
               />
             </div>
             <SelectList className="ui-select-list">{renderItems()}</SelectList>
-            <SelectEmpty className="ui-select-empty">
-              {emptyText || "Tidak ada hasil."}
-            </SelectEmpty>
+            <SelectEmpty className="ui-select-empty">{emptyText || "Tidak ada hasil."}</SelectEmpty>
           </>
         ) : (
           renderItems()

@@ -4,11 +4,7 @@ export interface GenreTagCount {
 }
 
 export function normalizeTagKey(raw: string): string {
-  return raw
-    .trim()
-    .toLowerCase()
-    .replace(/[-_]+/g, " ")
-    .replace(/\s+/g, " ");
+  return raw.trim().toLowerCase().replace(/[-_]+/g, " ").replace(/\s+/g, " ");
 }
 
 /**
@@ -65,15 +61,7 @@ export const GENRE_SUBGENRES: Record<string, readonly string[]> = {
     "exploration",
     "pirates",
   ],
-  comedy: [
-    "romcom",
-    "slice of life",
-    "school life",
-    "parody",
-    "workplace",
-    "cooking",
-    "4-koma",
-  ],
+  comedy: ["romcom", "slice of life", "school life", "parody", "workplace", "cooking", "4-koma"],
   drama: [
     "tragedy",
     "psychological",
@@ -93,14 +81,7 @@ export const GENRE_SUBGENRES: Record<string, readonly string[]> = {
     "office",
     "harem",
   ],
-  mystery: [
-    "detective",
-    "crime",
-    "thriller",
-    "psychological",
-    "conspiracy",
-    "noir",
-  ],
+  mystery: ["detective", "crime", "thriller", "psychological", "conspiracy", "noir"],
   "sci fi": [
     "cyberpunk",
     "mecha",
@@ -110,44 +91,11 @@ export const GENRE_SUBGENRES: Record<string, readonly string[]> = {
     "virtual reality",
     "ai",
   ],
-  horror: [
-    "survival",
-    "zombies",
-    "ghost",
-    "gore",
-    "supernatural",
-    "psychological",
-  ],
-  "slice of life": [
-    "school life",
-    "cooking",
-    "music",
-    "workplace",
-    "healing",
-    "rural",
-  ],
-  supernatural: [
-    "demons",
-    "vampire",
-    "ghost",
-    "exorcism",
-    "necromancy",
-    "magic",
-  ],
-  psychological: [
-    "thriller",
-    "mystery",
-    "tragedy",
-    "survival",
-    "mind games",
-  ],
-  shounen: [
-    "martial arts",
-    "superpower",
-    "school life",
-    "tournament",
-    "demons",
-  ],
+  horror: ["survival", "zombies", "ghost", "gore", "supernatural", "psychological"],
+  "slice of life": ["school life", "cooking", "music", "workplace", "healing", "rural"],
+  supernatural: ["demons", "vampire", "ghost", "exorcism", "necromancy", "magic"],
+  psychological: ["thriller", "mystery", "tragedy", "survival", "mind games"],
+  shounen: ["martial arts", "superpower", "school life", "tournament", "demons"],
 };
 
 /** Bilingual search keywords so Indonesian/English synonyms find genres & sub-genres quickly. */
@@ -230,9 +178,7 @@ export function resolveSubGenres(
   const curatedLive = Array.from(liveByKey.entries())
     .filter(([k]) => curatedOrder.has(k))
     .sort(
-      (a, b) =>
-        b[1] - a[1] ||
-        (curatedOrder.get(a[0]) ?? 999) - (curatedOrder.get(b[0]) ?? 999),
+      (a, b) => b[1] - a[1] || (curatedOrder.get(a[0]) ?? 999) - (curatedOrder.get(b[0]) ?? 999),
     );
   for (const [k, count] of curatedLive) {
     seen.add(k);

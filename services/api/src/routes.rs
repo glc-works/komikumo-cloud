@@ -3913,4 +3913,435 @@ mod tests {
         assert_eq!(sub_rank.rankings.len(), 1);
         assert_eq!(sub_rank.rankings[0].work.canonical_title, "Murim Blade");
     }
+
+    async fn pg_test_router() -> Option<(
+        Router,
+        Arc<CatalogBackend>,
+        tokio::sync::MutexGuard<'static, ()>,
+    )> {
+        let url = std::env::var("TEST_DATABASE_URL").ok()?;
+        let guard = crate::pg_store::test_pg_lock().lock().await;
+
+        let pg = crate::pg_store::PgCatalogStore::connect(&url)
+            .await
+            .expect("connect test postgres");
+        let pool = pg.pool();
+        sqlx::query(
+            "TRUNCATE TABLE user_reading_list, work_source_availability, work_official_links, work_tracker_listings, work_chapters, comment_reports, comment_votes, work_comments, work_ratings, work_aliases, canonical_works, creator_reports, creator_follows, creator_chapters, creator_series, creator_media, catalog_seed_state RESTART IDENTITY CASCADE",
+        )
+        .execute(&pool)
+        .await
+        .expect("truncate test tables");
+
+        let store = Arc::new(CatalogBackend::postgres(pg));
+        let state = AppState {
+            store: Arc::clone(&store),
+            creators: Arc::new(CreatorBackend::postgres(pool)),
+            media: Arc::new(MediaStore::memory()),
+            auth: AuthVerifier::new(OidcConfig::dev_only()),
+            rate_limiter: WriteRateLimiter::default(),
+            enable_auto_enrich: false,
+        };
+        Some((build_router(state), store, guard))
+    }
+
+    async fn seed_pg_catalog_fixtures(store: &CatalogBackend) -> (String, String, String) {
+        let bluelock = store
+            .upsert_seeded_work(crate::anilist::AnilistEnrichment {
+                canonical_title: Some("Blue Lock".into()),
+                author: Some("Muneyuki Kaneshiro".into()),
+                synopsis: Some("Japan seeks the ultimate striker.".into()),
+                status: Some("ongoing".into()),
+                release_year: Some(2018),
+                cover_url: Some("/v1/media/covers/cov_11111111111111111111111111111111".into()),
+                tags: vec!["Action".into(), "Sports".into(), "Football".into()],
+                popularity: Some(128_646),
+                average_score: Some(82),
+                external_ids: crate::models::WireExternalIds {
+                    anilist: Some(106_130),
+                    mal: Some(114_745),
+                    ..Default::default()
+                },
+                aliases: vec![crate::models::WorkAliasRecord {
+                    title: "BLUELOCK".into(),
+                    kind: "anilist_romaji".into(),
+                }],
+                tracker_listings: vec![crate::models::TrackerListingRecord {
+                    tracker: "anilist".into(),
+                    remote_id: "106130".into(),
+                    listed_title: "Blue Lock".into(),
+                    url: Some("https://anilist.co/manga/106130".into()),
+                }],
+                official_links: vec![crate::models::OfficialLinkRecord {
+                    site: "Kodansha".into(),
+                    url: "https://kodansha.us/series/blue-lock/".into(),
+                    lang: Some("English".into()),
+                }],
+            })
+            .await
+            .expect("seed blue lock")
+            .expect("blue lock id");
+
+        let slamdunk = store
+            .upsert_seeded_work(crate::anilist::AnilistEnrichment {
+                canonical_title: Some("Slam Dunk".into()),
+                author: Some("Takehiko Inoue".into()),
+                synopsis: Some("Basketball classic.".into()),
+                status: Some("completed".into()),
+                release_year: Some(1990),
+                cover_url: Some("/v1/media/covers/cov_22222222222222222222222222222222".into()),
+                tags: vec!["Comedy".into(), "Sports".into(), "Basketball".into()],
+                popularity: Some(76_010),
+                average_score: Some(90),
+                external_ids: crate::models::WireExternalIds {
+                    anilist: Some(30_051),
+                    mal: Some(51),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .await
+            .expect("seed slam dunk")
+            .expect("slam dunk id");
+
+        let solo = store
+            .upsert_seeded_work(crate::anilist::AnilistEnrichment {
+                canonical_title: Some("Solo Leveling".into()),
+                author: Some("Chugong".into()),
+                synopsis: Some("Hunter rises.".into()),
+                status: Some("completed".into()),
+                release_year: Some(2018),
+                cover_url: Some("/v1/media/covers/cov_33333333333333333333333333333333".into()),
+                tags: vec![
+                    "Manhwa".into(),
+                    "Action".into(),
+                    "Fantasy".into(),
+                    "Dungeon".into(),
+                ],
+                popularity: Some(291_601),
+                average_score: Some(84),
+                external_ids: crate::models::WireExternalIds {
+                    anilist: Some(105_398),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .await
+            .expect("seed solo leveling")
+            .expect("solo leveling id");
+
+        (bluelock, slamdunk, solo)
+    }
+
+    #[tokio::test]
+    async fn pg_api_works_list_and_filters() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let _ = seed_pg_catalog_fixtures(&store).await;
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/works?tag=sports&subtag=football&sort=trending")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body: WorkListResponse =
+            serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(body.works.len(), 1);
+        assert_eq!(body.works[0].canonical_title, "Blue Lock");
+
+        let manhwa_res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/works?format=manhwa&yearMin=2010&yearMax=2019")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(manhwa_res.status(), StatusCode::OK);
+        let manhwa: WorkListResponse =
+            serde_json::from_slice(&manhwa_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(manhwa.works.len(), 1);
+        assert_eq!(manhwa.works[0].canonical_title, "Solo Leveling");
+    }
+
+    #[tokio::test]
+    async fn pg_api_work_details_and_similar_works() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let (bluelock_id, _, _) = seed_pg_catalog_fixtures(&store).await;
+
+        let work_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/v1/works/{bluelock_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(work_res.status(), StatusCode::OK);
+
+        let details_res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/v1/works/{bluelock_id}/details"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(details_res.status(), StatusCode::OK);
+        let details: crate::models::WorkMetadataDetailsResponse =
+            serde_json::from_slice(&details_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(details.work_id, bluelock_id);
+        assert!(details.aliases.iter().any(|a| a.title == "BLUELOCK"));
+        assert!(details
+            .tracker_listings
+            .iter()
+            .any(|t| t.tracker == "anilist"));
+        assert!(details.official_links.iter().any(|l| l.site == "Kodansha"));
+        assert!(!details.similar_works.is_empty());
+    }
+
+    #[tokio::test]
+    async fn pg_api_genres_and_rankings() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let _ = seed_pg_catalog_fixtures(&store).await;
+
+        let sub_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/genres?parent=sports&limit=20")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sub_res.status(), StatusCode::OK);
+        let sub_genres: GenreListResponse =
+            serde_json::from_slice(&sub_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert!(sub_genres.genres.iter().any(|g| g.tag == "football"));
+        assert!(sub_genres.genres.iter().any(|g| g.tag == "basketball"));
+        assert!(sub_genres.genres.iter().all(|g| g.tag != "sports"));
+
+        let rank_res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/rankings?genre=sports&subgenre=football&limit=10")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rank_res.status(), StatusCode::OK);
+        let rankings: RankingsResponse =
+            serde_json::from_slice(&rank_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(rankings.rankings.len(), 1);
+        assert_eq!(rankings.rankings[0].work.canonical_title, "Blue Lock");
+    }
+
+    #[tokio::test]
+    async fn pg_api_chapters_ratings_comments_library_and_stats() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let (bluelock_id, _, _) = seed_pg_catalog_fixtures(&store).await;
+
+        // Chapters sync & read
+        let sync_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/works/{bluelock_id}/chapters/sync"))
+                    .header("authorization", "Bearer dev:user-pg-1")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"chapters":[{"chapterNumber":1,"chapterTitle":"Dream"},{"chapterNumber":2,"chapterTitle":"Monster"}]}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sync_res.status(), StatusCode::OK);
+
+        let ch_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/v1/works/{bluelock_id}/chapters"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ch_res.status(), StatusCode::OK);
+        let ch_body: WorkChaptersResponse =
+            serde_json::from_slice(&ch_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(ch_body.chapters.len(), 2);
+
+        // Rate + comment
+        let rate_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/v1/works/{bluelock_id}/rating"))
+                    .header("authorization", "Bearer dev:user-pg-1")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"stars":5,"review":"Peak football!"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rate_res.status(), StatusCode::OK);
+
+        let comment_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/works/{bluelock_id}/comments"))
+                    .header("authorization", "Bearer dev:user-pg-1")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"body":"Great arc","chapterNumber":2}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(comment_res.status(), StatusCode::CREATED);
+
+        // Personal reading list CRUD + auth guard
+        let anon_lib = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/me/library")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(anon_lib.status(), StatusCode::UNAUTHORIZED);
+
+        let put_lib = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/v1/me/library/{bluelock_id}"))
+                    .header("authorization", "Bearer dev:user-pg-1")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"status":"reading","progressChapter":2,"isFavorite":true}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(put_lib.status(), StatusCode::OK);
+
+        let get_lib = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/me/library?status=reading")
+                    .header("authorization", "Bearer dev:user-pg-1")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(get_lib.status(), StatusCode::OK);
+        let lib_body: UserLibraryResponse =
+            serde_json::from_slice(&get_lib.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(lib_body.entries.len(), 1);
+
+        // Stats endpoint reflects real Postgres counts
+        let stats_res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/stats")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(stats_res.status(), StatusCode::OK);
+        let stats: crate::models::CatalogStatsResponse =
+            serde_json::from_slice(&stats_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(stats.work_count, 3);
+        assert_eq!(stats.rating_count, 1);
+        assert_eq!(stats.comment_count, 1);
+    }
+
+    #[tokio::test]
+    async fn pg_api_catalog_check_and_batch_contribute() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let _ = seed_pg_catalog_fixtures(&store).await;
+
+        let check_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/works/catalog-check")
+                    .header("authorization", "Bearer dev:user-pg-1")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"items":[{"key":"k1","normalizedTitle":"blue lock","externalIds":{"anilist":106130}}]}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(check_res.status(), StatusCode::OK);
+        let checked: CatalogCheckResponse =
+            serde_json::from_slice(&check_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(checked.results.len(), 1);
+        assert!(checked.results[0].exists);
+
+        let batch_res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/works/contribute-batch")
+                    .header("authorization", "Bearer dev:user-pg-1")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"items":[{"title":"Ao Ashi","author":"Yugo Kobayashi","fingerprint":{"normalizedTitle":"ao ashi","canonicalTags":["Sports","Football"]}}]}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(batch_res.status(), StatusCode::OK);
+        let batch: BatchContributeResponse =
+            serde_json::from_slice(&batch_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(batch.processed, 1);
+    }
 }

@@ -48,11 +48,7 @@ interface TopRankingsSectionProps {
   selectedWorkId: string | null;
   renderStatusDot: (workId: string) => React.ReactNode;
   onSelectWork: (work: WorkSummary) => void;
-  onBrowseGenre: (
-    tag: string,
-    subTag: string,
-    format: "" | "manga" | "manhwa" | "manhua",
-  ) => void;
+  onBrowseGenre: (tag: string, subTag: string, format: "" | "manga" | "manhwa" | "manhua") => void;
   labels: {
     formatAll: string;
     formatManga: string;
@@ -340,9 +336,7 @@ export function TopRankingsSection({
 
       {activeGenre && subGenres.length > 0 && (
         <div className="rankings-subgenre-rail" role="group" aria-label="Sub-genre filter">
-          <span className="rankings-subgenre-label">
-            {isId ? "Sub-genre:" : "Sub-genre:"}
-          </span>
+          <span className="rankings-subgenre-label">{isId ? "Sub-genre:" : "Sub-genre:"}</span>
           <button
             type="button"
             className={activeSubGenre === "" ? "subchip active" : "subchip"}
@@ -371,7 +365,11 @@ export function TopRankingsSection({
 
       {entries.length === 0 ? (
         loading ? (
-          <ol className="rankings-grid" aria-busy="true" aria-label={isId ? "Memuat peringkat" : "Loading rankings"}>
+          <ol
+            className="rankings-grid"
+            aria-busy="true"
+            aria-label={isId ? "Memuat peringkat" : "Loading rankings"}
+          >
             {Array.from({ length: 10 }).map((_, idx) => (
               <li key={`sk-${idx}`} className="rankings-row-wrap">
                 <div className="rankings-row rankings-skeleton-row" aria-hidden="true">
@@ -420,9 +418,7 @@ export function TopRankingsSection({
               <li key={w.workId} className="rankings-row-wrap">
                 <button
                   type="button"
-                  className={
-                    selectedWorkId === w.workId ? "rankings-row active" : "rankings-row"
-                  }
+                  className={selectedWorkId === w.workId ? "rankings-row active" : "rankings-row"}
                   onClick={() => onSelectWork(w)}
                 >
                   <span className={`rankings-num${medalClass}`}>#{item.rank}</span>

@@ -8,7 +8,9 @@ test("parseInlineSpoilers splits plain text and ~!spoiler!~ spans cleanly", () =
   ]);
 
   assert.deepEqual(
-    parseInlineSpoilers("Plot twist di ch 50: ~!Musashi kalah dulu!~ lalu bangkit lagi ~!di arc Kyoto!~."),
+    parseInlineSpoilers(
+      "Plot twist di ch 50: ~!Musashi kalah dulu!~ lalu bangkit lagi ~!di arc Kyoto!~.",
+    ),
     [
       { type: "text", content: "Plot twist di ch 50: " },
       { type: "spoiler", content: "Musashi kalah dulu" },

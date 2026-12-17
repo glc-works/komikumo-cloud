@@ -5,7 +5,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseRoute, routeToPath } from "../src/lib/routing.ts";
 import { FALLBACK_STABLE_FEED, pickApkVariants } from "../src/lib/releases.ts";
-import { buildPluginBundle, buildRepoCliCommand, PLUGIN_TEMPLATES } from "../src/lib/pluginTemplates.ts";
+import {
+  buildPluginBundle,
+  buildRepoCliCommand,
+  PLUGIN_TEMPLATES,
+} from "../src/lib/pluginTemplates.ts";
 import { sortFilesNaturally } from "../src/lib/creatorUpload.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -34,8 +38,16 @@ test("parseRoute maps root, subpages, legacy .html URLs, work deep links, and in
   assert.deepEqual(parseRoute("/library.html"), { page: "library", workId: null, hash: "" });
   assert.deepEqual(parseRoute("/download"), { page: "download", workId: null, hash: "" });
   assert.deepEqual(parseRoute("/download.html"), { page: "download", workId: null, hash: "" });
-  assert.deepEqual(parseRoute("/plugin-builder"), { page: "plugin-builder", workId: null, hash: "" });
-  assert.deepEqual(parseRoute("/plugin-builder.html"), { page: "plugin-builder", workId: null, hash: "" });
+  assert.deepEqual(parseRoute("/plugin-builder"), {
+    page: "plugin-builder",
+    workId: null,
+    hash: "",
+  });
+  assert.deepEqual(parseRoute("/plugin-builder.html"), {
+    page: "plugin-builder",
+    workId: null,
+    hash: "",
+  });
   assert.deepEqual(parseRoute("/docs.html", "#migrate"), {
     page: "docs",
     workId: null,
@@ -49,7 +61,10 @@ test("parseRoute maps root, subpages, legacy .html URLs, work deep links, and in
   assert.equal(routeToPath("download"), "/download");
   assert.equal(routeToPath("plugin-builder"), "/plugin-builder");
   assert.equal(routeToPath("creators"), "/creators");
-  assert.equal(routeToPath("creators", null, "pendekar-langit-12ab"), "/creators/pendekar-langit-12ab");
+  assert.equal(
+    routeToPath("creators", null, "pendekar-langit-12ab"),
+    "/creators/pendekar-langit-12ab",
+  );
 
   const sorted = sortFilesNaturally([{ name: "10.png" }, { name: "2.png" }, { name: "1.png" }]);
   assert.deepEqual(

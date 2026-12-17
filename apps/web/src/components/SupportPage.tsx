@@ -102,7 +102,9 @@ export function SupportPage({ lang, onNavigateCreators }: SupportPageProps) {
         </article>
 
         <article className="card">
-          <h3>{isId ? "Lisensi Komersial (AGPL-3.0 Dual)" : "Commercial Licensing (AGPL-3.0 Dual)"}</h3>
+          <h3>
+            {isId ? "Lisensi Komersial (AGPL-3.0 Dual)" : "Commercial Licensing (AGPL-3.0 Dual)"}
+          </h3>
           <p className="muted">
             {isId
               ? "Ingin menyematkan, melakukan white-label, atau menggunakan kode MSync untuk produk komersial tertutup? Hubungi GLC Works untuk lisensi komersial resmi."

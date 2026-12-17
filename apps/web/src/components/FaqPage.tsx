@@ -79,17 +79,11 @@ export function FaqPage({ lang }: FaqPageProps) {
       <p className="kicker">FREQUENTLY ASKED QUESTIONS &amp; COPYRIGHT POLICY</p>
       <h2>{isId ? "Pertanyaan yang Sering Diajukan" : "Frequently Asked Questions"}</h2>
 
-      <Accordion
-        multiple
-        defaultValue={["side-by-side", "copyright-hosting"]}
-        className="faq-list"
-      >
+      <Accordion multiple defaultValue={["side-by-side", "copyright-hosting"]} className="faq-list">
         {FAQ_ITEMS.map((item) => (
           <AccordionItem key={item.id} value={item.id} className="faq-item">
             <AccordionHeader className="faq-header">
-              <AccordionTrigger
-                className={(s) => (s.open ? "faq-trigger open" : "faq-trigger")}
-              >
+              <AccordionTrigger className={(s) => (s.open ? "faq-trigger open" : "faq-trigger")}>
                 <span>{isId ? item.qId : item.qEn}</span>
                 <span className="faq-chevron" aria-hidden="true">
                   +
@@ -105,7 +99,9 @@ export function FaqPage({ lang }: FaqPageProps) {
 
       <div className="dl-actions" style={{ marginTop: "18px" }}>
         <a className="btn-primary" href={WEB_READER_URL} target="_blank" rel="noopener noreferrer">
-          {isId ? "Buka MSync Web Reader (msync-app.glcode.id) ↗" : "Open MSync Web Reader (msync-app.glcode.id) ↗"}
+          {isId
+            ? "Buka MSync Web Reader (msync-app.glcode.id) ↗"
+            : "Open MSync Web Reader (msync-app.glcode.id) ↗"}
         </a>
         <a
           className="btn-ghost"

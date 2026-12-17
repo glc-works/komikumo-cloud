@@ -81,7 +81,12 @@ export function parseRoute(pathname: string, hash = ""): ParsedRoute {
     if (cleanHash === "support" || cleanHash === "donate") {
       return { page: "support", workId: null, hash: cleanHash };
     }
-    if (cleanHash === "guide" || cleanHash === "migrate" || cleanHash === "privacy" || cleanHash === "getting-started") {
+    if (
+      cleanHash === "guide" ||
+      cleanHash === "migrate" ||
+      cleanHash === "privacy" ||
+      cleanHash === "getting-started"
+    ) {
       return { page: "docs", workId: null, hash: cleanHash };
     }
   }

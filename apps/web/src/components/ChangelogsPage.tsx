@@ -68,7 +68,9 @@ export function ChangelogsPage({ lang, feed }: ChangelogsPageProps) {
                 </ul>
               ) : (
                 <p className="muted">
-                  {isId ? "Lihat detail lengkap di GitHub Releases." : "See full notes on GitHub Releases."}
+                  {isId
+                    ? "Lihat detail lengkap di GitHub Releases."
+                    : "See full notes on GitHub Releases."}
                 </p>
               )}
             </article>

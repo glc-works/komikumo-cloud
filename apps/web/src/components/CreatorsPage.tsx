@@ -35,12 +35,17 @@ export interface CreatorSeriesSummary {
 function supportPlatformLabel(url: string, isId: boolean): string {
   try {
     const host = new URL(url).hostname.replace(/^www\./, "").toLowerCase();
-    if (host.includes("trakteer")) return isId ? "☕ Dukung via Trakteer ↗" : "☕ Support on Trakteer ↗";
-    if (host.includes("saweria")) return isId ? "☕ Dukung via Saweria ↗" : "☕ Support on Saweria ↗";
-    if (host.includes("karyakarsa")) return isId ? "☕ Dukung via KaryaKarsa ↗" : "☕ Support on KaryaKarsa ↗";
+    if (host.includes("trakteer"))
+      return isId ? "☕ Dukung via Trakteer ↗" : "☕ Support on Trakteer ↗";
+    if (host.includes("saweria"))
+      return isId ? "☕ Dukung via Saweria ↗" : "☕ Support on Saweria ↗";
+    if (host.includes("karyakarsa"))
+      return isId ? "☕ Dukung via KaryaKarsa ↗" : "☕ Support on KaryaKarsa ↗";
     if (host.includes("ko-fi")) return isId ? "☕ Dukung via Ko-fi ↗" : "☕ Support on Ko-fi ↗";
-    if (host.includes("patreon")) return isId ? "☕ Dukung via Patreon ↗" : "☕ Support on Patreon ↗";
-    if (host.includes("buymeacoffee")) return isId ? "☕ Buy Me a Coffee ↗" : "☕ Buy Me a Coffee ↗";
+    if (host.includes("patreon"))
+      return isId ? "☕ Dukung via Patreon ↗" : "☕ Support on Patreon ↗";
+    if (host.includes("buymeacoffee"))
+      return isId ? "☕ Buy Me a Coffee ↗" : "☕ Buy Me a Coffee ↗";
     return isId ? `☕ Dukung Kreator (${host}) ↗` : `☕ Support Creator (${host}) ↗`;
   } catch {
     return isId ? "☕ Dukung Kreator ↗" : "☕ Support Creator ↗";
@@ -71,14 +76,7 @@ interface Props {
   onSignIn: () => void;
 }
 
-export function CreatorsPage({
-  lang,
-  apiBase,
-  token,
-  creatorSlug,
-  onSelectSlug,
-  onSignIn,
-}: Props) {
+export function CreatorsPage({ lang, apiBase, token, creatorSlug, onSelectSlug, onSignIn }: Props) {
   const isId = lang === "id";
   const [subTab, setSubTab] = useState<"browse" | "studio">("browse");
 
@@ -379,7 +377,9 @@ export function CreatorsPage({
       return;
     }
     if (!chapterSeriesId) {
-      setErrorMsg(isId ? "Buat atau pilih seri terlebih dahulu." : "Create or select a series first.");
+      setErrorMsg(
+        isId ? "Buat atau pilih seri terlebih dahulu." : "Create or select a series first.",
+      );
       return;
     }
     if (!chapterAttested) {
@@ -391,7 +391,9 @@ export function CreatorsPage({
       return;
     }
     if (chapterFiles.length === 0) {
-      setErrorMsg(isId ? "Pilih minimal 1 gambar halaman chapter." : "Select at least 1 chapter page image.");
+      setErrorMsg(
+        isId ? "Pilih minimal 1 gambar halaman chapter." : "Select at least 1 chapter page image.",
+      );
       return;
     }
 
@@ -505,7 +507,13 @@ export function CreatorsPage({
   }
 
   async function handleDeleteSeries(seriesId: string) {
-    if (!window.confirm(isId ? "Hapus seri ini beserta semua chapternya?" : "Delete this series and all its chapters?")) {
+    if (
+      !window.confirm(
+        isId
+          ? "Hapus seri ini beserta semua chapternya?"
+          : "Delete this series and all its chapters?",
+      )
+    ) {
       return;
     }
     try {
@@ -547,7 +555,8 @@ export function CreatorsPage({
   // Inline Webtoon Reader view when reading a chapter directly on the shareable page
   if (detail && activeChapter) {
     const chIdx = detail.chapters.findIndex((c) => c.chapterId === activeChapter.chapterId);
-    const prevChapter = chIdx >= 0 && chIdx + 1 < detail.chapters.length ? detail.chapters[chIdx + 1] : null;
+    const prevChapter =
+      chIdx >= 0 && chIdx + 1 < detail.chapters.length ? detail.chapters[chIdx + 1] : null;
     const nextChapter = chIdx > 0 ? detail.chapters[chIdx - 1] : null;
     return (
       <div className="page-stack">
@@ -593,7 +602,13 @@ export function CreatorsPage({
 
         <section
           className="panel"
-          style={{ padding: "12px", background: "#0b0d12", display: "grid", justifyItems: "center", gap: "4px" }}
+          style={{
+            padding: "12px",
+            background: "#0b0d12",
+            display: "grid",
+            justifyItems: "center",
+            gap: "4px",
+          }}
         >
           {loadingPages ? (
             <p className="muted">{isId ? "Memuat halaman…" : "Loading pages…"}</p>
@@ -610,7 +625,16 @@ export function CreatorsPage({
           )}
         </section>
 
-        <section className="panel" style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "10px", alignItems: "center" }}>
+        <section
+          className="panel"
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: "10px",
+            alignItems: "center",
+          }}
+        >
           <button
             type="button"
             className="btn-ghost"
@@ -633,12 +657,20 @@ export function CreatorsPage({
               </a>
             )}
             {prevChapter && (
-              <button type="button" className="btn-secondary" onClick={() => void openChapterReader(prevChapter)}>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => void openChapterReader(prevChapter)}
+              >
                 ‹ {isId ? "Chapter Sebelumnya" : "Previous Chapter"}
               </button>
             )}
             {nextChapter && (
-              <button type="button" className="btn-primary" onClick={() => void openChapterReader(nextChapter)}>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => void openChapterReader(nextChapter)}
+              >
                 {isId ? "Chapter Berikutnya" : "Next Chapter"} ›
               </button>
             )}
@@ -654,7 +686,15 @@ export function CreatorsPage({
     const msyncDeepLink = `${WEB_READER_URL}?creator=${encodeURIComponent(creatorSlug)}`;
     return (
       <div className="page-stack">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "10px",
+          }}
+        >
           <button type="button" className="btn-ghost btn-sm" onClick={() => onSelectSlug(null)}>
             ← {isId ? "Kembali ke MSync Creators" : "Back to MSync Creators"}
           </button>
@@ -669,31 +709,70 @@ export function CreatorsPage({
           )}
         </div>
 
-        {statusMsg && <div className="panel" style={{ borderColor: "var(--teal)" }}>{statusMsg}</div>}
-        {errorMsg && <div className="panel" style={{ borderColor: "var(--danger)", color: "var(--danger)" }}>{errorMsg}</div>}
+        {statusMsg && (
+          <div className="panel" style={{ borderColor: "var(--teal)" }}>
+            {statusMsg}
+          </div>
+        )}
+        {errorMsg && (
+          <div className="panel" style={{ borderColor: "var(--danger)", color: "var(--danger)" }}>
+            {errorMsg}
+          </div>
+        )}
 
         {loadingDetail || !detail ? (
           <section className="panel">
-            <p className="muted">{loadingDetail ? (isId ? "Memuat seri…" : "Loading series…") : (isId ? "Seri tidak ditemukan." : "Series not found.")}</p>
+            <p className="muted">
+              {loadingDetail
+                ? isId
+                  ? "Memuat seri…"
+                  : "Loading series…"
+                : isId
+                  ? "Seri tidak ditemukan."
+                  : "Series not found."}
+            </p>
           </section>
         ) : (
           <>
             <section className="panel">
-              <div style={{ display: "grid", gridTemplateColumns: "minmax(140px, 210px) 1fr", gap: "20px", alignItems: "start" }}>
-                <div style={{ borderRadius: "12px", overflow: "hidden", background: "var(--surface-2)", aspectRatio: "3 / 4" }}>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "minmax(140px, 210px) 1fr",
+                  gap: "20px",
+                  alignItems: "start",
+                }}
+              >
+                <div
+                  style={{
+                    borderRadius: "12px",
+                    overflow: "hidden",
+                    background: "var(--surface-2)",
+                    aspectRatio: "3 / 4",
+                  }}
+                >
                   {detail.series.coverUrl ? (
                     <img
                       src={resolveCreatorMediaUrl(apiBase, detail.series.coverUrl)}
                       alt={detail.series.title}
-                      style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                      style={{
+                        width: "100%",
+                        height: "100%",
+                        objectFit: "cover",
+                        display: "block",
+                      }}
                     />
                   ) : (
-                    <div style={{ padding: "20px", fontWeight: 700, fontSize: "1.1rem" }}>{detail.series.title}</div>
+                    <div style={{ padding: "20px", fontWeight: 700, fontSize: "1.1rem" }}>
+                      {detail.series.title}
+                    </div>
                   )}
                 </div>
 
                 <div style={{ display: "grid", gap: "10px" }}>
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+                  <div
+                    style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}
+                  >
                     <span className="badge teal">MSYNC ORIGINAL</span>
                     <span className="badge">{detail.series.lang.toUpperCase()}</span>
                     <span className="badge">{detail.series.status.toUpperCase()}</span>
@@ -701,14 +780,17 @@ export function CreatorsPage({
                   </div>
                   <h1 style={{ margin: 0 }}>{detail.series.title}</h1>
                   <p className="muted" style={{ margin: 0 }}>
-                    {isId ? "Karya oleh" : "Created by"} <strong>@{detail.series.authorHandle}</strong> ·{" "}
-                    {detail.chapters.length} chapter · {detail.series.readCount} {isId ? "bacaan" : "reads"} ·{" "}
+                    {isId ? "Karya oleh" : "Created by"}{" "}
+                    <strong>@{detail.series.authorHandle}</strong> · {detail.chapters.length}{" "}
+                    chapter · {detail.series.readCount} {isId ? "bacaan" : "reads"} ·{" "}
                     {detail.series.followerCount ?? 0} {isId ? "pengikut" : "followers"}
                   </p>
                   {detail.series.tags.length > 0 && (
                     <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
                       {detail.series.tags.map((tag) => (
-                        <span key={tag} className="pill">#{tag}</span>
+                        <span key={tag} className="pill">
+                          #{tag}
+                        </span>
                       ))}
                     </div>
                   )}
@@ -721,7 +803,9 @@ export function CreatorsPage({
                       <button
                         type="button"
                         className="btn-primary"
-                        onClick={() => void openChapterReader(detail.chapters[detail.chapters.length - 1])}
+                        onClick={() =>
+                          void openChapterReader(detail.chapters[detail.chapters.length - 1])
+                        }
                       >
                         {isId ? "Baca dari Ch. Pertama" : "Read First Chapter"}
                       </button>
@@ -765,7 +849,13 @@ export function CreatorsPage({
                       className="btn-ghost"
                       onClick={() => void handleCopyShareUrl(detail.series.slug)}
                     >
-                      {copiedShare ? (isId ? "Link Tersalin!" : "Link Copied!") : (isId ? "Salin Link Share" : "Copy Share Link")}
+                      {copiedShare
+                        ? isId
+                          ? "Link Tersalin!"
+                          : "Link Copied!"
+                        : isId
+                          ? "Salin Link Share"
+                          : "Copy Share Link"}
                     </button>
                     {detail.series.isOwner && (
                       <button
@@ -781,18 +871,24 @@ export function CreatorsPage({
                       </button>
                     )}
                   </div>
-                  <code className="code-block" style={{ fontSize: "0.78rem" }}>{shareUrl}</code>
+                  <code className="code-block" style={{ fontSize: "0.78rem" }}>
+                    {shareUrl}
+                  </code>
                 </div>
               </div>
             </section>
 
             <section className="panel">
               <h2 style={{ marginTop: 0 }}>
-                {isId ? `Daftar Chapter (${detail.chapters.length})` : `Chapters (${detail.chapters.length})`}
+                {isId
+                  ? `Daftar Chapter (${detail.chapters.length})`
+                  : `Chapters (${detail.chapters.length})`}
               </h2>
               {detail.chapters.length === 0 ? (
                 <p className="muted">
-                  {isId ? "Kreator belum mengunggah chapter pertama." : "No chapters published yet."}
+                  {isId
+                    ? "Kreator belum mengunggah chapter pertama."
+                    : "No chapters published yet."}
                 </p>
               ) : (
                 <div style={{ display: "grid", gap: "8px" }}>
@@ -809,7 +905,9 @@ export function CreatorsPage({
                       }}
                     >
                       <div>
-                        <strong>Ch. {ch.chapterNumber} — {ch.title}</strong>
+                        <strong>
+                          Ch. {ch.chapterNumber} — {ch.title}
+                        </strong>
                         <div className="muted" style={{ fontSize: "0.82rem" }}>
                           {ch.pageCount} {isId ? "halaman" : "pages"} ·{" "}
                           {new Date(ch.createdAtMs).toLocaleDateString()}
@@ -839,7 +937,9 @@ export function CreatorsPage({
         <div className="section-head wrap-head">
           <div>
             <p className="kicker">
-              {isId ? "MSYNC CREATORS · SELF-PUBLISHING INDIE" : "MSYNC CREATORS · INDIE SELF-PUBLISHING"}
+              {isId
+                ? "MSYNC CREATORS · SELF-PUBLISHING INDIE"
+                : "MSYNC CREATORS · INDIE SELF-PUBLISHING"}
             </p>
             <h1>
               {isId
@@ -871,17 +971,35 @@ export function CreatorsPage({
         </div>
       </section>
 
-      {statusMsg && <div className="panel" style={{ borderColor: "var(--teal)" }}>{statusMsg}</div>}
-      {errorMsg && <div className="panel" style={{ borderColor: "var(--danger)", color: "var(--danger)" }}>{errorMsg}</div>}
+      {statusMsg && (
+        <div className="panel" style={{ borderColor: "var(--teal)" }}>
+          {statusMsg}
+        </div>
+      )}
+      {errorMsg && (
+        <div className="panel" style={{ borderColor: "var(--danger)", color: "var(--danger)" }}>
+          {errorMsg}
+        </div>
+      )}
 
       {subTab === "browse" ? (
         <section className="panel">
-          <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center", marginBottom: "16px" }}>
+          <div
+            style={{
+              display: "flex",
+              gap: "10px",
+              flexWrap: "wrap",
+              alignItems: "center",
+              marginBottom: "16px",
+            }}
+          >
             <input
               type="search"
               value={searchQ}
               onChange={(e) => setSearchQ(e.target.value)}
-              placeholder={isId ? "Cari judul, genre, atau @kreator…" : "Search title, genre, or @creator…"}
+              placeholder={
+                isId ? "Cari judul, genre, atau @kreator…" : "Search title, genre, or @creator…"
+              }
               style={{ flex: "1 1 220px" }}
             />
             <UiSelect
@@ -914,8 +1032,19 @@ export function CreatorsPage({
                 {isId ? "Diikuti" : "Following"}
               </button>
             )}
-            <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "0.88rem" }}>
-              <input type="checkbox" checked={showNsfw} onChange={(e) => setShowNsfw(e.target.checked)} />
+            <label
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "6px",
+                fontSize: "0.88rem",
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={showNsfw}
+                onChange={(e) => setShowNsfw(e.target.checked)}
+              />
               <span>18+</span>
             </label>
           </div>
@@ -943,19 +1072,36 @@ export function CreatorsPage({
                     : "Be the first creator to publish your original manga on MSync Creators!"}
               </p>
               {followingOnly ? (
-                <button type="button" className="btn-secondary" style={{ alignSelf: "center" }} onClick={() => setFollowingOnly(false)}>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ alignSelf: "center" }}
+                  onClick={() => setFollowingOnly(false)}
+                >
                   {isId ? "Lihat Semua Kreator" : "Browse All Creators"}
                 </button>
               ) : (
-                <button type="button" className="btn-primary" style={{ alignSelf: "center" }} onClick={() => setSubTab("studio")}>
-                  + {isId ? "Buka Studio & Unggah Komik Pertama" : "Open Studio & Publish First Comic"}
+                <button
+                  type="button"
+                  className="btn-primary"
+                  style={{ alignSelf: "center" }}
+                  onClick={() => setSubTab("studio")}
+                >
+                  +{" "}
+                  {isId
+                    ? "Buka Studio & Unggah Komik Pertama"
+                    : "Open Studio & Publish First Comic"}
                 </button>
               )}
             </div>
           ) : (
             <div className="cards-3">
               {seriesList.map((s) => (
-                <article key={s.seriesId} className="dl-card" style={{ display: "grid", gap: "10px" }}>
+                <article
+                  key={s.seriesId}
+                  className="dl-card"
+                  style={{ display: "grid", gap: "10px" }}
+                >
                   <div
                     style={{
                       borderRadius: "10px",
@@ -971,14 +1117,21 @@ export function CreatorsPage({
                         src={resolveCreatorMediaUrl(apiBase, s.coverUrl)}
                         alt={s.title}
                         loading="lazy"
-                        style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                        style={{
+                          width: "100%",
+                          height: "100%",
+                          objectFit: "cover",
+                          display: "block",
+                        }}
                       />
                     ) : (
                       <div style={{ padding: "18px", fontWeight: 700 }}>{s.title}</div>
                     )}
                   </div>
                   <div>
-                    <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "4px" }}>
+                    <div
+                      style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "4px" }}
+                    >
                       <span className="badge teal">{s.lang.toUpperCase()}</span>
                       <span className="badge">{s.chapterCount} ch</span>
                       {s.supportUrl && <span className="badge">☕ Support</span>}
@@ -1016,7 +1169,11 @@ export function CreatorsPage({
         </section>
       ) : !token ? (
         <section className="panel" style={{ textAlign: "center", padding: "36px 20px" }}>
-          <h2>{isId ? "Masuk dengan Akun GLC ID untuk Mulai Menerbitkan" : "Sign In with GLC ID to Start Publishing"}</h2>
+          <h2>
+            {isId
+              ? "Masuk dengan Akun GLC ID untuk Mulai Menerbitkan"
+              : "Sign In with GLC ID to Start Publishing"}
+          </h2>
           <p className="muted" style={{ maxWidth: "520px", margin: "8px auto 18px" }}>
             {isId
               ? "Satu akun GLC ID gratis cukup untuk mengunggah karya orisinalmu, mengelola chapter, mendapatkan link share publik, dan memantau komentar pembaca."
@@ -1028,7 +1185,11 @@ export function CreatorsPage({
         </section>
       ) : (
         <div className="cards-2" style={{ alignItems: "start" }}>
-          <form className="panel" style={{ display: "grid", gap: "12px" }} onSubmit={(e) => void handleCreateSeries(e)}>
+          <form
+            className="panel"
+            style={{ display: "grid", gap: "12px" }}
+            onSubmit={(e) => void handleCreateSeries(e)}
+          >
             <h2 style={{ margin: 0 }}>1. {isId ? "Buat Seri Baru" : "Create New Series"}</h2>
             <label style={{ display: "grid", gap: "4px" }}>
               <strong>{isId ? "Judul Komik" : "Series Title"}</strong>
@@ -1048,7 +1209,9 @@ export function CreatorsPage({
                 maxLength={2000}
                 value={newSynopsis}
                 onChange={(e) => setNewSynopsis(e.target.value)}
-                placeholder={isId ? "Ceritakan premis singkat komikmu…" : "Short premise of your comic…"}
+                placeholder={
+                  isId ? "Ceritakan premis singkat komikmu…" : "Short premise of your comic…"
+                }
               />
             </label>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "8px" }}>
@@ -1120,11 +1283,29 @@ export function CreatorsPage({
                 onChange={(e) => setCoverFile(e.target.files?.[0] || null)}
               />
             </label>
-            <label style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "0.88rem" }}>
-              <input type="checkbox" checked={newIsNsfw} onChange={(e) => setNewIsNsfw(e.target.checked)} />
+            <label
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "8px",
+                fontSize: "0.88rem",
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={newIsNsfw}
+                onChange={(e) => setNewIsNsfw(e.target.checked)}
+              />
               <span>{isId ? "Konten Dewasa (18+ / NSFW)" : "Mature Content (18+ / NSFW)"}</span>
             </label>
-            <label style={{ display: "inline-flex", alignItems: "flex-start", gap: "8px", fontSize: "0.86rem" }}>
+            <label
+              style={{
+                display: "inline-flex",
+                alignItems: "flex-start",
+                gap: "8px",
+                fontSize: "0.86rem",
+              }}
+            >
               <input
                 type="checkbox"
                 required
@@ -1139,14 +1320,24 @@ export function CreatorsPage({
             </label>
             <button type="submit" className="btn-primary" disabled={submittingSeries}>
               {submittingSeries
-                ? isId ? "Menyimpan…" : "Saving…"
-                : isId ? "+ Buat Seri" : "+ Create Series"}
+                ? isId
+                  ? "Menyimpan…"
+                  : "Saving…"
+                : isId
+                  ? "+ Buat Seri"
+                  : "+ Create Series"}
             </button>
           </form>
 
           <div style={{ display: "grid", gap: "16px" }}>
-            <form className="panel" style={{ display: "grid", gap: "12px" }} onSubmit={(e) => void handleUploadChapter(e)}>
-              <h2 style={{ margin: 0 }}>2. {isId ? "Upload Chapter Baru" : "Upload New Chapter"}</h2>
+            <form
+              className="panel"
+              style={{ display: "grid", gap: "12px" }}
+              onSubmit={(e) => void handleUploadChapter(e)}
+            >
+              <h2 style={{ margin: 0 }}>
+                2. {isId ? "Upload Chapter Baru" : "Upload New Chapter"}
+              </h2>
               <label style={{ display: "grid", gap: "4px" }}>
                 <strong>{isId ? "Pilih Seri" : "Select Series"}</strong>
                 <UiSelect
@@ -1159,7 +1350,12 @@ export function CreatorsPage({
                   onChange={(v) => setChapterSeriesId(v)}
                   options={
                     mySeries.length === 0
-                      ? [{ value: "", label: isId ? "Buat seri dulu di kiri" : "Create a series first" }]
+                      ? [
+                          {
+                            value: "",
+                            label: isId ? "Buat seri dulu di kiri" : "Create a series first",
+                          },
+                        ]
                       : mySeries.map((s) => ({
                           value: s.seriesId,
                           label: s.title,
@@ -1207,20 +1403,49 @@ export function CreatorsPage({
                 />
               </label>
               {chapterFiles.length > 0 && (
-                <div style={{ maxHeight: "160px", overflow: "auto", display: "grid", gap: "4px", fontSize: "0.82rem" }}>
+                <div
+                  style={{
+                    maxHeight: "160px",
+                    overflow: "auto",
+                    display: "grid",
+                    gap: "4px",
+                    fontSize: "0.82rem",
+                  }}
+                >
                   {chapterFiles.map((f, idx) => (
                     <div
                       key={`${f.name}-${idx}`}
-                      style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px" }}
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "6px",
+                      }}
                     >
-                      <span>{idx + 1}. {f.name}</span>
+                      <span>
+                        {idx + 1}. {f.name}
+                      </span>
                       <span style={{ display: "inline-flex", gap: "4px" }}>
-                        <button type="button" className="btn-ghost btn-sm" onClick={() => moveChapterFile(idx, -1)}>↑</button>
-                        <button type="button" className="btn-ghost btn-sm" onClick={() => moveChapterFile(idx, 1)}>↓</button>
                         <button
                           type="button"
                           className="btn-ghost btn-sm"
-                          onClick={() => setChapterFiles((prev) => prev.filter((_, i) => i !== idx))}
+                          onClick={() => moveChapterFile(idx, -1)}
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-ghost btn-sm"
+                          onClick={() => moveChapterFile(idx, 1)}
+                        >
+                          ↓
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-ghost btn-sm"
+                          onClick={() =>
+                            setChapterFiles((prev) => prev.filter((_, i) => i !== idx))
+                          }
                         >
                           ×
                         </button>
@@ -1229,7 +1454,14 @@ export function CreatorsPage({
                   ))}
                 </div>
               )}
-              <label style={{ display: "inline-flex", alignItems: "flex-start", gap: "8px", fontSize: "0.86rem" }}>
+              <label
+                style={{
+                  display: "inline-flex",
+                  alignItems: "flex-start",
+                  gap: "8px",
+                  fontSize: "0.86rem",
+                }}
+              >
                 <input
                   type="checkbox"
                   required
@@ -1242,39 +1474,62 @@ export function CreatorsPage({
                     : "I attest that all pages in this chapter are my original work."}
                 </span>
               </label>
-              {uploadProgress && <div className="muted" style={{ fontSize: "0.88rem" }}>{uploadProgress}</div>}
+              {uploadProgress && (
+                <div className="muted" style={{ fontSize: "0.88rem" }}>
+                  {uploadProgress}
+                </div>
+              )}
               <button
                 type="submit"
                 className="btn-primary"
                 disabled={submittingChapter || mySeries.length === 0}
               >
                 {submittingChapter
-                  ? isId ? "Mengunggah…" : "Uploading…"
-                  : isId ? "Terbitkan Chapter" : "Publish Chapter"}
+                  ? isId
+                    ? "Mengunggah…"
+                    : "Uploading…"
+                  : isId
+                    ? "Terbitkan Chapter"
+                    : "Publish Chapter"}
               </button>
             </form>
 
             {mySeries.length > 0 && (
               <section className="panel" style={{ display: "grid", gap: "10px" }}>
-                <h3 style={{ margin: 0 }}>{isId ? "Seri Milikku" : "My Series"} ({mySeries.length})</h3>
+                <h3 style={{ margin: 0 }}>
+                  {isId ? "Seri Milikku" : "My Series"} ({mySeries.length})
+                </h3>
                 {mySeries.map((s) => (
                   <div
                     key={s.seriesId}
                     className="dl-card"
-                    style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", padding: "10px 12px" }}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: "10px",
+                      padding: "10px 12px",
+                    }}
                   >
                     <div>
-                      <strong>{s.title}</strong>{" "}
-                      <span className="badge">{s.visibility}</span>
+                      <strong>{s.title}</strong> <span className="badge">{s.visibility}</span>
                       <div className="muted" style={{ fontSize: "0.82rem" }}>
                         /creators/{s.slug} · {s.chapterCount} ch
                       </div>
                     </div>
                     <div className="dl-actions" style={{ marginTop: 0 }}>
-                      <button type="button" className="btn-secondary btn-sm" onClick={() => onSelectSlug(s.slug)}>
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm"
+                        onClick={() => onSelectSlug(s.slug)}
+                      >
                         {isId ? "Buka" : "Open"}
                       </button>
-                      <button type="button" className="btn-ghost btn-sm" onClick={() => void handleDeleteSeries(s.seriesId)}>
+                      <button
+                        type="button"
+                        className="btn-ghost btn-sm"
+                        onClick={() => void handleDeleteSeries(s.seriesId)}
+                      >
                         {isId ? "Hapus" : "Delete"}
                       </button>
                     </div>

@@ -3,12 +3,7 @@ import { WorkCover } from "./WorkCover";
 import type { WorkSummary } from "./CommunityDetail";
 import type { Lang } from "../lib/i18n";
 
-export type ReadingStatus =
-  | "reading"
-  | "plan_to_read"
-  | "completed"
-  | "on_hold"
-  | "dropped";
+export type ReadingStatus = "reading" | "plan_to_read" | "completed" | "on_hold" | "dropped";
 
 export interface UserLibraryEntry {
   work: WorkSummary;
@@ -292,9 +287,7 @@ export function LibraryPage({
       ) : filtered.length === 0 ? (
         <div className="empty-catalog-state">
           <p className="muted">
-            {lang === "id"
-              ? "Tidak ada judul di kategori ini."
-              : "No titles match this filter."}
+            {lang === "id" ? "Tidak ada judul di kategori ini." : "No titles match this filter."}
           </p>
         </div>
       ) : (
@@ -318,9 +311,7 @@ export function LibraryPage({
               <div key={w.workId} className="library-card-shell">
                 <button
                   type="button"
-                  className={
-                    selectedWorkId === w.workId ? "catalog-card active" : "catalog-card"
-                  }
+                  className={selectedWorkId === w.workId ? "catalog-card active" : "catalog-card"}
                   onClick={() => onSelectWork(w)}
                 >
                   <div className="catalog-cover-wrap">

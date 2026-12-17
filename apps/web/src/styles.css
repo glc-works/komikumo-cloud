@@ -41,12 +41,9 @@
   --danger: #fda29b;
   --danger-soft: rgba(240, 68, 56, 0.12);
 
-  --shadow-card:
-    0 1px 2px rgba(0, 0, 0, 0.3),
-    0 14px 36px -18px rgba(0, 0, 0, 0.65);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 14px 36px -18px rgba(0, 0, 0, 0.65);
   --shadow-stage:
-    0 0 0 1px rgba(255, 255, 255, 0.08),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.08),
     0 36px 84px -24px rgba(0, 0, 0, 0.85);
   --shadow-btn: 0 1px 2px rgba(0, 0, 0, 0.35);
 
@@ -95,12 +92,8 @@
   --danger: #b42318;
   --danger-soft: #fef3f2;
 
-  --shadow-card:
-    0 1px 2px rgba(15, 23, 42, 0.05),
-    0 10px 28px -14px rgba(15, 23, 42, 0.12);
-  --shadow-stage:
-    0 0 0 1px rgba(15, 23, 42, 0.07),
-    0 28px 64px -22px rgba(15, 23, 42, 0.2);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 10px 28px -14px rgba(15, 23, 42, 0.12);
+  --shadow-stage: 0 0 0 1px rgba(15, 23, 42, 0.07), 0 28px 64px -22px rgba(15, 23, 42, 0.2);
   --shadow-btn: 0 1px 2px rgba(15, 23, 42, 0.12);
 }
 
@@ -136,7 +129,9 @@ body {
 a {
   color: var(--ink);
   text-decoration: none;
-  transition: color 0.15s ease, opacity 0.15s ease;
+  transition:
+    color 0.15s ease,
+    opacity 0.15s ease;
 }
 
 a:hover {
@@ -168,7 +163,10 @@ textarea {
   padding: 8px 12px;
   font: inherit;
   font-size: 0.88rem;
-  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 input[type="text"]:focus,
@@ -275,7 +273,9 @@ textarea::placeholder {
   font-size: 0.82rem;
   letter-spacing: -0.005em;
   white-space: nowrap;
-  transition: color 0.15s ease, background 0.15s ease;
+  transition:
+    color 0.15s ease,
+    background 0.15s ease;
 }
 
 .nav-link:hover {
@@ -364,7 +364,9 @@ textarea::placeholder {
   font-size: 0.88rem;
   font-weight: 500;
   border: 1px solid transparent;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
 }
 
 .mobile-nav-link:hover {
@@ -564,7 +566,11 @@ textarea::placeholder {
   letter-spacing: -0.01em;
   cursor: pointer;
   border: 1px solid transparent;
-  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    transform 0.12s ease;
   text-decoration: none;
   white-space: nowrap;
 }
@@ -719,7 +725,9 @@ textarea::placeholder {
   border-radius: 7px;
   font-size: 1rem;
   line-height: 1;
-  transition: color 0.15s ease, background 0.15s ease;
+  transition:
+    color 0.15s ease,
+    background 0.15s ease;
 }
 
 .catalog-intro-dismiss:hover {
@@ -793,7 +801,10 @@ textarea::placeholder {
   font-weight: 500;
   white-space: nowrap;
   text-align: center;
-  transition: color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    color 0.15s ease,
+    background 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 .seg-btn:hover {
@@ -853,7 +864,10 @@ textarea::placeholder {
   border: 1px solid var(--border);
   color: var(--ink);
   font-size: 0.85rem;
-  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 .search-field input.search-field-input:focus {
@@ -879,7 +893,9 @@ select.filter-select {
   font-size: 0.82rem;
   font-weight: 500;
   cursor: pointer;
-  transition: border-color 0.15s ease, color 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    color 0.15s ease;
 }
 
 select.filter-select:hover {
@@ -930,7 +946,9 @@ select.filter-select:focus {
   cursor: pointer;
   flex-shrink: 0;
   font-size: 0.78rem;
-  transition: color 0.15s ease, border-color 0.15s ease;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease;
 }
 
 .filter-reset-btn:hover {
@@ -1259,7 +1277,9 @@ select.filter-select:focus {
   overflow: hidden;
   border: 1px solid var(--border);
   background: var(--bg-surface);
-  transition: transform 0.2s var(--ease-spring), border-color 0.15s ease;
+  transition:
+    transform 0.2s var(--ease-spring),
+    border-color 0.15s ease;
 }
 
 .similar-card:hover .similar-cover-wrap {
@@ -1315,7 +1335,10 @@ select.filter-select:focus {
   cursor: pointer;
   font: inherit;
   user-select: none;
-  transition: color 0.18s ease, text-shadow 0.18s ease, background 0.18s ease;
+  transition:
+    color 0.18s ease,
+    text-shadow 0.18s ease,
+    background 0.18s ease;
 }
 
 .inline-spoiler:hover {
@@ -1348,7 +1371,10 @@ select.filter-select:focus {
   font-size: 0.74rem;
   font-weight: 500;
   cursor: pointer;
-  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    color 0.15s ease,
+    background 0.15s ease;
 }
 
 .upvote-btn:hover:not(:disabled) {
@@ -1388,7 +1414,9 @@ select.filter-select:focus {
   font: inherit;
   font-size: 0.84rem;
   font-weight: 500;
-  transition: color 0.15s ease, background 0.15s ease;
+  transition:
+    color 0.15s ease,
+    background 0.15s ease;
 }
 
 .tab:hover {
@@ -1471,7 +1499,11 @@ select.filter-select:focus {
   font-size: 0.79rem;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    transform 0.12s ease;
 }
 
 .chip:hover {
@@ -1582,7 +1614,9 @@ select.filter-select:focus {
 
 .catalog-card.active .catalog-cover-wrap {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft), 0 14px 30px -12px rgba(0, 0, 0, 0.55);
+  box-shadow:
+    0 0 0 2px var(--accent-soft),
+    0 14px 30px -12px rgba(0, 0, 0, 0.55);
 }
 
 .catalog-cover {
@@ -1713,7 +1747,9 @@ select.filter-select:focus {
   display: block;
   opacity: 0;
   transform: scale(1.03);
-  transition: opacity 280ms var(--ease-spring), transform 360ms var(--ease-spring);
+  transition:
+    opacity 280ms var(--ease-spring),
+    transform 360ms var(--ease-spring);
 }
 
 .cover-frame .cover-img.loaded {
@@ -1932,7 +1968,9 @@ select.filter-select:focus {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background 0.15s ease, transform 0.12s ease;
+  transition:
+    background 0.15s ease,
+    transform 0.12s ease;
 }
 
 .sheet-close-btn:hover {
@@ -2285,7 +2323,9 @@ select.filter-select:focus {
   background: var(--bg-elevated, rgba(255, 255, 255, 0.04));
   border: 1px solid var(--border);
   text-decoration: none;
-  transition: border-color 0.14s ease, background 0.14s ease;
+  transition:
+    border-color 0.14s ease,
+    background 0.14s ease;
 }
 
 .tracker-badge:hover {
@@ -2423,7 +2463,9 @@ select.filter-select:focus {
   color: var(--ink-faint);
   cursor: pointer;
   padding: 0 2px;
-  transition: color 0.12s ease, transform 0.1s ease;
+  transition:
+    color 0.12s ease,
+    transform 0.1s ease;
 }
 
 .star-btn:hover {
@@ -2546,7 +2588,8 @@ select.filter-select:focus {
 }
 
 .dl-card.featured {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, rgba(255, 255, 255, 0.01) 100%),
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, rgba(255, 255, 255, 0.01) 100%),
     var(--bg-surface);
   border-color: var(--border-strong);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
@@ -2932,7 +2975,10 @@ select.filter-select:focus {
   font-size: 0.8rem;
   font-weight: 500;
   cursor: pointer;
-  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    color 0.15s ease,
+    background 0.15s ease;
 }
 
 .cmd-trigger-btn:hover {
@@ -3089,7 +3135,9 @@ select.filter-select:focus {
   font-size: 0.87rem;
   color: var(--ink-secondary);
   cursor: pointer;
-  transition: background 0.1s ease, color 0.1s ease;
+  transition:
+    background 0.1s ease,
+    color 0.1s ease;
 }
 
 .cmd-item.active,
@@ -3129,7 +3177,9 @@ select.filter-select:focus {
   font-family: var(--font-mono);
   font-size: 1rem;
   color: var(--ink-muted);
-  transition: transform 0.16s ease, color 0.16s ease;
+  transition:
+    transform 0.16s ease,
+    color 0.16s ease;
 }
 
 .faq-trigger.open .faq-chevron {
@@ -3424,7 +3474,10 @@ select.filter-select:focus {
   font-size: 0.72rem;
   font-weight: 500;
   cursor: pointer;
-  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    color 0.15s ease,
+    background 0.15s ease;
 }
 
 .library-quick-btn:hover:not(:disabled) {
@@ -3456,7 +3509,9 @@ select.filter-select:focus {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
 }
 
 .library-continue-link:hover {
@@ -3517,7 +3572,9 @@ select.filter-select:focus {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background 0.12s ease, color 0.12s ease;
+  transition:
+    background 0.12s ease,
+    color 0.12s ease;
 }
 
 .stepper-btn:hover:not(:disabled) {
@@ -3555,7 +3612,10 @@ select.filter-select:focus {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    color 0.15s ease,
+    background 0.15s ease;
 }
 
 .fav-toggle-btn:hover:not(:disabled) {
@@ -3591,7 +3651,11 @@ select.filter-select:focus {
   line-height: 1;
   cursor: pointer;
   white-space: nowrap;
-  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease,
+    color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 .ui-select-trigger.ui-select-sm {
@@ -3647,7 +3711,9 @@ select.filter-select:focus {
 .ui-select-chevron {
   flex-shrink: 0;
   color: var(--ink-muted);
-  transition: transform 0.16s var(--ease-swift), color 0.15s ease;
+  transition:
+    transform 0.16s var(--ease-swift),
+    color 0.15s ease;
 }
 
 .ui-select-trigger.is-open .ui-select-chevron {
@@ -3710,7 +3776,9 @@ select.filter-select:focus {
   cursor: pointer;
   user-select: none;
   outline: none;
-  transition: background 0.1s ease, color 0.1s ease;
+  transition:
+    background 0.1s ease,
+    color 0.1s ease;
 }
 
 .ui-select-item.is-highlighted {
@@ -3858,7 +3926,10 @@ select.filter-select:focus {
   color: var(--ink);
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s var(--ease-swift);
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease,
+    transform 0.15s var(--ease-swift);
 }
 
 .rankings-row:hover {
@@ -4070,7 +4141,9 @@ select.filter-select:focus {
   font-family: var(--font-sans);
   font-size: 0.8rem;
   outline: none;
-  transition: border-color 0.14s ease, background 0.14s ease;
+  transition:
+    border-color 0.14s ease,
+    background 0.14s ease;
 }
 
 .ui-select-search-wrap input.ui-select-search-input:focus {
@@ -4148,7 +4221,10 @@ select.filter-select:focus {
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+  transition:
+    border-color 0.14s ease,
+    color 0.14s ease,
+    background 0.14s ease;
 }
 
 .subchip:hover {
@@ -4234,12 +4310,11 @@ select.filter-select:focus {
   border-color: rgba(45, 212, 191, 0.4);
   color: var(--accent);
   font-family: var(--font-mono);
-  transition: background 0.14s ease, border-color 0.14s ease;
+  transition:
+    background 0.14s ease,
+    border-color 0.14s ease;
 }
 
 .tag-pill-more:hover {
   border-color: var(--accent);
 }
-
-
-

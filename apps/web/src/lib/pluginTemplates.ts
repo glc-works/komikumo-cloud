@@ -133,7 +133,8 @@ export interface PluginBuilderInput {
   auth?: PluginAuthConfig;
 }
 
-const SCHEMA_URL = "https://raw.githubusercontent.com/glc-works/msync-plugin-repo-template/main/schemas/msync-src.schema.json";
+const SCHEMA_URL =
+  "https://raw.githubusercontent.com/glc-works/msync-plugin-repo-template/main/schemas/msync-src.schema.json";
 
 export function extractRootHost(rawUrl: string): string {
   const parsed = new URL(String(rawUrl || "").trim());
@@ -207,13 +208,18 @@ export function buildPluginBundle(input: PluginBuilderInput): Record<string, unk
   if (!cleanName) {
     throw new Error("Site name is required");
   }
-  const cleanBase = String(input.baseUrl || "").trim().replace(/\/+$/, "");
+  const cleanBase = String(input.baseUrl || "")
+    .trim()
+    .replace(/\/+$/, "");
   if (!cleanBase) {
     throw new Error("Base URL is required");
   }
   extractRootHost(cleanBase);
 
-  const lang = String(input.lang || "en").trim().toLowerCase() || "en";
+  const lang =
+    String(input.lang || "en")
+      .trim()
+      .toLowerCase() || "en";
   const version = String(input.version || "1.0.0").trim() || "1.0.0";
   const pluginId = (input.pluginId || "").trim() || slugifyPluginId(lang, cleanName);
   const authBlock = buildOptionalAuthBlock(input.auth, cleanBase);
@@ -236,8 +242,7 @@ export function buildPluginBundle(input: PluginBuilderInput): Record<string, unk
 
   switch (input.template) {
     case "mangathemesia": {
-      const dir =
-        "/" + String(input.mangaUrlDirectory || "/manga").replace(/^\/+|\/+$/g, "");
+      const dir = "/" + String(input.mangaUrlDirectory || "/manga").replace(/^\/+|\/+$/g, "");
       return {
         $schema: SCHEMA_URL,
         kind: "declarative_html",
@@ -485,10 +490,9 @@ export function buildPluginBundle(input: PluginBuilderInput): Record<string, unk
           /\{baseUrl\}/g,
           cleanBase,
         ),
-        searchUrlTemplate: (c?.searchUrlTemplate || `${cleanBase}/search?q={query}&page={page}`).replace(
-          /\{baseUrl\}/g,
-          cleanBase,
-        ),
+        searchUrlTemplate: (
+          c?.searchUrlTemplate || `${cleanBase}/search?q={query}&page={page}`
+        ).replace(/\{baseUrl\}/g, cleanBase),
         headers: { Referer: `${cleanBase}/` },
         search: {
           item: c?.searchItem || ".manga-card",
@@ -520,14 +524,22 @@ export function buildRepoCliCommand(input: PluginBuilderInput): string {
   const args = [
     `--template=${input.template}`,
     `--name="${String(input.name || "My Source").replace(/"/g, '\\"')}"`,
-    `--base-url="${String(input.baseUrl || "https://example.org").trim().replace(/\/+$/, "")}"`,
-    `--lang=${String(input.lang || "en").trim().toLowerCase()}`,
+    `--base-url="${String(input.baseUrl || "https://example.org")
+      .trim()
+      .replace(/\/+$/, "")}"`,
+    `--lang=${String(input.lang || "en")
+      .trim()
+      .toLowerCase()}`,
   ];
   if (input.isNsfw) args.push("--nsfw");
   if (input.extraHosts.length > 0) {
     args.push(`--extra-hosts=${input.extraHosts.join(",")}`);
   }
-  if (input.template === "mangathemesia" && input.mangaUrlDirectory && input.mangaUrlDirectory !== "/manga") {
+  if (
+    input.template === "mangathemesia" &&
+    input.mangaUrlDirectory &&
+    input.mangaUrlDirectory !== "/manga"
+  ) {
     args.push(`--manga-dir=${input.mangaUrlDirectory}`);
   }
   if ((input.template === "heancms" || input.template === "iken") && input.apiUrl?.trim()) {

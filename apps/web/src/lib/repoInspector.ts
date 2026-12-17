@@ -30,18 +30,18 @@ function asStringArray(val: unknown): string[] {
 }
 
 function parseSingleBundle(raw: Record<string, unknown>): InspectedPlugin | null {
-  const manifest = (raw.manifest && typeof raw.manifest === "object"
-    ? raw.manifest
-    : raw) as Record<string, unknown>;
+  const manifest = (
+    raw.manifest && typeof raw.manifest === "object" ? raw.manifest : raw
+  ) as Record<string, unknown>;
   const pluginId = String(manifest.pluginId || raw.pluginId || "").trim();
   const name = String(manifest.name || raw.name || "").trim();
   if (!pluginId && !name) return null;
   const auth =
-    (manifest.auth && typeof manifest.auth === "object"
+    manifest.auth && typeof manifest.auth === "object"
       ? (manifest.auth as Record<string, unknown>)
       : raw.auth && typeof raw.auth === "object"
         ? (raw.auth as Record<string, unknown>)
-        : null);
+        : null;
   return {
     pluginId: pluginId || name.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
     name: name || pluginId,
@@ -63,7 +63,9 @@ function parseSingleBundle(raw: Record<string, unknown>): InspectedPlugin | null
  */
 export function inspectRepoOrBundleJson(rawJson: unknown, sourceUrl?: string): InspectedRepo {
   if (!rawJson || typeof rawJson !== "object") {
-    throw new Error("Invalid JSON document — expected a signed index.json or .msync-src.json bundle.");
+    throw new Error(
+      "Invalid JSON document — expected a signed index.json or .msync-src.json bundle.",
+    );
   }
   const obj = rawJson as Record<string, unknown>;
 
@@ -96,8 +98,7 @@ export function inspectRepoOrBundleJson(rawJson: unknown, sourceUrl?: string): I
       indexUrl: sourceUrl,
       signingKeyHex,
       hasEd25519Signature: Boolean(signingKeyHex && signatureHex && signatureHex.length >= 64),
-      updatedAtMs:
-        typeof innerIndex.updatedAtMs === "number" ? innerIndex.updatedAtMs : undefined,
+      updatedAtMs: typeof innerIndex.updatedAtMs === "number" ? innerIndex.updatedAtMs : undefined,
       plugins,
     };
   }

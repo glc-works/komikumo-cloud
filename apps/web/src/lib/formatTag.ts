@@ -11,8 +11,8 @@ const SPECIAL_TAG_LABELS: Record<string, string> = {
   "crazy-mc": "Crazy MC",
   "op-mc": "OP MC",
   "smart-mc": "Smart MC",
-  "bl": "BL",
-  "gl": "GL",
+  bl: "BL",
+  gl: "GL",
   "4-koma": "4-Koma",
 };
 

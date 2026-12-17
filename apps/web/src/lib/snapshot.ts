@@ -94,10 +94,7 @@ function replaySyncOps(ops: SyncOpLike[]): SyncLibraryEntry[] {
 export function parseSnapshotEntries(raw: unknown): SyncLibraryEntry[] {
   if (Array.isArray(raw)) {
     const looksLikeOps = raw.some(
-      (item) =>
-        item &&
-        typeof item === "object" &&
-        ("type" in item || "opType" in item),
+      (item) => item && typeof item === "object" && ("type" in item || "opType" in item),
     );
     if (looksLikeOps) {
       return replaySyncOps(raw as SyncOpLike[]);
@@ -147,13 +144,17 @@ export function parseSnapshotText(text: string): SyncLibraryEntry[] {
     return parseSnapshotEntries(JSON.parse(trimmed) as unknown);
   }
   // Support both single JSON object snapshots and Sync v1 JSONL (one JSON object per line).
-  const lines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const lines = trimmed
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
   if (lines.length === 1) {
     const parsed = JSON.parse(lines[0]) as unknown;
     if (
       parsed &&
       typeof parsed === "object" &&
-      ("type" in (parsed as Record<string, unknown>) || "opType" in (parsed as Record<string, unknown>))
+      ("type" in (parsed as Record<string, unknown>) ||
+        "opType" in (parsed as Record<string, unknown>))
     ) {
       return replaySyncOps([parsed as SyncOpLike]);
     }

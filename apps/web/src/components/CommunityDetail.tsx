@@ -412,7 +412,9 @@ export function CommunityDetail({
         )
       : [...chapters];
     list.sort((a, b) =>
-      chapterSort === "desc" ? b.chapterNumber - a.chapterNumber : a.chapterNumber - b.chapterNumber,
+      chapterSort === "desc"
+        ? b.chapterNumber - a.chapterNumber
+        : a.chapterNumber - b.chapterNumber,
     );
     return list;
   }, [chapters, chapterQuery, chapterSort]);
@@ -436,7 +438,12 @@ export function CommunityDetail({
   const statusLabel = formatStatusLabel(selected.status);
 
   return (
-    <div className="detail-sheet-root" role="dialog" aria-modal="true" aria-label={selected.canonicalTitle}>
+    <div
+      className="detail-sheet-root"
+      role="dialog"
+      aria-modal="true"
+      aria-label={selected.canonicalTitle}
+    >
       <div className="detail-sheet-backdrop" onClick={onClose} aria-hidden="true" />
       <aside className="detail-sheet">
         <header className="detail-sheet-hero">
@@ -459,7 +466,15 @@ export function CommunityDetail({
               aria-label={labels.closeDetail}
               title={labels.closeDetail}
             >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+              >
                 <line x1="6" y1="6" x2="18" y2="18" />
                 <line x1="18" y1="6" x2="6" y2="18" />
               </svg>
@@ -527,7 +542,9 @@ export function CommunityDetail({
                     ariaLabel="Reading status"
                     disabled={librarySaving}
                     value={libraryEntry.status}
-                    active={libraryEntry.status === "reading" || libraryEntry.status === "completed"}
+                    active={
+                      libraryEntry.status === "reading" || libraryEntry.status === "completed"
+                    }
                     onChange={(val) => {
                       if (val === "__remove__") {
                         onRemoveLibrary?.();
@@ -597,16 +614,12 @@ export function CommunityDetail({
 
                   <button
                     type="button"
-                    className={
-                      libraryEntry.isFavorite ? "fav-toggle-btn active" : "fav-toggle-btn"
-                    }
+                    className={libraryEntry.isFavorite ? "fav-toggle-btn active" : "fav-toggle-btn"}
                     disabled={librarySaving}
                     aria-pressed={libraryEntry.isFavorite}
                     aria-label={labels.libraryFilterFav}
                     title={labels.libraryFilterFav}
-                    onClick={() =>
-                      onSaveLibrary({ isFavorite: !libraryEntry.isFavorite })
-                    }
+                    onClick={() => onSaveLibrary({ isFavorite: !libraryEntry.isFavorite })}
                   >
                     {libraryEntry.isFavorite ? "★" : "☆"}
                   </button>
@@ -664,7 +677,9 @@ export function CommunityDetail({
           >
             {labels.tabDiscussions}
             {(comments.length > 0 || selected.commentCount > 0) && (
-              <span className="sheet-tab-count">{Math.max(comments.length, selected.commentCount)}</span>
+              <span className="sheet-tab-count">
+                {Math.max(comments.length, selected.commentCount)}
+              </span>
             )}
           </button>
         </nav>
@@ -684,17 +699,21 @@ export function CommunityDetail({
                 );
               })()}
 
-              {(distinctAliases.length > 0 || trackerListings.length > 0 || officialLinks.length > 0) && (
+              {(distinctAliases.length > 0 ||
+                trackerListings.length > 0 ||
+                officialLinks.length > 0) && (
                 <div className="detail-meta-grid">
                   {distinctAliases.length > 0 && (
                     <div className="detail-meta-block">
                       <span className="detail-meta-label">{labels.aliasesHeading}</span>
                       <div className="alias-list">
-                        {(showAllAliases ? distinctAliases : distinctAliases.slice(0, 8)).map((a) => (
-                          <span key={a.title} className="alias-chip">
-                            {a.title}
-                          </span>
-                        ))}
+                        {(showAllAliases ? distinctAliases : distinctAliases.slice(0, 8)).map(
+                          (a) => (
+                            <span key={a.title} className="alias-chip">
+                              {a.title}
+                            </span>
+                          ),
+                        )}
                         {distinctAliases.length > 8 && (
                           <button
                             type="button"
@@ -781,7 +800,8 @@ export function CommunityDetail({
                       {[5, 4, 3, 2, 1].map((starNum) => {
                         const count = scoreDistribution[starNum - 1];
                         const pct = Math.round((count / totalScores) * 100);
-                        const barWidth = count > 0 ? Math.max(6, Math.round((count / maxBucket) * 100)) : 0;
+                        const barWidth =
+                          count > 0 ? Math.max(6, Math.round((count / maxBucket) * 100)) : 0;
                         return (
                           <div key={starNum} className="score-dist-row">
                             <span className="score-dist-label">{starNum}★</span>
@@ -839,7 +859,9 @@ export function CommunityDetail({
                     </div>
                   </form>
                 ) : (
-                  <p className="muted" style={{ margin: 0 }}>{labels.signInPrompt}</p>
+                  <p className="muted" style={{ margin: 0 }}>
+                    {labels.signInPrompt}
+                  </p>
                 )}
               </div>
 
@@ -897,7 +919,9 @@ export function CommunityDetail({
           {activeTab === "chapters" && (
             <div className="sheet-section-stack">
               <div className="section-head wrap-head" style={{ marginBottom: 0 }}>
-                <p className="meta" style={{ margin: 0 }}>{labels.chaptersNotice}</p>
+                <p className="meta" style={{ margin: 0 }}>
+                  {labels.chaptersNotice}
+                </p>
                 <div className="inline-form">
                   {chapters.length > 3 && (
                     <input
@@ -914,7 +938,9 @@ export function CommunityDetail({
                       className="chip"
                       onClick={() => setChapterSort((s) => (s === "desc" ? "asc" : "desc"))}
                     >
-                      {chapterSort === "desc" ? labels.chaptersSortNewest : labels.chaptersSortOldest}
+                      {chapterSort === "desc"
+                        ? labels.chaptersSortNewest
+                        : labels.chaptersSortOldest}
                     </button>
                   )}
                 </div>
@@ -939,15 +965,32 @@ export function CommunityDetail({
                             {ch.volumeNumber != null && (
                               <span className="pill">Vol. {ch.volumeNumber}</span>
                             )}
-                            <span className={ch.chapterTitle ? "chapter-title-text" : "chapter-title-text muted"}>
+                            <span
+                              className={
+                                ch.chapterTitle ? "chapter-title-text" : "chapter-title-text muted"
+                              }
+                            >
                               {ch.chapterTitle || `Chapter ${ch.chapterNumber}`}
                             </span>
                           </div>
                           <div className="chapter-meta-right">
                             {dateText && <span className="meta">{dateText}</span>}
                             {ch.commentCount > 0 && (
-                              <span className="pill" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <span
+                                className="pill"
+                                style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+                              >
+                                <svg
+                                  width="11"
+                                  height="11"
+                                  viewBox="0 0 24 24"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="2.1"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  aria-hidden="true"
+                                >
                                   <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
                                 </svg>
                                 {ch.commentCount}
@@ -967,7 +1010,11 @@ export function CommunityDetail({
             <div className="sheet-section-stack">
               <div className="section-head wrap-head" style={{ marginBottom: 0 }}>
                 <div className="inline-form">
-                  <div className="segmented-control compact-seg" role="tablist" aria-label="Sort discussions">
+                  <div
+                    className="segmented-control compact-seg"
+                    role="tablist"
+                    aria-label="Sort discussions"
+                  >
                     <button
                       type="button"
                       role="tab"
@@ -1071,7 +1118,17 @@ export function CommunityDetail({
                             title={readOnly || !token ? labels.signInPrompt : "Upvote"}
                             aria-pressed={Boolean(c.viewerLiked)}
                           >
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill={c.viewerLiked ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <svg
+                              width="12"
+                              height="12"
+                              viewBox="0 0 24 24"
+                              fill={c.viewerLiked ? "currentColor" : "none"}
+                              stroke="currentColor"
+                              strokeWidth="2.2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              aria-hidden="true"
+                            >
                               <path d="M12 4l-7 8h4v8h6v-8h4z" />
                             </svg>
                             <span>{likes}</span>

@@ -1,10 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
-const BLOCKED_HOTLINK_HOST_SUFFIXES = [
-  "asurascans.com",
-  "asuracomic.net",
-  "asuratoon.com",
-];
+const BLOCKED_HOTLINK_HOST_SUFFIXES = ["asurascans.com", "asuracomic.net", "asuratoon.com"];
 
 const FALLBACK_GRADIENTS = [
   "linear-gradient(145deg, #2b2f55 0%, #1b1e36 100%)",

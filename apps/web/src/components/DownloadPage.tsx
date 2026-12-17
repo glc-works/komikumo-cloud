@@ -97,11 +97,7 @@ export function DownloadPage({
         <div className="section-head wrap-head">
           <div>
             <p className="kicker">ANDROID · DESKTOP · WEB READER PWA</p>
-            <h2>
-              {isId
-                ? `Mihon Sync ${feed.tag_name}`
-                : `Mihon Sync ${feed.tag_name}`}
-            </h2>
+            <h2>{isId ? `Mihon Sync ${feed.tag_name}` : `Mihon Sync ${feed.tag_name}`}</h2>
             <p className="muted">
               {isId
                 ? "Package ID id.glcode.mihonsync — terpasang berdampingan aman dengan Mihon resmi (app.mihon). Android 8.0 (API 26)+."
@@ -199,7 +195,9 @@ export function DownloadPage({
         <div className="section-head wrap-head">
           <div>
             <p className="kicker">
-              {isId ? "EDISI ANDROID KEDUA · EKSPERIMENTAL" : "SECOND ANDROID EDITION · EXPERIMENTAL"}
+              {isId
+                ? "EDISI ANDROID KEDUA · EKSPERIMENTAL"
+                : "SECOND ANDROID EDITION · EXPERIMENTAL"}
             </p>
             <h2>
               {isId
@@ -213,7 +211,9 @@ export function DownloadPage({
             </p>
           </div>
           <span className="badge accent">
-            {isId ? "FULL (APK EXTENSIONS OPT-IN) · STORE (~2 MB)" : "FULL (APK EXTENSIONS OPT-IN) · STORE (~2 MB)"}
+            {isId
+              ? "FULL (APK EXTENSIONS OPT-IN) · STORE (~2 MB)"
+              : "FULL (APK EXTENSIONS OPT-IN) · STORE (~2 MB)"}
           </span>
         </div>
 
@@ -259,7 +259,11 @@ export function DownloadPage({
             <span className="badge teal">
               {isId ? "CLEAN EDITION · ZERO APK LOADER" : "CLEAN EDITION · ZERO APK LOADER"}
             </span>
-            <h3>{isId ? "MSync Android Store Clean APK (~2 MB)" : "MSync Android Store Clean APK (~2 MB)"}</h3>
+            <h3>
+              {isId
+                ? "MSync Android Store Clean APK (~2 MB)"
+                : "MSync Android Store Clean APK (~2 MB)"}
+            </h3>
             <p className="muted">
               {isId
                 ? "Varian paling ringan khusus Portable Plugin (.msync-src.json) & CBZ offline tanpa QUERY_ALL_PACKAGES dan tanpa dynamic DEX loader — 100% ramah kebijakan Play Store / AppGallery."
@@ -269,7 +273,12 @@ export function DownloadPage({
               <a className="btn-secondary" href={MSYNC_ANDROID_EXPERIMENTAL_STORE_APK_URL}>
                 {isId ? "Unduh Store Clean APK" : "Download Store Clean APK"}
               </a>
-              <a className="btn-ghost" href={WEB_READER_URL} target="_blank" rel="noopener noreferrer">
+              <a
+                className="btn-ghost"
+                href={WEB_READER_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
                 {isId ? "Buka Web Reader ↗" : "Open Web Reader ↗"}
               </a>
             </div>
@@ -297,7 +306,12 @@ export function DownloadPage({
                   ? "Salin URL Preset"
                   : "Copy Preset URL"}
             </button>
-            <a className="btn-ghost" href="/obtainium.json" target="_blank" rel="noopener noreferrer">
+            <a
+              className="btn-ghost"
+              href="/obtainium.json"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
               obtainium.json ↗
             </a>
           </div>
@@ -346,7 +360,9 @@ export function DownloadPage({
       </section>
 
       <section className="panel">
-        <h3>{isId ? "Transparansi Varian APK & Privasi" : "APK Variants & Privacy Transparency"}</h3>
+        <h3>
+          {isId ? "Transparansi Varian APK & Privasi" : "APK Variants & Privacy Transparency"}
+        </h3>
         <div className="table-wrap">
           <table className="info-table">
             <thead>
@@ -377,7 +393,9 @@ export function DownloadPage({
                   <code>clean</code>
                 </td>
                 <td>
-                  <strong>{isId ? "Nol Firebase / nol telemetri" : "Zero Firebase / zero telemetry"}</strong>
+                  <strong>
+                    {isId ? "Nol Firebase / nol telemetri" : "Zero Firebase / zero telemetry"}
+                  </strong>
                 </td>
                 <td>
                   {isId
@@ -403,7 +421,11 @@ export function DownloadPage({
                   <code>msync-experimental</code>
                 </td>
                 <td>
-                  <strong>{isId ? "Nol GMS & nol Firebase · hanya 2 izin" : "Zero GMS & zero Firebase · 2 permissions only"}</strong>
+                  <strong>
+                    {isId
+                      ? "Nol GMS & nol Firebase · hanya 2 izin"
+                      : "Zero GMS & zero Firebase · 2 permissions only"}
+                  </strong>
                 </td>
                 <td>
                   {isId

@@ -1,10 +1,5 @@
 import { useEffect, useState } from "react";
-import {
-  Dialog,
-  DialogBackdrop,
-  DialogContent,
-  DialogTitle,
-} from "@ui-sdk/react/dialog";
+import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import {
   Command,
   CommandEmpty,
@@ -85,7 +80,17 @@ export function CommandPalette({
         onClick={() => setOpen(true)}
         aria-label={isId ? "Buka pencarian cepat (Ctrl+K)" : "Open quick command (Cmd+K)"}
       >
-        <svg className="cmd-trigger-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+        <svg
+          className="cmd-trigger-icon"
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          aria-hidden="true"
+        >
           <circle cx="11" cy="11" r="7.5" />
           <line x1="20.5" y1="20.5" x2="16.4" y2="16.4" />
         </svg>
@@ -127,7 +132,15 @@ export function CommandPalette({
                 </CommandItem>
                 <CommandItem
                   value="page:library"
-                  keywords={["pustaka", "pustakaku", "library", "daftar baca", "reading list", "bookmarks", "favorit"]}
+                  keywords={[
+                    "pustaka",
+                    "pustakaku",
+                    "library",
+                    "daftar baca",
+                    "reading list",
+                    "bookmarks",
+                    "favorit",
+                  ]}
                   className={(s) => (s.highlighted ? "cmd-item active" : "cmd-item")}
                 >
                   <span>{isId ? "Pustakaku (Daftar Bacaan)" : "My Library (Reading List)"}</span>
@@ -138,7 +151,9 @@ export function CommandPalette({
                   keywords={["author", "komikus", "original", "upload", "studio"]}
                   className={(s) => (s.highlighted ? "cmd-item active" : "cmd-item")}
                 >
-                  <span>{isId ? "MSync Creators (Self-Publishing)" : "MSync Creators (Self-Publishing)"}</span>
+                  <span>
+                    {isId ? "MSync Creators (Self-Publishing)" : "MSync Creators (Self-Publishing)"}
+                  </span>
                   <CommandShortcut className="cmd-kbd">/creators</CommandShortcut>
                 </CommandItem>
                 <CommandItem
@@ -146,7 +161,11 @@ export function CommandPalette({
                   keywords={["apk", "android", "desktop", "windows", "macos", "linux", "ios"]}
                   className={(s) => (s.highlighted ? "cmd-item active" : "cmd-item")}
                 >
-                  <span>{isId ? "Unduh Aplikasi (Android · Desktop · Web)" : "Download Apps (Android · Desktop · Web)"}</span>
+                  <span>
+                    {isId
+                      ? "Unduh Aplikasi (Android · Desktop · Web)"
+                      : "Download Apps (Android · Desktop · Web)"}
+                  </span>
                   <CommandShortcut className="cmd-kbd">/download</CommandShortcut>
                 </CommandItem>
                 <CommandItem
@@ -154,7 +173,9 @@ export function CommandPalette({
                   keywords={["byor", "repo", "inspector", "json", "source", "cms"]}
                   className={(s) => (s.highlighted ? "cmd-item active" : "cmd-item")}
                 >
-                  <span>{isId ? "Plugin Studio & Repo Inspector" : "Plugin Studio & Repo Inspector"}</span>
+                  <span>
+                    {isId ? "Plugin Studio & Repo Inspector" : "Plugin Studio & Repo Inspector"}
+                  </span>
                   <CommandShortcut className="cmd-kbd">/plugin-builder</CommandShortcut>
                 </CommandItem>
                 <CommandItem
@@ -180,10 +201,20 @@ export function CommandPalette({
                 </CommandItem>
                 <CommandItem
                   value="page:support"
-                  keywords={["donate", "donasi", "saweria", "trakteer", "patreon", "sponsor", "dukung"]}
+                  keywords={[
+                    "donate",
+                    "donasi",
+                    "saweria",
+                    "trakteer",
+                    "patreon",
+                    "sponsor",
+                    "dukung",
+                  ]}
                   className={(s) => (s.highlighted ? "cmd-item active" : "cmd-item")}
                 >
-                  <span>{isId ? "Dukung MSync (Donasi & Sponsor)" : "Support MSync (Donate & Sponsors)"}</span>
+                  <span>
+                    {isId ? "Dukung MSync (Donasi & Sponsor)" : "Support MSync (Donate & Sponsors)"}
+                  </span>
                   <CommandShortcut className="cmd-kbd">/support</CommandShortcut>
                 </CommandItem>
               </CommandGroup>

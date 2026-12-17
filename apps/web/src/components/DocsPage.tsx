@@ -25,19 +25,25 @@ export function DocsPage({ lang, onNavigateDownload }: DocsPageProps) {
             </button>
           </li>
           <li>
-            <strong>{isId ? "Pilih penyimpanan sync milikmu:" : "Choose your own sync storage:"}</strong>{" "}
+            <strong>
+              {isId ? "Pilih penyimpanan sync milikmu:" : "Choose your own sync storage:"}
+            </strong>{" "}
             {isId
               ? "Buka Lainnya → Akun GLC untuk membuat GLC ID gratis 500 MB (1-tap, tanpa kartu kredit), atau sambungkan WebDAV (Nextcloud/Koofr/NAS) / S3-compatible (Cloudflare R2, MinIO, Backblaze B2)."
               : "Open More → GLC Account to create a free 500 MB GLC ID (1-tap, no credit card), or connect your own WebDAV (Nextcloud/Koofr/NAS) or S3-compatible bucket (Cloudflare R2, MinIO, Backblaze B2)."}
           </li>
           <li>
-            <strong>{isId ? "Impor backup Mihon (.tachibk):" : "Import your Mihon backup (.tachibk):"}</strong>{" "}
+            <strong>
+              {isId ? "Impor backup Mihon (.tachibk):" : "Import your Mihon backup (.tachibk):"}
+            </strong>{" "}
             {isId
               ? "Masuk Pengaturan → Data & penyimpanan → Pulihkan cadangan jika bermigrasi dari Mihon resmi."
               : "Go to Settings → Data and storage → Restore backup if migrating from official Mihon."}
           </li>
           <li>
-            <strong>{isId ? "Pasang di perangkat kedua:" : "Sign in on your second device:"}</strong>{" "}
+            <strong>
+              {isId ? "Pasang di perangkat kedua:" : "Sign in on your second device:"}
+            </strong>{" "}
             {isId
               ? "Login dengan storage yang sama di tablet Android, Desktop, atau "
               : "Sign in with the same storage on your Android tablet, Desktop app, or "}
@@ -47,7 +53,11 @@ export function DocsPage({ lang, onNavigateDownload }: DocsPageProps) {
             .
           </li>
           <li>
-            <strong>{isId ? "Opsional — Aktifkan Private Vault (.mse2):" : "Optional — Enable Private Vault (.mse2):"}</strong>{" "}
+            <strong>
+              {isId
+                ? "Opsional — Aktifkan Private Vault (.mse2):"
+                : "Optional — Enable Private Vault (.mse2):"}
+            </strong>{" "}
             {isId
               ? "Buat profil terisolasi dengan Stealth PIN & enkripsi ujung-ke-ujung Argon2id + AES-256-GCM sebelum menyentuh cloud."
               : "Create an isolated profile with Stealth PIN and end-to-end Argon2id + AES-256-GCM encryption before any bytes touch cloud storage."}
@@ -79,7 +89,11 @@ export function DocsPage({ lang, onNavigateDownload }: DocsPageProps) {
 
       <section className="panel">
         <p className="kicker">OPEN ARCHITECTURE · FORKING</p>
-        <h3>{isId ? "Membangun Fork Sendiri & Verifikasi App Links" : "Self-Building & Verified App Links"}</h3>
+        <h3>
+          {isId
+            ? "Membangun Fork Sendiri & Verifikasi App Links"
+            : "Self-Building & Verified App Links"}
+        </h3>
         <p className="muted">
           {isId
             ? "WebDAV, S3, dan Private Vault bekerja tanpa konfigurasi tambahan pada build self-signed. Untuk mengaktifkan Sign in with GLC di fork buatanmu, daftarkan aplikasi PKCE gratis di account.glcode.id/developer (otomatis ter-sandbox ke folder drive.app miliknya sendiri)."
