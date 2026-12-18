@@ -1,5 +1,5 @@
 import type { Lang } from "../lib/i18n";
-import { getActiveDonationChannels, SUPPORT_URLS } from "../lib/support";
+import { getActiveDonationChannels, SUPPORT_URLS, UPSTREAM_MIHON_CHANNELS } from "../lib/support";
 
 interface SupportPageProps {
   lang: Lang;
@@ -11,11 +11,9 @@ export function SupportPage({ lang, onNavigateCreators }: SupportPageProps) {
   const channels = getActiveDonationChannels();
 
   return (
-    <section className="content-page">
-      <div className="page-hero">
-        <span className="pill-accent">
-          {isId ? "Dukung MSync · GLC Works" : "Support MSync · GLC Works"}
-        </span>
+    <div className="page-stack">
+      <section className="panel">
+        <p className="kicker">{isId ? "DUKUNG MSYNC · GLC WORKS" : "SUPPORT MSYNC · GLC WORKS"}</p>
         <h2>
           {isId
             ? "Bantu Jaga MSync Tetap Gratis, Cepat & Bebas Iklan"
@@ -26,23 +24,71 @@ export function SupportPage({ lang, onNavigateCreators }: SupportPageProps) {
             ? "MSync & Mihon Sync dikembangkan secara independen oleh GLC Works di bawah lisensi AGPL-3.0. Dukunganmu membantu biaya server katalog komunitas, sinkronisasi lintas perangkat, dan build otomatis Android & Desktop."
             : "MSync & Mihon Sync are independently built by GLC Works under AGPL-3.0. Your support funds community catalog hosting, cross-device sync infrastructure, and automated Android & Desktop builds."}
         </p>
-      </div>
 
-      <article className="card">
-        <h3>{isId ? "Platform Dukungan & Donasi" : "Donation & Tip Platforms"}</h3>
-        {channels.length > 0 ? (
-          <div className="card-grid" style={{ marginTop: 12 }}>
-            {channels.map((ch) => (
-              <div key={ch.id} className="card" style={{ margin: 0 }}>
-                <div className="card-head">
-                  <strong>{ch.name}</strong>
-                  <span className="badge">{ch.badge}</span>
-                </div>
-                <p className="muted" style={{ margin: "8px 0 12px" }}>
-                  {isId ? ch.descriptionId : ch.descriptionEn}
-                </p>
+        <div style={{ marginTop: 18 }}>
+          <h3>{isId ? "Platform Dukungan & Donasi" : "Donation & Tip Platforms"}</h3>
+          {channels.length > 0 ? (
+            <div className="cards-2" style={{ marginTop: 12 }}>
+              {channels.map((ch) => (
+                <article key={ch.id} className={ch.primary ? "dl-card featured" : "dl-card"}>
+                  <div className="pb-card-head">
+                    <h3>{ch.name}</h3>
+                    <span className="badge accent">{ch.badge}</span>
+                  </div>
+                  <p className="muted" style={{ margin: 0 }}>
+                    {isId ? ch.descriptionId : ch.descriptionEn}
+                  </p>
+                  <div className="dl-actions" style={{ marginTop: 6 }}>
+                    <a
+                      className={ch.primary ? "btn-primary btn-sm" : "btn-secondary btn-sm"}
+                      href={ch.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {isId ? `Dukung via ${ch.name} ↗` : `Support on ${ch.name} ↗`}
+                    </a>
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <p className="muted" style={{ marginTop: 8 }}>
+              {isId
+                ? "Tautan donasi langsung (Saweria, Trakteer, Patreon, Ko-fi) sedang disiapkan dan akan otomatis muncul di halaman ini tanpa perlu update aplikasi. Sementara itu, kamu tetap bisa mendukung proyek lewat GitHub atau lisensi komersial di bawah."
+                : "Direct tip channels (Saweria, Trakteer, Patreon, Ko-fi) are being finalized and will appear here automatically without needing an app update. In the meantime, you can support the project via GitHub or commercial licensing below."}
+            </p>
+          )}
+        </div>
+      </section>
+
+      <section className="panel" id="support-mihon" aria-labelledby="support-mihon-heading">
+        <p className="kicker">
+          {isId
+            ? "PROYEK UPSTREAM · YANG MEMBUAT SEMUA INI MUNGKIN"
+            : "UPSTREAM PROJECT · THAT MADE THIS POSSIBLE"}
+        </p>
+        <h2 id="support-mihon-heading">
+          {isId ? "Dukung Mihon Original" : "Support Original Mihon"}
+        </h2>
+        <p className="muted">
+          {isId
+            ? "Mihon Sync dan ekosistem ini ada berkat fondasi open-source luar biasa dari The Mihon Open Source Project. Jika kamu ingin mengapresiasi dan mendukung langsung tim pengembang Mihon original, seluruh donasi di bawah ini langsung masuk 100% ke tim resmi Mihon (terpisah dari GLC Works)."
+            : "Mihon Sync and this ecosystem exist thanks to the incredible open-source foundation built by The Mihon Open Source Project. If you would like to support the original Mihon maintainers directly, every link below goes 100% to the official Mihon team (separate from GLC Works)."}
+        </p>
+
+        <div className="cards-2" style={{ marginTop: 14 }}>
+          {UPSTREAM_MIHON_CHANNELS.map((ch) => (
+            <article key={ch.id} className={ch.primary ? "dl-card featured" : "dl-card"}>
+              <div className="pb-card-head">
+                <h3>{ch.name}</h3>
+                <span className="badge teal">{ch.badge}</span>
+              </div>
+              <p className="muted" style={{ margin: 0 }}>
+                {isId ? ch.descriptionId : ch.descriptionEn}
+              </p>
+              <div className="dl-actions" style={{ marginTop: 6 }}>
                 <a
-                  className={ch.primary ? "btn-primary btn-sm" : "btn-ghost btn-sm"}
+                  className={ch.primary ? "btn-primary btn-sm" : "btn-secondary btn-sm"}
                   href={ch.url}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -50,28 +96,47 @@ export function SupportPage({ lang, onNavigateCreators }: SupportPageProps) {
                   {isId ? `Dukung via ${ch.name} ↗` : `Support on ${ch.name} ↗`}
                 </a>
               </div>
-            ))}
-          </div>
-        ) : (
-          <div style={{ marginTop: 8 }}>
-            <p className="muted">
-              {isId
-                ? "Tautan donasi langsung (Saweria, Trakteer, Patreon, Ko-fi) sedang disiapkan dan akan otomatis muncul di halaman ini tanpa perlu update aplikasi. Sementara itu, kamu tetap bisa mendukung proyek lewat GitHub atau lisensi komersial di bawah."
-                : "Direct tip channels (Saweria, Trakteer, Patreon, Ko-fi) are being finalized and will appear here automatically without needing an app update. In the meantime, you can support the project via GitHub or commercial licensing below."}
-            </p>
-          </div>
-        )}
-      </article>
+            </article>
+          ))}
+        </div>
 
-      <div className="card-grid">
-        <article className="card">
+        <div className="dl-actions" style={{ marginTop: 14 }}>
+          <a
+            className="btn-ghost btn-sm"
+            href={SUPPORT_URLS.upstreamMihonRepo}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            ★ mihonapp/mihon ↗
+          </a>
+          <a
+            className="btn-ghost btn-sm"
+            href={SUPPORT_URLS.upstreamMihon}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            mihon.app ↗
+          </a>
+          <a
+            className="btn-ghost btn-sm"
+            href={SUPPORT_URLS.upstreamMihonDiscord}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {isId ? "Discord Resmi Mihon ↗" : "Official Mihon Discord ↗"}
+          </a>
+        </div>
+      </section>
+
+      <div className="cards-2">
+        <article className="dl-card">
           <h3>{isId ? "Kontribusi & Bintang GitHub" : "Open Source & GitHub Stars"}</h3>
-          <p className="muted">
+          <p className="muted" style={{ margin: 0 }}>
             {isId
               ? "Bantu proyek makin dikenal dengan memberi bintang di GitHub, melaporkan bug, atau membantu normalisasi katalog & terjemahan."
               : "Help the ecosystem grow by starring our repositories, reporting bugs, or contributing catalog metadata & translations."}
           </p>
-          <div className="btn-row" style={{ marginTop: 12 }}>
+          <div className="dl-actions" style={{ marginTop: 6 }}>
             <a
               className="btn-primary btn-sm"
               href={SUPPORT_URLS.msyncRepo}
@@ -81,7 +146,7 @@ export function SupportPage({ lang, onNavigateCreators }: SupportPageProps) {
               ★ glc-works/msync ↗
             </a>
             <a
-              className="btn-ghost btn-sm"
+              className="btn-secondary btn-sm"
               href={SUPPORT_URLS.mihonSyncRepo}
               target="_blank"
               rel="noopener noreferrer"
@@ -101,18 +166,18 @@ export function SupportPage({ lang, onNavigateCreators }: SupportPageProps) {
           </div>
         </article>
 
-        <article className="card">
+        <article className="dl-card">
           <h3>
             {isId ? "Lisensi Komersial (AGPL-3.0 Dual)" : "Commercial Licensing (AGPL-3.0 Dual)"}
           </h3>
-          <p className="muted">
+          <p className="muted" style={{ margin: 0 }}>
             {isId
               ? "Ingin menyematkan, melakukan white-label, atau menggunakan kode MSync untuk produk komersial tertutup? Hubungi GLC Works untuk lisensi komersial resmi."
               : "Need to embed, white-label, or deploy MSync inside a proprietary commercial product without AGPL-3.0 copyleft obligations? Contact GLC Works for a commercial license."}
           </p>
-          <div className="btn-row" style={{ marginTop: 12 }}>
+          <div className="dl-actions" style={{ marginTop: 6 }}>
             <a
-              className="btn-ghost btn-sm"
+              className="btn-secondary btn-sm"
               href={SUPPORT_URLS.commercialSite}
               target="_blank"
               rel="noopener noreferrer"
@@ -125,25 +190,6 @@ export function SupportPage({ lang, onNavigateCreators }: SupportPageProps) {
           </div>
         </article>
       </div>
-
-      <article className="card">
-        <h3>{isId ? "Apresiasi Proyek Upstream" : "Upstream Project Credit"}</h3>
-        <p className="muted">
-          {isId
-            ? "Mihon Sync dibangun di atas fondasi open-source Mihon. Jika kamu juga ingin mendukung tim upstream Mihon secara terpisah, kunjungi situs resminya."
-            : "Mihon Sync is built on top of the open-source Mihon project. If you would also like to support the upstream Mihon team separately, visit their official site."}
-        </p>
-        <div className="btn-row" style={{ marginTop: 10 }}>
-          <a
-            className="btn-ghost btn-sm"
-            href={SUPPORT_URLS.upstreamMihon}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            mihon.app ↗
-          </a>
-        </div>
-      </article>
-    </section>
+    </div>
   );
 }

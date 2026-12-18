@@ -31,7 +31,35 @@ export const SUPPORT_URLS = {
   msyncRepo: "https://github.com/glc-works/msync",
   mihonSyncRepo: "https://github.com/glc-works/mihon-sync",
   upstreamMihon: "https://mihon.app/",
+  upstreamMihonRepo: "https://github.com/mihonapp/mihon",
+  upstreamMihonPatreon: "https://patreon.com/mihon/membership",
+  upstreamMihonOpenCollective: "https://opencollective.com/mihon/contribute",
+  upstreamMihonDiscord: "https://discord.gg/mihon",
 } as const;
+
+export const UPSTREAM_MIHON_CHANNELS: readonly SupportChannel[] = [
+  {
+    id: "mihon-patreon",
+    name: "Patreon (Mihon)",
+    badge: "Official · Monthly",
+    url: SUPPORT_URLS.upstreamMihonPatreon,
+    descriptionId:
+      "Dukung tim pengembang resmi Mihon secara bulanan melalui Patreon mereka — 100% langsung ke proyek upstream Mihon.",
+    descriptionEn:
+      "Back the official Mihon maintainers monthly on Patreon — 100% goes directly to the upstream Mihon project.",
+    primary: true,
+  },
+  {
+    id: "mihon-opencollective",
+    name: "Open Collective (Mihon)",
+    badge: "Official · One-time / Monthly",
+    url: SUPPORT_URLS.upstreamMihonOpenCollective,
+    descriptionId:
+      "Donasi transparan sekali bayar atau rutin lewat Open Collective resmi Mihon untuk infrastruktur & pengembangan inti.",
+    descriptionEn:
+      "Transparent one-time or recurring contributions via Mihon's official Open Collective for core development & hosting.",
+  },
+];
 
 export function getActiveDonationChannels(): SupportChannel[] {
   const channels: SupportChannel[] = [];
