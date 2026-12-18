@@ -42,9 +42,13 @@ import {
 } from "./lib/genreTaxonomy";
 import { parseRoute, routeToPath, type PageRoute } from "./lib/routing";
 import {
+  FALLBACK_MSYNC_RELEASES,
+  FALLBACK_NIGHTLY_FEED,
   FALLBACK_STABLE_FEED,
+  fetchMsyncReleases,
   fetchReleaseFeed,
   MIHON_SYNC_REPO,
+  type MsyncReleaseSummary,
   type ReleaseFeed,
   WEB_READER_URL,
 } from "./lib/releases";
@@ -148,6 +152,7 @@ export function App() {
 
   const [releaseChannel, setReleaseChannel] = useState<"stable" | "nightly">("stable");
   const [releaseFeed, setReleaseFeed] = useState<ReleaseFeed>(FALLBACK_STABLE_FEED);
+  const [msyncReleases, setMsyncReleases] = useState<MsyncReleaseSummary>(FALLBACK_MSYNC_RELEASES);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [introDismissed, setIntroDismissed] = useState<boolean>(readInitialIntroDismissed);
 
@@ -223,16 +228,28 @@ export function App() {
     }
   }
 
-  // Load live GitHub release feed (falls back cleanly to FALLBACK_STABLE_FEED)
+  // Load live GitHub release feed via CORS-enabled API (switches immediately to channel fallback)
   useEffect(() => {
+    const fallback = releaseChannel === "nightly" ? FALLBACK_NIGHTLY_FEED : FALLBACK_STABLE_FEED;
+    setReleaseFeed(fallback);
     const controller = new AbortController();
     fetchReleaseFeed(releaseChannel, controller.signal)
       .then((feed) => setReleaseFeed(feed))
       .catch(() => {
-        if (releaseChannel === "stable") setReleaseFeed(FALLBACK_STABLE_FEED);
+        setReleaseFeed(fallback);
       });
     return () => controller.abort();
   }, [releaseChannel]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchMsyncReleases(controller.signal)
+      .then((summary) => setMsyncReleases(summary))
+      .catch(() => {
+        // keep FALLBACK_MSYNC_RELEASES
+      });
+    return () => controller.abort();
+  }, []);
 
   const authHeaders = useMemo<Record<string, string>>(() => {
     const h: Record<string, string> = {};
@@ -1915,6 +1932,7 @@ export function App() {
             channel={releaseChannel}
             onChannelChange={setReleaseChannel}
             feed={releaseFeed}
+            msyncReleases={msyncReleases}
             onNavigateDocs={() => navigate("docs")}
           />
         )}

@@ -1,13 +1,10 @@
 import { useState } from "react";
 import type { Lang } from "../lib/i18n";
 import {
+  FALLBACK_MSYNC_RELEASES,
   formatBytes,
   MIHON_SYNC_REPO,
-  MSYNC_ANDROID_EXPERIMENTAL_APK_URL,
-  MSYNC_ANDROID_EXPERIMENTAL_RELEASE_URL,
-  MSYNC_ANDROID_EXPERIMENTAL_STORE_APK_URL,
-  MSYNC_ANDROID_EXPERIMENTAL_TAG,
-  MSYNC_REPO,
+  type MsyncReleaseSummary,
   OBTAINIUM_PRESET_URL,
   pickApkVariants,
   type ReleaseFeed,
@@ -19,6 +16,7 @@ interface DownloadPageProps {
   channel: "stable" | "nightly";
   onChannelChange: (c: "stable" | "nightly") => void;
   feed: ReleaseFeed;
+  msyncReleases?: MsyncReleaseSummary;
   onNavigateDocs: () => void;
 }
 
@@ -27,11 +25,16 @@ export function DownloadPage({
   channel,
   onChannelChange,
   feed,
+  msyncReleases = FALLBACK_MSYNC_RELEASES,
   onNavigateDocs,
 }: DownloadPageProps) {
   const [copied, setCopied] = useState(false);
   const variants = pickApkVariants(feed);
   const isId = lang === "id";
+  const isNightly = channel === "nightly";
+  const mihonHeading = isNightly
+    ? `Mihon Sync Nightly ${feed.tag_name}`
+    : `Mihon Sync ${feed.tag_name}`;
 
   async function copyObtainiumUrl() {
     try {
@@ -59,7 +62,8 @@ export function DownloadPage({
           </p>
           <div className="hero-actions">
             <a className="btn-primary btn-lg" href={variants.arm64.browser_download_url}>
-              {isId ? "Unduh untuk Android" : "Download for Android"} · {feed.tag_name}
+              {isId ? "Unduh untuk Android" : "Download for Android"} ·{" "}
+              {isNightly ? `Nightly ${feed.tag_name}` : feed.tag_name}
             </a>
             <a
               className="btn-secondary btn-lg"
@@ -96,17 +100,32 @@ export function DownloadPage({
       <section className="panel highlight-panel">
         <div className="section-head wrap-head">
           <div>
-            <p className="kicker">ANDROID · DESKTOP · WEB READER PWA</p>
-            <h2>{isId ? `Mihon Sync ${feed.tag_name}` : `Mihon Sync ${feed.tag_name}`}</h2>
-            <p className="muted">
-              {isId
-                ? "Package ID id.glcode.mihonsync — terpasang berdampingan aman dengan Mihon resmi (app.mihon). Android 8.0 (API 26)+."
-                : "Package ID id.glcode.mihonsync — installs side-by-side safely alongside official Mihon (app.mihon). Android 8.0 (API 26)+."}
+            <p className="kicker">
+              {isNightly
+                ? isId
+                  ? "CHANNEL NIGHTLY · PREVIEW HARIAN"
+                  : "NIGHTLY CHANNEL · DAILY PREVIEW"
+                : "ANDROID · DESKTOP · WEB READER PWA"}
+            </p>
+            <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+              <h2 style={{ margin: 0 }}>{mihonHeading}</h2>
+              {isNightly && <span className="badge gold">NIGHTLY</span>}
+            </div>
+            <p className="muted" style={{ marginTop: "6px" }}>
+              {isNightly
+                ? isId
+                  ? 'Package ID id.glcode.mihonsync.debug — terpasang berdampingan aman dengan Mihon Sync Stable & Mihon resmi. Memakai ikon ungu-indigo berlabel NIGHTLY dan nama aplikasi "Mihon Sync Nightly" agar tidak tertukar.'
+                  : 'Package ID id.glcode.mihonsync.debug — installs side-by-side safely alongside Mihon Sync Stable & official Mihon. Uses a distinct indigo-violet icon with a NIGHTLY badge and "Mihon Sync Nightly" app name so you won\'t mix them up.'
+                : isId
+                  ? "Package ID id.glcode.mihonsync — terpasang berdampingan aman dengan Mihon resmi (app.mihon). Android 8.0 (API 26)+."
+                  : "Package ID id.glcode.mihonsync — installs side-by-side safely alongside official Mihon (app.mihon). Android 8.0 (API 26)+."}
             </p>
           </div>
           <div className="chip-group" role="tablist" aria-label="Release channel">
             <button
               type="button"
+              role="tab"
+              aria-selected={channel === "stable"}
               className={channel === "stable" ? "chip active" : "chip"}
               onClick={() => onChannelChange("stable")}
             >
@@ -114,6 +133,8 @@ export function DownloadPage({
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={channel === "nightly"}
               className={channel === "nightly" ? "chip active" : "chip"}
               onClick={() => onChannelChange("nightly")}
             >
@@ -122,18 +143,43 @@ export function DownloadPage({
           </div>
         </div>
 
-        <div className="download-grid">
+        <div
+          className={isNightly ? "cards-2" : "download-grid"}
+          style={isNightly ? { marginTop: "14px" } : undefined}
+        >
           <article className="dl-card featured">
-            <span className="badge accent">{isId ? "DIREKOMENDASIKAN" : "RECOMMENDED"}</span>
-            <h3>Android Standard (arm64-v8a)</h3>
+            <span className={isNightly ? "badge gold" : "badge accent"}>
+              {isNightly
+                ? isId
+                  ? `NIGHTLY · ${feed.tag_name}`
+                  : `NIGHTLY · ${feed.tag_name}`
+                : isId
+                  ? "DIREKOMENDASIKAN"
+                  : "RECOMMENDED"}
+            </span>
+            <h3>
+              {isNightly
+                ? `Android Nightly (${feed.tag_name} · arm64-v8a)`
+                : "Android Standard (arm64-v8a)"}
+            </h3>
             <p className="muted">
-              {isId
-                ? "Untuk hampir semua HP & tablet Android modern (64-bit). Kompatibel 100% ekstensi APK Mihon, Crashlytics opsional (bisa dimatikan di Pengaturan)."
-                : "For almost all modern 64-bit Android phones & tablets. Full Mihon APK extension compatibility with optional toggleable crash reporting."}
+              {isNightly
+                ? isId
+                  ? "Build otomatis dari commit terbaru main (id.glcode.mihonsync.debug). Cocok untuk mencoba fitur & perbaikan paling baru tanpa mengganggu instalasi Stable."
+                  : "Automated build from the latest main commit (id.glcode.mihonsync.debug). Great for testing new features & fixes side-by-side without affecting your Stable install."
+                : isId
+                  ? "Untuk hampir semua HP & tablet Android modern (64-bit). Kompatibel 100% ekstensi APK Mihon, Crashlytics opsional (bisa dimatikan di Pengaturan)."
+                  : "For almost all modern 64-bit Android phones & tablets. Full Mihon APK extension compatibility with optional toggleable crash reporting."}
             </p>
             <div className="dl-actions">
               <a className="btn-primary" href={variants.arm64.browser_download_url}>
-                {isId ? "Unduh arm64-v8a APK" : "Download arm64-v8a APK"}
+                {isNightly
+                  ? isId
+                    ? `Unduh Nightly ${feed.tag_name} (arm64-v8a)`
+                    : `Download Nightly ${feed.tag_name} (arm64-v8a)`
+                  : isId
+                    ? "Unduh arm64-v8a APK"
+                    : "Download arm64-v8a APK"}
                 {variants.arm64.size ? ` (${formatBytes(variants.arm64.size)})` : ""}
               </a>
               <a className="btn-ghost" href={variants.universal.browser_download_url}>
@@ -145,38 +191,85 @@ export function DownloadPage({
             </div>
           </article>
 
-          <article className="dl-card">
-            <span className="badge teal">ZERO TELEMETRY · FOSS</span>
-            <h3>Android Clean (arm64-v8a)</h3>
-            <p className="muted">
-              {isId
-                ? "Nol Firebase & nol telemetri, tetap mendukung Android WebView dan plugin portabel BYOR non-APK."
-                : "Zero Firebase and zero telemetry while keeping Android WebView and portable non-APK BYOR plugins."}
-            </p>
-            <div className="dl-actions">
-              <a className="btn-secondary" href={variants.cleanArm64.browser_download_url}>
-                {isId ? "Unduh Clean APK" : "Download Clean APK"}
-              </a>
-            </div>
-          </article>
+          {isNightly ? (
+            <article className="dl-card">
+              <span className="badge teal">
+                {isId ? "CLEAN & NO-GMS DI STABLE" : "CLEAN & NO-GMS ON STABLE"}
+              </span>
+              <h3>{isId ? "Butuh Varian Clean / No-GMS?" : "Need Clean / No-GMS Builds?"}</h3>
+              <p className="muted">
+                {isId
+                  ? "Build Nightly hanya merilis varian Standard (arm64-v8a, Universal, armeabi-v7a). Untuk varian FOSS Clean atau No-GMS tanpa Google Play Services, gunakan channel Stable."
+                  : "Nightly builds publish Standard APKs (arm64-v8a, Universal, armeabi-v7a). For FOSS Clean or De-Googled No-GMS builds, switch to the Stable channel."}
+              </p>
+              <div className="dl-actions">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => onChannelChange("stable")}
+                >
+                  {isId ? "Beralih ke Stable" : "Switch to Stable"}
+                </button>
+                <a
+                  className="btn-ghost"
+                  href={feed.html_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {isId ? `Catatan Rilis ${feed.tag_name} ↗` : `${feed.tag_name} Release Notes ↗`}
+                </a>
+              </div>
+            </article>
+          ) : (
+            <>
+              <article className="dl-card">
+                <span className="badge teal">ZERO TELEMETRY · FOSS</span>
+                <h3>Android Clean (arm64-v8a)</h3>
+                <p className="muted">
+                  {isId
+                    ? "Nol Firebase & nol telemetri, tetap mendukung Android WebView dan plugin portabel BYOR non-APK."
+                    : "Zero Firebase and zero telemetry while keeping Android WebView and portable non-APK BYOR plugins."}
+                </p>
+                <div className="dl-actions">
+                  <a
+                    className="btn-secondary"
+                    href={variants.cleanArm64?.browser_download_url || feed.html_url}
+                  >
+                    {isId ? "Unduh Clean APK" : "Download Clean APK"}
+                  </a>
+                </div>
+              </article>
 
-          <article className="dl-card">
-            <span className="badge gold">DE-GOOGLED · HARMONYOS</span>
-            <h3>Android No-GMS (arm64-v8a)</h3>
-            <p className="muted">
-              {isId
-                ? "Tanpa Google Play Services & tanpa Firebase — cocok untuk GrapheneOS, LineageOS tanpa GApps, dan perangkat Huawei."
-                : "Zero Google Play Services & zero Firebase — built for GrapheneOS, LineageOS without GApps, and Huawei devices."}
-            </p>
-            <div className="dl-actions">
-              <a className="btn-secondary" href={variants.nogmsArm64.browser_download_url}>
-                {isId ? "Unduh No-GMS APK" : "Download No-GMS APK"}
-              </a>
-            </div>
-          </article>
+              <article className="dl-card">
+                <span className="badge gold">DE-GOOGLED · HARMONYOS</span>
+                <h3>Android No-GMS (arm64-v8a)</h3>
+                <p className="muted">
+                  {isId
+                    ? "Tanpa Google Play Services & tanpa Firebase — cocok untuk GrapheneOS, LineageOS tanpa GApps, dan perangkat Huawei."
+                    : "Zero Google Play Services & zero Firebase — built for GrapheneOS, LineageOS without GApps, and Huawei devices."}
+                </p>
+                <div className="dl-actions">
+                  <a
+                    className="btn-secondary"
+                    href={variants.nogmsArm64?.browser_download_url || feed.html_url}
+                  >
+                    {isId ? "Unduh No-GMS APK" : "Download No-GMS APK"}
+                  </a>
+                </div>
+              </article>
+            </>
+          )}
         </div>
 
         <div className="dl-footer-links">
+          <a
+            className="btn-ghost"
+            href={feed.html_url || `https://github.com/${MIHON_SYNC_REPO}/releases`}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {isId ? `Lihat ${feed.tag_name} di GitHub ↗` : `View ${feed.tag_name} on GitHub ↗`}
+          </a>
           <a
             className="btn-ghost"
             href={`https://github.com/${MIHON_SYNC_REPO}/releases`}
@@ -201,8 +294,8 @@ export function DownloadPage({
             </p>
             <h2>
               {isId
-                ? `MSync Android Experimental (${MSYNC_ANDROID_EXPERIMENTAL_TAG})`
-                : `MSync Android Experimental (${MSYNC_ANDROID_EXPERIMENTAL_TAG})`}
+                ? `MSync Android Experimental (${msyncReleases.androidTag})`
+                : `MSync Android Experimental (${msyncReleases.androidTag})`}
             </h2>
             <p className="muted">
               {isId
@@ -233,7 +326,7 @@ export function DownloadPage({
                 : "Casual Webtoon/Apple Books UI, community ratings & chapter comments, offline chapter downloads with native progress notifications, PLUS opt-in external .apk extension support (1-tap private install or reuse installed extensions). MSync does not provide or affiliate with any third-party repositories."}
             </p>
             <div className="dl-actions">
-              <a className="btn-primary" href={MSYNC_ANDROID_EXPERIMENTAL_APK_URL}>
+              <a className="btn-primary" href={msyncReleases.androidFullApkUrl}>
                 {isId ? "Unduh Full APK (APK + Portable)" : "Download Full APK (APK + Portable)"}
               </a>
               <a
@@ -246,7 +339,7 @@ export function DownloadPage({
               </a>
               <a
                 className="btn-ghost"
-                href={MSYNC_ANDROID_EXPERIMENTAL_RELEASE_URL}
+                href={msyncReleases.androidReleaseUrl}
                 target="_blank"
                 rel="noopener noreferrer"
               >
@@ -270,7 +363,7 @@ export function DownloadPage({
                 : "Ultra-light build focused on Portable Plugins (.msync-src.json) & offline CBZ with zero QUERY_ALL_PACKAGES and zero dynamic DEX loader — 100% Play Store / AppGallery policy clean."}
             </p>
             <div className="dl-actions">
-              <a className="btn-secondary" href={MSYNC_ANDROID_EXPERIMENTAL_STORE_APK_URL}>
+              <a className="btn-secondary" href={msyncReleases.androidStoreApkUrl}>
                 {isId ? "Unduh Store Clean APK" : "Download Store Clean APK"}
               </a>
               <a
@@ -349,11 +442,13 @@ export function DownloadPage({
           <div className="dl-actions">
             <a
               className="btn-secondary"
-              href={`https://github.com/${MSYNC_REPO}/releases/latest`}
+              href={msyncReleases.desktopReleaseUrl}
               target="_blank"
               rel="noopener noreferrer"
             >
-              {isId ? "Unduh MSync Desktop ↗" : "Download MSync Desktop ↗"}
+              {isId
+                ? `Unduh MSync Desktop (${msyncReleases.desktopTag}) ↗`
+                : `Download MSync Desktop (${msyncReleases.desktopTag}) ↗`}
             </a>
           </div>
         </article>
