@@ -2,11 +2,18 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   clearSession,
   completeOidcCallbackIfPresent,
+  decodeJwtProfile,
+  fetchOidcUserProfile,
   getStoredToken,
+  getStoredUserProfile,
   isOidcConfigured,
+  type OidcUserProfile,
   setStoredToken,
+  setStoredUserProfile,
   startOidcLogin,
+  type StartOidcLoginOptions,
 } from "./oidc";
+import { AccountMenu } from "./components/AccountMenu";
 import {
   CommunityDetail,
   type CommentRecord,
@@ -114,6 +121,9 @@ export function App() {
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
 
   const [token, setToken] = useState<string>(() => getStoredToken());
+  const [userProfile, setUserProfile] = useState<OidcUserProfile | null>(() =>
+    getStoredUserProfile(),
+  );
   const [devTokenInput, setDevTokenInput] = useState("");
   const [stats, setStats] = useState<CatalogStats | null>(null);
   const [apiOffline, setApiOffline] = useState(false);
@@ -262,6 +272,7 @@ export function App() {
       .then((newToken) => {
         if (newToken) {
           setToken(newToken);
+          setUserProfile(getStoredUserProfile() || decodeJwtProfile(newToken));
           const restored = parseRoute(window.location.pathname, window.location.hash);
           setPage(restored.page);
           setRouteWorkId(restored.workId);
@@ -272,6 +283,46 @@ export function App() {
         setError(err instanceof Error ? err.message : "OIDC callback failed");
       });
   }, []);
+
+  useEffect(() => {
+    if (!token) {
+      setUserProfile(null);
+      return;
+    }
+    const cached = getStoredUserProfile() || decodeJwtProfile(token);
+    if (cached) {
+      setUserProfile(cached);
+    }
+    const controller = new AbortController();
+    fetchOidcUserProfile(token, controller.signal)
+      .then((fetched) => {
+        if (fetched) {
+          setUserProfile(fetched);
+          setStoredUserProfile(fetched);
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [token]);
+
+  function handleSignIn(options?: StartOidcLoginOptions) {
+    void startOidcLogin(options).catch((err: unknown) => {
+      setError(err instanceof Error ? err.message : "Sign-in failed");
+    });
+  }
+
+  function handleSignOut() {
+    clearSession();
+    setToken("");
+    setUserProfile(null);
+  }
+
+  function handleSwitchAccount() {
+    clearSession();
+    setToken("");
+    setUserProfile(null);
+    handleSignIn({ prompt: "login" });
+  }
 
   const refreshStats = (signal?: AbortSignal) => {
     fetch(`${API_BASE}/v1/stats`, { signal })
@@ -982,26 +1033,16 @@ export function App() {
             >
               {theme === "light" ? "☾" : "☀"}
             </button>
-            {token ? (
-              <button
-                type="button"
-                className="btn-ghost btn-sm header-auth-btn"
-                onClick={() => {
-                  clearSession();
-                  setToken("");
-                }}
-              >
-                {t.signedIn} · {t.signOut}
-              </button>
-            ) : isOidcConfigured() ? (
-              <button
-                type="button"
-                className="btn-primary btn-sm header-auth-btn"
-                onClick={() => void startOidcLogin()}
-              >
-                {t.signIn}
-              </button>
-            ) : null}
+            <AccountMenu
+              lang={lang}
+              token={token}
+              userProfile={userProfile}
+              oidcConfigured={isOidcConfigured()}
+              onSignIn={handleSignIn}
+              onSignOut={handleSignOut}
+              onSwitchAccount={handleSwitchAccount}
+              onOpenLibrary={() => navigate("library", null)}
+            />
             <button
               type="button"
               className="btn-ghost btn-sm mobile-menu-btn"
