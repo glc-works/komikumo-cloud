@@ -20,6 +20,18 @@ interface DownloadPageProps {
   stableFeed?: ReleaseFeed;
   msyncReleases?: MsyncReleaseSummary;
   onNavigateDocs: () => void;
+  onNavigateChangelogs?: () => void;
+}
+
+function extractReleaseHighlights(body?: string): string[] {
+  if (!body) return [];
+  return body
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith("#"))
+    .map((line) => line.replace(/^[-*•]\s*/, ""))
+    .filter((line) => line.length > 3)
+    .slice(0, 6);
 }
 
 export function DownloadPage({
@@ -30,15 +42,18 @@ export function DownloadPage({
   stableFeed = FALLBACK_STABLE_FEED,
   msyncReleases = FALLBACK_MSYNC_RELEASES,
   onNavigateDocs,
+  onNavigateChangelogs,
 }: DownloadPageProps) {
   const [copied, setCopied] = useState(false);
   const stableVariants = pickApkVariants(stableFeed);
   const variants = pickApkVariants(feed);
   const isId = lang === "id";
   const isNightly = channel === "nightly";
+  const activeFeed = isNightly ? feed : stableFeed;
   const androidHeading = isNightly
     ? `MSync Android Nightly ${feed.tag_name}`
     : `MSync Android ${stableFeed.tag_name}`;
+  const releaseHighlights = extractReleaseHighlights(activeFeed.body);
 
   async function copyObtainiumUrl() {
     try {
@@ -368,6 +383,30 @@ export function DownloadPage({
           </div>
         </article>
 
+        {releaseHighlights.length > 0 && (
+          <div className="release-highlights-box">
+            <div className="section-head wrap-head" style={{ marginBottom: "8px" }}>
+              <div>
+                <p className="kicker" style={{ margin: 0 }}>
+                  {isId
+                    ? `APA YANG BARU DI ${activeFeed.tag_name}`
+                    : `WHAT'S NEW IN ${activeFeed.tag_name}`}
+                </p>
+              </div>
+              {onNavigateChangelogs && (
+                <button type="button" className="link-inline" onClick={onNavigateChangelogs}>
+                  {isId ? "Semua Changelog →" : "Full Changelogs →"}
+                </button>
+              )}
+            </div>
+            <ul className="changelog-bullets" style={{ margin: 0 }}>
+              {releaseHighlights.map((line, idx) => (
+                <li key={idx}>{line}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         <div className="dl-footer-links">
           <a
             className="btn-ghost"
@@ -391,7 +430,7 @@ export function DownloadPage({
             {isId ? "Semua Rilis di GitHub ↗" : "All GitHub Releases ↗"}
           </a>
           <button type="button" className="btn-ghost" onClick={onNavigateDocs}>
-            {isId ? "Panduan Install 5 Langkah →" : "5-Step Install Guide →"}
+            {isId ? "Pusat Bantuan & Panduan →" : "Help Center & Guides →"}
           </button>
         </div>
       </section>

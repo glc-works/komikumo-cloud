@@ -39,6 +39,7 @@ import { TopRankingsSection, type GenreCount } from "./components/TopRankingsSec
 import { UiSelect } from "./components/UiSelect";
 import { WorkCover } from "./components/WorkCover";
 import { CommandPalette } from "./components/CommandPalette";
+import type { HelpTopicId } from "./lib/helpTopics";
 import { formatTagLabel } from "./lib/formatTag";
 import { cleanSynopsisPreview } from "./lib/formatSynopsis";
 import {
@@ -118,6 +119,7 @@ export function App() {
   const [page, setPage] = useState<PageRoute>(initialRoute.page);
   const [routeWorkId, setRouteWorkId] = useState<string | null>(initialRoute.workId);
   const [creatorSlug, setCreatorSlug] = useState<string | null>(initialRoute.creatorSlug ?? null);
+  const [docTopic, setDocTopic] = useState<HelpTopicId | null>(null);
   const [lang, setLang] = useState<Lang>(readInitialLang);
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
 
@@ -1041,6 +1043,11 @@ export function App() {
               theme={theme}
               works={sortedWorks}
               onNavigate={(target, workId) => navigate(target, workId ?? null)}
+              onNavigateDoc={(topic) => {
+                setDocTopic(topic);
+                navigate("docs", null);
+                window.history.replaceState(null, "", `/docs#${topic}`);
+              }}
               onToggleTheme={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
               onToggleLang={() => setLang((prev) => (prev === "id" ? "en" : "id"))}
             />
@@ -2003,6 +2010,7 @@ export function App() {
             stableFeed={stableFeed}
             msyncReleases={msyncReleases}
             onNavigateDocs={() => navigate("docs")}
+            onNavigateChangelogs={() => navigate("changelogs")}
           />
         )}
 
@@ -2020,7 +2028,12 @@ export function App() {
         {page === "plugin-builder" && <PluginBuilderPage lang={lang} />}
 
         {page === "docs" && (
-          <DocsPage lang={lang} onNavigateDownload={() => navigate("download")} />
+          <DocsPage
+            lang={lang}
+            initialTopic={docTopic}
+            onNavigateDownload={() => navigate("download")}
+            onNavigateFaq={() => navigate("faq")}
+          />
         )}
 
         {page === "faq" && <FaqPage lang={lang} />}

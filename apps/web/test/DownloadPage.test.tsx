@@ -179,4 +179,31 @@ describe("DownloadPage & Nightly release channel", () => {
     expect(stable?.tag_name).toBe("v0.21.3-sync.58");
     expect(pickApkVariants(stable!).arm64.browser_download_url).toContain("v0.21.3-sync.58");
   });
+
+  test("renders inline release highlights and links to full changelogs", async () => {
+    const user = userEvent.setup();
+    const onNavigateChangelogs = vi.fn();
+
+    render(
+      <DownloadPage
+        lang="id"
+        channel="stable"
+        onChannelChange={vi.fn()}
+        feed={FALLBACK_STABLE_FEED}
+        stableFeed={{
+          ...FALLBACK_STABLE_FEED,
+          body: "- Fitur statistik baca baru\n- Perbaikan isolasi kategori profil",
+        }}
+        msyncReleases={FALLBACK_MSYNC_RELEASES}
+        onNavigateDocs={vi.fn()}
+        onNavigateChangelogs={onNavigateChangelogs}
+      />,
+    );
+
+    expect(screen.getByText("Fitur statistik baca baru")).toBeTruthy();
+    expect(screen.getByText("Perbaikan isolasi kategori profil")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Semua Changelog →" }));
+    expect(onNavigateChangelogs).toHaveBeenCalledTimes(1);
+  });
 });

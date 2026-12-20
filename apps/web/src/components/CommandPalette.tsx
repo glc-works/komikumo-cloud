@@ -12,6 +12,7 @@ import {
   CommandShortcut,
 } from "@ui-sdk/react/command";
 import type { Lang } from "../lib/i18n";
+import { HELP_TOPICS, type HelpTopicId } from "../lib/helpTopics";
 import type { PageRoute } from "../lib/routing";
 import type { WorkSummary } from "./CommunityDetail";
 import { WEB_READER_URL } from "../lib/releases";
@@ -21,6 +22,7 @@ interface CommandPaletteProps {
   theme: "light" | "dark";
   works: WorkSummary[];
   onNavigate: (page: PageRoute, workId?: string | null) => void;
+  onNavigateDoc?: (topic: HelpTopicId) => void;
   onToggleTheme: () => void;
   onToggleLang: () => void;
 }
@@ -30,6 +32,7 @@ export function CommandPalette({
   theme,
   works,
   onNavigate,
+  onNavigateDoc,
   onToggleTheme,
   onToggleLang,
 }: CommandPaletteProps) {
@@ -49,6 +52,15 @@ export function CommandPalette({
 
   const runAction = (value: string) => {
     setOpen(false);
+    if (value.startsWith("doc:")) {
+      const topic = value.slice(4) as HelpTopicId;
+      if (onNavigateDoc) {
+        onNavigateDoc(topic);
+      } else {
+        onNavigate("docs", null);
+      }
+      return;
+    }
     if (value.startsWith("page:")) {
       const target = value.slice(5) as PageRoute;
       onNavigate(target, null);
@@ -110,8 +122,8 @@ export function CommandPalette({
                 className="cmd-input"
                 placeholder={
                   isId
-                    ? "Ketik halaman, judul manga, atau aksi…"
-                    : "Jump to a page, manga title, or action…"
+                    ? "Ketik halaman, judul manga, panduan, atau troubleshooting…"
+                    : "Jump to a page, manga title, guide, or troubleshooting…"
                 }
               />
               <kbd className="cmd-kbd">ESC</kbd>
@@ -180,10 +192,11 @@ export function CommandPalette({
                 </CommandItem>
                 <CommandItem
                   value="page:docs"
-                  keywords={["panduan", "guide", "sync", "setup"]}
+                  keywords={["panduan", "guide", "sync", "setup", "help"]}
                   className={(s) => (s.highlighted ? "cmd-item active" : "cmd-item")}
                 >
-                  <span>{isId ? "Panduan & Instalasi" : "Docs & Setup Guide"}</span>
+                  <span>{isId ? "Pusat Bantuan & Panduan" : "Help Center & Setup Guides"}</span>
+                  <CommandShortcut className="cmd-kbd">/docs</CommandShortcut>
                 </CommandItem>
                 <CommandItem
                   value="page:faq"
@@ -217,6 +230,31 @@ export function CommandPalette({
                   </span>
                   <CommandShortcut className="cmd-kbd">/support</CommandShortcut>
                 </CommandItem>
+              </CommandGroup>
+
+              <CommandSeparator className="cmd-sep" />
+              <CommandGroup className="cmd-group">
+                <CommandGroupLabel className="cmd-group-label">
+                  {isId ? "Pusat Bantuan & Troubleshooting" : "Help Center & Troubleshooting"}
+                </CommandGroupLabel>
+                {HELP_TOPICS.map((topic) => (
+                  <CommandItem
+                    key={topic.id}
+                    value={`doc:${topic.id}`}
+                    label={isId ? topic.titleId : topic.titleEn}
+                    keywords={[
+                      topic.titleId,
+                      topic.titleEn,
+                      topic.summaryId,
+                      topic.summaryEn,
+                      ...topic.keywords,
+                    ]}
+                    className={(s) => (s.highlighted ? "cmd-item active" : "cmd-item")}
+                  >
+                    <span>{isId ? topic.titleId : topic.titleEn}</span>
+                    <span className="cmd-meta">{isId ? topic.kickerId : topic.kickerEn}</span>
+                  </CommandItem>
+                ))}
               </CommandGroup>
 
               {works.length > 0 && (
