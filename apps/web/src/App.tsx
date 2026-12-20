@@ -72,7 +72,7 @@ import {
   SHOWCASE_REVIEWS,
   SHOWCASE_WORKS,
 } from "./lib/showcase";
-import { I18N, type Lang } from "./lib/i18n";
+import { I18N, SUPPORTED_LANGUAGES, getNextLang, normalizeLang, type Lang } from "./lib/i18n";
 import { applyDocumentSeo, buildRouteSeo } from "./lib/seo";
 
 interface CatalogStats {
@@ -91,11 +91,12 @@ const API_BASE =
 function readInitialLang(): Lang {
   try {
     const saved = localStorage.getItem("msync_hub_lang");
-    if (saved === "id" || saved === "en") return saved;
+    if (saved) return normalizeLang(saved, "id");
   } catch {
     // ignore storage restrictions
   }
-  return "id";
+  const navLang = typeof navigator !== "undefined" ? navigator.language : "";
+  return normalizeLang(navLang, "id");
 }
 
 function readInitialTheme(): ThemeMode {
@@ -1115,16 +1116,22 @@ export function App() {
                 window.history.replaceState(null, "", `/docs#${topic}`);
               }}
               onToggleTheme={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
-              onToggleLang={() => setLang((prev) => (prev === "id" ? "en" : "id"))}
+              onToggleLang={() => setLang((prev) => getNextLang(prev))}
+              onSelectLang={(next) => setLang(next)}
             />
-            <button
-              type="button"
-              className="btn-ghost btn-sm header-desktop-util"
-              onClick={() => setLang((prev) => (prev === "id" ? "en" : "id"))}
+            <select
+              className="lang-select header-desktop-util"
+              value={lang}
+              onChange={(e) => setLang(normalizeLang(e.target.value, "en"))}
+              aria-label="Language"
               title="Switch language"
             >
-              {lang.toUpperCase()}
-            </button>
+              {SUPPORTED_LANGUAGES.map((item) => (
+                <option key={item.code} value={item.code}>
+                  {item.shortLabel} · {item.nativeLabel}
+                </option>
+              ))}
+            </select>
             <button
               type="button"
               className="btn-ghost btn-sm header-desktop-util"
@@ -1220,13 +1227,18 @@ export function App() {
                 </a>
               </div>
               <div className="mobile-nav-footer">
-                <button
-                  type="button"
-                  className="btn-ghost btn-sm"
-                  onClick={() => setLang((prev) => (prev === "id" ? "en" : "id"))}
+                <select
+                  className="lang-select"
+                  value={lang}
+                  onChange={(e) => setLang(normalizeLang(e.target.value, "en"))}
+                  aria-label="Language"
                 >
-                  {lang === "id" ? "Bahasa: ID" : "Language: EN"}
-                </button>
+                  {SUPPORTED_LANGUAGES.map((item) => (
+                    <option key={item.code} value={item.code}>
+                      {item.nativeLabel}
+                    </option>
+                  ))}
+                </select>
                 <button
                   type="button"
                   className="btn-ghost btn-sm"

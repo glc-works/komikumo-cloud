@@ -11,7 +11,7 @@ import {
   CommandSeparator,
   CommandShortcut,
 } from "@ui-sdk/react/command";
-import type { Lang } from "../lib/i18n";
+import { SUPPORTED_LANGUAGES, type Lang } from "../lib/i18n";
 import { HELP_TOPICS, type HelpTopicId } from "../lib/helpTopics";
 import type { PageRoute } from "../lib/routing";
 import type { WorkSummary } from "./CommunityDetail";
@@ -25,6 +25,7 @@ interface CommandPaletteProps {
   onNavigateDoc?: (topic: HelpTopicId) => void;
   onToggleTheme: () => void;
   onToggleLang: () => void;
+  onSelectLang?: (lang: Lang) => void;
 }
 
 export function CommandPalette({
@@ -35,6 +36,7 @@ export function CommandPalette({
   onNavigateDoc,
   onToggleTheme,
   onToggleLang,
+  onSelectLang,
 }: CommandPaletteProps) {
   const isId = lang === "id";
   const [open, setOpen] = useState(false);
@@ -77,6 +79,12 @@ export function CommandPalette({
     }
     if (value === "action:theme") {
       onToggleTheme();
+      return;
+    }
+    if (value.startsWith("lang:")) {
+      const next = value.slice(5) as Lang;
+      if (onSelectLang) onSelectLang(next);
+      else onToggleLang();
       return;
     }
     if (value === "action:lang") {
@@ -310,15 +318,28 @@ export function CommandPalette({
                         : "Switch to Dark Mode (Obsidian)"}
                   </span>
                 </CommandItem>
-                <CommandItem
-                  value="action:lang"
-                  keywords={["bahasa", "indonesia", "english", "language"]}
-                  className={(s) => (s.highlighted ? "cmd-item active" : "cmd-item")}
-                >
-                  <span>
-                    {isId ? "Switch language to English (EN)" : "Ubah bahasa ke Indonesia (ID)"}
-                  </span>
-                </CommandItem>
+                {SUPPORTED_LANGUAGES.filter((item) => item.code !== lang).map((item) => (
+                  <CommandItem
+                    key={item.code}
+                    value={`lang:${item.code}`}
+                    keywords={[
+                      "language",
+                      "bahasa",
+                      "lang",
+                      item.code,
+                      item.shortLabel,
+                      item.nativeLabel,
+                    ]}
+                    className={(s) => (s.highlighted ? "cmd-item active" : "cmd-item")}
+                  >
+                    <span>
+                      {isId
+                        ? `Ganti bahasa ke ${item.nativeLabel}`
+                        : `Switch language to ${item.nativeLabel}`}
+                    </span>
+                    <CommandShortcut className="cmd-kbd">{item.shortLabel}</CommandShortcut>
+                  </CommandItem>
+                ))}
               </CommandGroup>
 
               <CommandEmpty className="cmd-empty">

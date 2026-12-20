@@ -515,6 +515,31 @@ textarea::placeholder {
   color: var(--ink);
 }
 
+.lang-select {
+  appearance: auto;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.lang-select:hover,
+.lang-select:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.lang-select option {
+  background: var(--surface, #16181f);
+  color: var(--ink, #f4f4f6);
+}
+
 .mobile-nav-footer {
   margin-top: 12px;
   padding-top: 12px;
@@ -524,7 +549,8 @@ textarea::placeholder {
   gap: 8px;
 }
 
-.mobile-nav-footer .btn-ghost {
+.mobile-nav-footer .btn-ghost,
+.mobile-nav-footer .lang-select {
   flex: 1;
   justify-content: center;
 }
