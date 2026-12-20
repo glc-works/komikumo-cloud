@@ -1,0 +1,17 @@
+{
+  "name": "MSync — Manga, Manhwa & Manhua Hub & Multi-Device Sync",
+  "short_name": "MSync",
+  "description": "Community catalog for manga, manhwa, and manhua with chapter discussions, original creators, and zero-server multi-device sync across Android, Desktop, and Web.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f1116",
+  "theme_color": "#0f1116",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -14,10 +14,10 @@ export function DocsPage({ lang, onNavigateDownload }: DocsPageProps) {
       <section className="panel" id="guide">
         <p className="kicker">{isId ? "MULAI CEPAT · 5 LANGKAH" : "QUICK START · 5 STEPS"}</p>
         <h2>{isId ? "Cara Pasang & Sinkronisasi MSync" : "Install & Sync MSync"}</h2>
-        <p className="muted">
+        <p className="muted" style={{ marginBottom: "14px" }}>
           {isId
-            ? "MSync adalah fork independen dari Mihon. Package ID dan cadangan .tachibk tetap kompatibel untuk migrasi."
-            : "MSync is an independent fork of Mihon. Package IDs and .tachibk backups stay compatible for migration."}
+            ? "MSync berasal dari akarnya sebagai fork independen Mihon dengan sinkronisasi lintas perangkat (Sync) sebagai fitur utamanya — dengan huruf M yang juga melambangkan Manga, Manhwa, Manhua, dan komik. Package ID dan cadangan .tachibk tetap kompatibel untuk migrasi."
+            : "MSync comes from its origin as an independent fork of Mihon built around multi-device Sync as its core feature — with M also standing for Manga, Manhwa, Manhua, and comics. Package IDs and .tachibk backups stay compatible for migration."}
         </p>
         <ol className="steps-list">
           <li>

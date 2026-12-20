@@ -61,8 +61,8 @@ export function DownloadPage({
           </h1>
           <p className="hero-lead">
             {isId
-              ? "Koleksi dan progres bacamu otomatis sinkron lewat akun penyimpanan sendiri, lengkap dengan rating dan diskusi per chapter."
-              : "Your library and reading progress stay in sync across Android, desktop, and web using your own storage, with community ratings and chapter discussions."}
+              ? "MSync — berakar dari Mihon + Sync untuk Manga, Manhwa, dan Manhua. Koleksi serta progres bacamu otomatis sinkron lewat penyimpanan sendiri, lengkap dengan rating dan diskusi per chapter."
+              : "MSync — born from Mihon + Sync for Manga, Manhwa, and Manhua. Your library and reading progress stay in sync across Android, desktop, and web using your own storage, with community ratings and chapter discussions."}
           </p>
           <div className="hero-actions">
             <a className="btn-primary btn-lg" href={stableVariants.arm64.browser_download_url}>
@@ -86,13 +86,13 @@ export function DownloadPage({
           <div className="hero-stage-media">
             <img
               src="/assets/msync-flagship.webp"
-              alt="MSync Desktop and Web Reader"
+              alt="MSync Desktop and Web Reader for Manga, Manhwa, and Manhua"
               className="hero-shot"
             />
             <div className="hero-phone-frame">
               <img
                 src="/assets/msync-mobile.webp"
-                alt="MSync Android"
+                alt="MSync Android Manga Reader"
                 className="hero-phone-shot"
               />
             </div>

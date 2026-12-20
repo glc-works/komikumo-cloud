@@ -2,6 +2,8 @@
 
 Open-source Public Hub & backend monorepo for **[MSync](https://github.com/glc-works/mihon-sync)** — an independent fork of Mihon — unifying the **Community & Canonical Catalog Hub** (`https://msync.glcode.id/`), **Download / Docs / FAQ**, **Android App Links & Obtainium preset**, and **Rust API** (`https://msync-api.glcode.id`).
 
+> **Why MSync?** The name **MSync** comes from its origin as an independent fork of [Mihon](https://github.com/mihonapp/mihon) built around zero-server multi-device **Sync**, while **M** also stands for **Manga, Manhwa, Manhua**, and comics unified across every screen.
+
 - **Public Hub & Community:** <https://msync.glcode.id/>
 - **MSync Web Reader (PWA):** <https://msync-app.glcode.id/> ([`glc-works/msync`](https://github.com/glc-works/msync))
 - **Android App (MSync):** [`glc-works/mihon-sync`](https://github.com/glc-works/mihon-sync)

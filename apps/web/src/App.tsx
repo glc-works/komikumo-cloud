@@ -66,6 +66,7 @@ import {
   SHOWCASE_WORKS,
 } from "./lib/showcase";
 import { I18N, type Lang } from "./lib/i18n";
+import { applyDocumentSeo, buildRouteSeo } from "./lib/seo";
 
 interface CatalogStats {
   workCount: number;
@@ -201,6 +202,27 @@ export function App() {
       // ignore storage errors
     }
   }, [theme, lang]);
+
+  useEffect(() => {
+    const seo = buildRouteSeo({
+      page,
+      lang,
+      creatorSlug,
+      selectedWork: selected
+        ? {
+            workId: selected.workId,
+            title: selected.canonicalTitle,
+            author: selected.author,
+            synopsis: selected.synopsis,
+            coverUrl: selected.coverUrl,
+            genres: selected.tags,
+            avgRating: selected.averageRating,
+            ratingCount: selected.ratingCount,
+          }
+        : null,
+    });
+    applyDocumentSeo(seo);
+  }, [page, lang, creatorSlug, selected]);
 
   useEffect(() => {
     const onPopState = () => {

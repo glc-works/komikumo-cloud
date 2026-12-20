@@ -1,0 +1,69 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildFaqJsonLd, buildRouteSeo, SITE_ORIGIN } from "../src/lib/seo.ts";
+
+test("buildRouteSeo generates localized titles, canonicals, and OG images per route", () => {
+  const homeId = buildRouteSeo({ page: "community", lang: "id" });
+  assert.equal(homeId.canonicalUrl, `${SITE_ORIGIN}/`);
+  assert.equal(homeId.ogImage, `${SITE_ORIGIN}/assets/og-card.png`);
+  assert.match(homeId.title, /MSync.*Manga.*Manhwa.*Manhua/i);
+  assert.match(homeId.description, /Mihon/i);
+
+  const homeEn = buildRouteSeo({ page: "community", lang: "en" });
+  assert.equal(homeEn.ogImage, `${SITE_ORIGIN}/assets/og-card-en.png`);
+  assert.equal(homeEn.ogLocale, "en_US");
+  assert.match(homeEn.description, /Mihon \+ Sync/i);
+
+  const downloadEn = buildRouteSeo({ page: "download", lang: "en" });
+  assert.equal(downloadEn.canonicalUrl, `${SITE_ORIGIN}/download`);
+  assert.match(downloadEn.title, /Download MSync/);
+
+  const library = buildRouteSeo({ page: "library", lang: "en" });
+  assert.equal(library.robots, "noindex, nofollow");
+});
+
+test("buildRouteSeo emits FAQPage JSON-LD with MSync name origin on /faq", () => {
+  const faqEn = buildRouteSeo({ page: "faq", lang: "en" });
+  assert.equal(faqEn.canonicalUrl, `${SITE_ORIGIN}/faq`);
+  assert.ok(faqEn.jsonLd);
+  assert.equal(faqEn.jsonLd["@type"], "FAQPage");
+
+  const entities = faqEn.jsonLd.mainEntity;
+  assert.ok(Array.isArray(entities) && entities.length >= 7);
+  assert.match(entities[0].name, /MSync/i);
+  assert.match(entities[0].acceptedAnswer.text, /Mihon/i);
+  assert.match(entities[0].acceptedAnswer.text, /Manga, Manhwa, Manhua/i);
+
+  const faqId = buildFaqJsonLd("id");
+  assert.match(faqId.mainEntity[0].acceptedAnswer.text, /Mihon/i);
+  assert.match(faqId.mainEntity[0].acceptedAnswer.text, /Manga, Manhwa, Manhua/i);
+});
+
+test("buildRouteSeo emits CreativeWorkSeries JSON-LD with AggregateRating on /work/:id", () => {
+  const workSeo = buildRouteSeo({
+    page: "community",
+    lang: "en",
+    selectedWork: {
+      workId: "msw_demo1",
+      title: "Solo Test Chronicle",
+      author: "A. Author",
+      synopsis: "A gripping fantasy manhwa adventure.",
+      coverUrl: "https://cdn.example.org/cover.jpg",
+      genres: ["Action", "Fantasy"],
+      avgRating: 4.85,
+      ratingCount: 42,
+    },
+  });
+  assert.equal(workSeo.canonicalUrl, `${SITE_ORIGIN}/work/msw_demo1`);
+  assert.equal(workSeo.ogType, "article");
+  assert.equal(workSeo.ogImage, "https://cdn.example.org/cover.jpg");
+  assert.ok(workSeo.jsonLd);
+  assert.equal(workSeo.jsonLd["@type"], "CreativeWorkSeries");
+  assert.deepEqual(workSeo.jsonLd.aggregateRating, {
+    "@type": "AggregateRating",
+    ratingValue: 4.85,
+    bestRating: 5,
+    worstRating: 1,
+    ratingCount: 42,
+  });
+});

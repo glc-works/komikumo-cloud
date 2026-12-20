@@ -1,6 +1,6 @@
 export const I18N = {
   id: {
-    brandSub: "Baca & Sinkronkan Manga",
+    brandSub: "Manga, Manhwa & Manhua · Sync",
     navCommunity: "Katalog",
     navLibrary: "Pustakaku",
     navCreators: "Kreator",
@@ -29,7 +29,8 @@ export const I18N = {
     saveToLibrary: "+ Simpan",
     removeFromLibrary: "Hapus dari Pustaka",
     continueReadingBtn: "Lanjut Baca ↗",
-    introStripText: "Sinkronkan koleksi & progres baca antar HP, komputer, dan browser.",
+    introStripText:
+      "Sinkronkan koleksi Manga, Manhwa & Manhua serta progres baca antar HP, komputer, dan browser.",
     introStripDownload: "Unduh Aplikasi →",
     introStripWebReader: "Web Reader ↗",
     introStripDismiss: "Tutup",
@@ -96,11 +97,11 @@ export const I18N = {
     statRatings: "rating",
     statComments: "komentar",
     footerFork:
-      "MSync oleh GLC Works. Fork independen dari Mihon — kami tidak menghosting manga pihak ketiga maupun menyediakan repositori ekstensi.",
+      "MSync oleh GLC Works — lahir dari Mihon + Sync untuk Manga, Manhwa & Manhua. Fork independen open-source tanpa hosting manga pihak ketiga atau repositori ekstensi.",
     footerReader: "Web Reader",
   },
   en: {
-    brandSub: "Read & Sync Manga",
+    brandSub: "Manga, Manhwa & Manhua · Sync",
     navCommunity: "Catalog",
     navLibrary: "My Library",
     navCreators: "Creators",
@@ -129,7 +130,8 @@ export const I18N = {
     saveToLibrary: "+ Save",
     removeFromLibrary: "Remove from Library",
     continueReadingBtn: "Continue ↗",
-    introStripText: "Sync your library and reading progress across Android, desktop, and web.",
+    introStripText:
+      "Sync your Manga, Manhwa & Manhua library and reading progress across Android, desktop, and web.",
     introStripDownload: "Download App →",
     introStripWebReader: "Web Reader ↗",
     introStripDismiss: "Dismiss",
@@ -196,7 +198,7 @@ export const I18N = {
     statRatings: "ratings",
     statComments: "comments",
     footerFork:
-      "MSync by GLC Works. Independent fork of Mihon — we do not host third-party manga or provide extension repositories.",
+      "MSync by GLC Works — born from Mihon + Sync for Manga, Manhwa & Manhua. Independent open-source fork with zero third-party manga hosting or extension repositories.",
     footerReader: "Web Reader",
   },
 } as const;
