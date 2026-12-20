@@ -579,11 +579,11 @@ export function ListsPage({
                 >
                   {list.isFollowing
                     ? isId
-                      ? "✓ Mengikuti"
-                      : "✓ Following"
+                      ? `✓ Mengikuti (${list.followerCount})`
+                      : `✓ Following (${list.followerCount})`
                     : isId
-                      ? "Ikuti List"
-                      : "Follow List"}
+                      ? `+ Ikuti List (${list.followerCount})`
+                      : `+ Follow List (${list.followerCount})`}
                 </button>
               )}
               <button
@@ -618,8 +618,8 @@ export function ListsPage({
 
             <p className="list-zero-source-note">
               {isId
-                ? "Semua judul dan sampul dimuat langsung dari Katalog MSync — temanmu bisa melihat & menyimpan daftar ini tanpa perlu memasang source terlebih dulu."
-                : "Every title and cover loads straight from the MSync Catalog — friends can preview and save this list without installing any source first."}
+                ? "Semua judul & sampul dimuat langsung dari Katalog MSync tanpa perlu memasang source. Klik Ikuti List agar aplikasi MSync otomatis menambah judul baru setiap pembuat memperbarui list ini."
+                : "Every title and cover loads straight from the MSync Catalog with zero source setup. Follow this list so MSync automatically pulls new titles whenever the curator updates it."}
             </p>
             {actionMsg && <p className="list-action-toast">{actionMsg}</p>}
           </div>
@@ -947,7 +947,8 @@ export function ListsPage({
                   {list.description && <p className="list-card-desc">{list.description}</p>}
                   <div className="list-card-foot">
                     <span>
-                      @{list.ownerHandle} · {list.itemCount} {isId ? "judul" : "titles"}
+                      @{list.ownerHandle} · {list.itemCount} {isId ? "judul" : "titles"} ·{" "}
+                      {list.followerCount} {isId ? "pengikut" : "followers"}
                     </span>
                     <button
                       type="button"
@@ -1007,8 +1008,13 @@ export function ListsPage({
                 {list.description && <p className="list-card-desc">{list.description}</p>}
                 <div className="list-card-foot">
                   <span>
-                    {list.isOwner ? (isId ? "Milikku" : "Owned") : `@${list.ownerHandle}`} ·{" "}
-                    {list.itemCount} {isId ? "judul" : "titles"}
+                    {list.isOwner
+                      ? isId
+                        ? "Milikku"
+                        : "Owned"
+                      : `${isId ? "Diikuti" : "Following"} · @${list.ownerHandle}`}{" "}
+                    · {list.itemCount} {isId ? "judul" : "titles"} · {list.followerCount}{" "}
+                    {isId ? "pengikut" : "followers"}
                   </span>
                   <button
                     type="button"

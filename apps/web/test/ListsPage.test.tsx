@@ -82,6 +82,7 @@ describe("ListsPage", () => {
     await waitFor(() => {
       expect(screen.getByText("Sports Terbaik")).toBeTruthy();
     });
+    expect(screen.getByText(/12 pengikut/i)).toBeTruthy();
     expect(String(fetchMock.mock.calls[0]?.[0])).not.toContain("includeNsfw=true");
 
     fireEvent.click(screen.getByLabelText(/Tampilkan 18\+/i));
@@ -92,11 +93,20 @@ describe("ListsPage", () => {
     });
   });
 
-  it("gates 18+ NSFW list detail until viewer confirms age, then shows titles without needing sources", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue({
-      ok: true,
-      json: async () => NSFW_DETAIL,
-    } as Response);
+  it("gates 18+ NSFW list detail until viewer confirms age, then allows following with live follower count", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/follow")) {
+        return {
+          ok: true,
+          json: async () => ({ following: true, followerCount: 13 }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        json: async () => NSFW_DETAIL,
+      } as Response;
+    });
 
     render(
       <ListsPage
@@ -122,5 +132,10 @@ describe("ListsPage", () => {
       expect(screen.getByRole("button", { name: "Solo Leveling" })).toBeTruthy();
     });
     expect(screen.getByText(/tanpa perlu memasang source/i)).toBeTruthy();
+    const followBtn = screen.getByRole("button", { name: /\+ Ikuti List \(12\)/i });
+    fireEvent.click(followBtn);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /✓ Mengikuti \(13\)/i })).toBeTruthy();
+    });
   });
 });

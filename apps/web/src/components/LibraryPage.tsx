@@ -328,8 +328,9 @@ export function LibraryPage({
                             ? lang === "id"
                               ? "Milikku"
                               : "Owned"
-                            : `@${list.ownerHandle}`}{" "}
-                          · {list.itemCount} {labels.statWorks}
+                            : `${lang === "id" ? "Diikuti" : "Following"} · @${list.ownerHandle}`}{" "}
+                          · {list.itemCount} {labels.statWorks} · {list.followerCount}{" "}
+                          {lang === "id" ? "pengikut" : "followers"}
                         </span>
                       </div>
                       {list.isOwner && onUpdateList && (
