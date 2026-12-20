@@ -18,7 +18,7 @@ function readEnvUrl(envValue: unknown, fallback = ""): string {
  * Central support & donation configuration for MSync (`msync.glcode.id/support`).
  *
  * Fill any URL here (or set `VITE_SUPPORT_*` in Cloudflare Pages) and it immediately appears
- * across the Web Hub, MSync apps, and Mihon Sync Support screen with zero APK rebuilds.
+ * across the Web Hub, MSync apps, and the MSync Support screen with zero APK rebuilds.
  */
 export const SUPPORT_URLS = {
   saweria: readEnvUrl(import.meta.env.VITE_SUPPORT_SAWERIA_URL, ""),

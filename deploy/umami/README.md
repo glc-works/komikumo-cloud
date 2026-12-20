@@ -1,6 +1,6 @@
 # Umami Analytics + GLC ID (Server Hub) SSO Stack
 
-Privacy-first, cookie-free analytics for **Mihon Sync**, **MSync**, and GLC web properties using the **official upstream Umami image** (`ghcr.io/umami-software/umami:postgresql-latest`) fronted by a zero-dependency **GLC ID OIDC PKCE sidecar proxy**.
+Privacy-first, cookie-free analytics for **MSync** and GLC web properties using the **official upstream Umami image** (`ghcr.io/umami-software/umami:postgresql-latest`) fronted by a zero-dependency **GLC ID OIDC PKCE sidecar proxy**.
 
 - **Zero fork / zero rebase**: Upgrade Umami by updating the Docker image tag.
 - **1-click GLC ID / Server Hub SSO**: Dashboard & `/login` automatically authenticate via `https://account.glcode.id` (PKCE S256 + `/oauth/userinfo` + email/domain allowlist), while direct password login (`POST /api/auth/login`) is blocked (`403`).
@@ -29,7 +29,7 @@ Set these secrets on the Server Hub stack pointing to `deploy/umami/compose.yaml
 - `UMAMI_INTERNAL_PASSWORD`: change Umami's default `admin` password right after first boot, then store it here
 - `UMAMI_TUNNEL_TOKEN`: Cloudflare Tunnel token routing `analytics.glcode.id -> http://oidc-proxy:8080`
 
-## 3. Connect Mihon Sync & Landing Pages
+## 3. Connect MSync & Landing Pages
 
 1. Create a website in Umami (e.g. `mihon-sync-app` and `mihon-sync-web`) and copy the **Website ID** UUID.
 2. **Android (`mihon-sync`)**: Pass `-Pumami.endpoint=https://analytics.glcode.id -Pumami.website.id=<UUID>` (or env `UMAMI_ENDPOINT` / `UMAMI_WEBSITE_ID`) at build time. Events strictly respect the user's Analytics toggle, are disabled in Private Vault, and never include user identity, manga titles, or extensions.

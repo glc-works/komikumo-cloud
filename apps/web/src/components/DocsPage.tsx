@@ -13,7 +13,12 @@ export function DocsPage({ lang, onNavigateDownload }: DocsPageProps) {
     <div className="page-stack">
       <section className="panel" id="guide">
         <p className="kicker">{isId ? "MULAI CEPAT · 5 LANGKAH" : "QUICK START · 5 STEPS"}</p>
-        <h2>{isId ? "Cara Pasang & Sinkronisasi Mihon Sync" : "Install & Sync Mihon Sync"}</h2>
+        <h2>{isId ? "Cara Pasang & Sinkronisasi MSync" : "Install & Sync MSync"}</h2>
+        <p className="muted">
+          {isId
+            ? "MSync adalah fork independen dari Mihon. Package ID dan cadangan .tachibk tetap kompatibel untuk migrasi."
+            : "MSync is an independent fork of Mihon. Package IDs and .tachibk backups stay compatible for migration."}
+        </p>
         <ol className="steps-list">
           <li>
             <strong>{isId ? "Unduh & pasang APK:" : "Download & install the APK:"}</strong>{" "}
@@ -22,7 +27,10 @@ export function DocsPage({ lang, onNavigateDownload }: DocsPageProps) {
               : "Install the standard (arm64-v8a), clean, or nogms APK. Package ID id.glcode.mihonsync installs cleanly side-by-side with official Mihon."}{" "}
             <button type="button" className="link-inline" onClick={onNavigateDownload}>
               {isId ? "Buka halaman Unduh →" : "Open Downloads →"}
-            </button>
+            </button>{" "}
+            {isId
+              ? "Edisi kedua MSync Exp (package ID id.glcode.msync) tersedia di halaman yang sama sebagai unduhan sekunder."
+              : "The second edition, MSync Exp (package ID id.glcode.msync), is listed on the same page as a secondary download."}
           </li>
           <li>
             <strong>
@@ -71,8 +79,8 @@ export function DocsPage({ lang, onNavigateDownload }: DocsPageProps) {
           <h3>{isId ? "Migrasi Sumber Tanpa Kehilangan Progres" : "Lossless Source Migration"}</h3>
           <p className="muted">
             {isId
-              ? "Mihon Sync memindahkan riwayat baca, posisi halaman tengah bab (last_page_read), bookmark, dan tanggal fetch sekaligus — lengkap dengan pencocokan judul bab non-standar serta event MANGA_MIGRATED agar judul lama tidak bangkit kembali sebagai zombie di perangkat lain."
-              : "Mihon Sync migrates reading history, mid-chapter last_page_read, bookmarks, and fetch dates together — with fallback matching for unnumbered chapters and atomic MANGA_MIGRATED tombstones so old entries never resurrect as zombies on peer devices."}
+              ? "MSync memindahkan riwayat baca, posisi halaman tengah bab (last_page_read), bookmark, dan tanggal fetch sekaligus — lengkap dengan pencocokan judul bab non-standar serta event MANGA_MIGRATED agar judul lama tidak bangkit kembali sebagai zombie di perangkat lain."
+              : "MSync migrates reading history, mid-chapter last_page_read, bookmarks, and fetch dates together — with fallback matching for unnumbered chapters and atomic MANGA_MIGRATED tombstones so old entries never resurrect as zombies on peer devices."}
           </p>
         </section>
 

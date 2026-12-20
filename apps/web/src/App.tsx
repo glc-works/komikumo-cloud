@@ -162,6 +162,7 @@ export function App() {
 
   const [releaseChannel, setReleaseChannel] = useState<"stable" | "nightly">("stable");
   const [releaseFeed, setReleaseFeed] = useState<ReleaseFeed>(FALLBACK_STABLE_FEED);
+  const [stableFeed, setStableFeed] = useState<ReleaseFeed>(FALLBACK_STABLE_FEED);
   const [msyncReleases, setMsyncReleases] = useState<MsyncReleaseSummary>(FALLBACK_MSYNC_RELEASES);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [introDismissed, setIntroDismissed] = useState<boolean>(readInitialIntroDismissed);
@@ -244,9 +245,13 @@ export function App() {
     setReleaseFeed(fallback);
     const controller = new AbortController();
     fetchReleaseFeed(releaseChannel, controller.signal)
-      .then((feed) => setReleaseFeed(feed))
+      .then((feed) => {
+        setReleaseFeed(feed);
+        if (releaseChannel === "stable") setStableFeed(feed);
+      })
       .catch(() => {
         setReleaseFeed(fallback);
+        if (releaseChannel === "stable") setStableFeed(fallback);
       });
     return () => controller.abort();
   }, [releaseChannel]);
@@ -1973,6 +1978,7 @@ export function App() {
             channel={releaseChannel}
             onChannelChange={setReleaseChannel}
             feed={releaseFeed}
+            stableFeed={stableFeed}
             msyncReleases={msyncReleases}
             onNavigateDocs={() => navigate("docs")}
           />

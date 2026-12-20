@@ -21,8 +21,8 @@ export function SupportPage({ lang, onNavigateCreators }: SupportPageProps) {
         </h2>
         <p className="muted">
           {isId
-            ? "MSync & Mihon Sync dikembangkan secara independen oleh GLC Works di bawah lisensi AGPL-3.0. Dukunganmu membantu biaya server katalog komunitas, sinkronisasi lintas perangkat, dan build otomatis Android & Desktop."
-            : "MSync & Mihon Sync are independently built by GLC Works under AGPL-3.0. Your support funds community catalog hosting, cross-device sync infrastructure, and automated Android & Desktop builds."}
+            ? "MSync dikembangkan secara independen oleh GLC Works di bawah lisensi AGPL-3.0. Dukunganmu membantu biaya server katalog komunitas, sinkronisasi lintas perangkat, dan build otomatis Android & Desktop."
+            : "MSync is independently built by GLC Works under AGPL-3.0. Your support funds community catalog hosting, cross-device sync infrastructure, and automated Android & Desktop builds."}
         </p>
 
         <div style={{ marginTop: 18 }}>
@@ -72,8 +72,8 @@ export function SupportPage({ lang, onNavigateCreators }: SupportPageProps) {
         </h2>
         <p className="muted">
           {isId
-            ? "Mihon Sync dan ekosistem ini ada berkat fondasi open-source luar biasa dari The Mihon Open Source Project. Jika kamu ingin mengapresiasi dan mendukung langsung tim pengembang Mihon original, seluruh donasi di bawah ini langsung masuk 100% ke tim resmi Mihon (terpisah dari GLC Works)."
-            : "Mihon Sync and this ecosystem exist thanks to the incredible open-source foundation built by The Mihon Open Source Project. If you would like to support the original Mihon maintainers directly, every link below goes 100% to the official Mihon team (separate from GLC Works)."}
+            ? "MSync dan ekosistem ini ada berkat fondasi open-source luar biasa dari The Mihon Open Source Project. MSync adalah fork independen dari Mihon. Jika kamu ingin mengapresiasi dan mendukung langsung tim pengembang Mihon original, seluruh donasi di bawah ini langsung masuk 100% ke tim resmi Mihon (terpisah dari GLC Works)."
+            : "MSync and this ecosystem exist thanks to the incredible open-source foundation built by The Mihon Open Source Project. MSync is an independent fork of Mihon. If you would like to support the original Mihon maintainers directly, every link below goes 100% to the official Mihon team (separate from GLC Works)."}
         </p>
 
         <div className="cards-2" style={{ marginTop: 14 }}>
