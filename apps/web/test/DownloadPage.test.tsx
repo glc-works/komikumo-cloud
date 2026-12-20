@@ -137,6 +137,12 @@ describe("DownloadPage & Nightly release channel", () => {
     expect(screen.queryByText("msync-experimental")).toBeNull();
   });
 
+  test("translates the architecture badge for English", () => {
+    renderDownload({ lang: "en" });
+    expect(screen.getByText("OTHER ARCHITECTURES")).toBeTruthy();
+    expect(screen.queryByText("ARSITEKTUR LAIN")).toBeNull();
+  });
+
   test("selectChannelFeedFromGitHubReleases picks latest stable vs r* nightly prerelease accurately", () => {
     const mockGitHubReleases = [
       { tag_name: "update-feed", prerelease: true, draft: false, assets: [] },

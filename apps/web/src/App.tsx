@@ -246,10 +246,12 @@ export function App() {
     const controller = new AbortController();
     fetchReleaseFeed(releaseChannel, controller.signal)
       .then((feed) => {
+        if (controller.signal.aborted) return;
         setReleaseFeed(feed);
         if (releaseChannel === "stable") setStableFeed(feed);
       })
       .catch(() => {
+        if (controller.signal.aborted) return;
         setReleaseFeed(fallback);
         if (releaseChannel === "stable") setStableFeed(fallback);
       });

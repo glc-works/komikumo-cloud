@@ -319,7 +319,7 @@ export function DownloadPage({
             </article>
 
             <article className="dl-card secondary">
-              <span className="badge teal">ARSITEKTUR LAIN</span>
+              <span className="badge teal">{isId ? "ARSITEKTUR LAIN" : "OTHER ARCHITECTURES"}</span>
               <h3>{isId ? "Universal & 32-bit" : "Universal & 32-bit"}</h3>
               <p className="muted">
                 {isId
