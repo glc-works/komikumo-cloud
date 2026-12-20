@@ -1,6 +1,7 @@
 export type PageRoute =
   | "community"
   | "library"
+  | "lists"
   | "creators"
   | "download"
   | "plugin-builder"
@@ -13,6 +14,7 @@ export interface ParsedRoute {
   page: PageRoute;
   workId: string | null;
   creatorSlug?: string | null;
+  listSlug?: string | null;
   hash: string;
 }
 
@@ -27,6 +29,18 @@ export function parseRoute(pathname: string, hash = ""): ParsedRoute {
 
   if (normalized === "/library" || normalized === "/library.html") {
     return { page: "library", workId: null, hash: cleanHash };
+  }
+  if (normalized === "/lists" || normalized === "/lists.html") {
+    return { page: "lists", workId: null, listSlug: null, hash: cleanHash };
+  }
+  const listMatch = normalized.match(/^\/(?:l|lists)\/([^/]+)$/);
+  if (listMatch) {
+    return {
+      page: "lists",
+      workId: null,
+      listSlug: decodeURIComponent(listMatch[1]),
+      hash: cleanHash,
+    };
   }
   if (normalized === "/creators" || normalized === "/creators.html") {
     return { page: "creators", workId: null, creatorSlug: null, hash: cleanHash };
@@ -98,12 +112,16 @@ export function routeToPath(
   page: PageRoute,
   workId?: string | null,
   creatorSlug?: string | null,
+  listSlug?: string | null,
 ): string {
   if (page === "community") {
     return workId ? `/work/${encodeURIComponent(workId)}` : "/";
   }
   if (page === "creators") {
     return creatorSlug ? `/creators/${encodeURIComponent(creatorSlug)}` : "/creators";
+  }
+  if (page === "lists") {
+    return listSlug ? `/l/${encodeURIComponent(listSlug)}` : "/lists";
   }
   return `/${page}`;
 }

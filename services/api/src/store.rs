@@ -7,12 +7,14 @@ use uuid::Uuid;
 use crate::anilist::AnilistEnrichment;
 use crate::models::{
     CatalogCheckItem, CatalogCheckResult, CatalogStatsResponse, ChapterCommentCount,
-    ChapterMetadataInput, CommentRecord, CommentSort, CommentVoteResponse, GenreCount,
-    OfficialLinkRecord, PostCommentRequest, RankedWorkEntry, RateRequest, ReportCommentResponse,
-    ReviewRecord, SourceAvailabilityRecord, SourceAvailabilitySignal, SyncChaptersResponse,
-    TrackerListingRecord, UpdateWorkMetadataRequest, UpsertUserLibraryRequest, UserLibraryEntry,
-    WireExternalIds, WorkAliasRecord, WorkChapterMetadata, WorkMetadataDetailsResponse,
-    WorkResolveRequest, WorkSummary,
+    ChapterMetadataInput, CloneListRequest, CloneListResponse, CommentRecord, CommentSort,
+    CommentVoteResponse, CreateUserListRequest, FollowListResponse, GenreCount, MyListsResponse,
+    OfficialLinkRecord, PostCommentRequest, PublicListsResponse, RankedWorkEntry, RateRequest,
+    ReportCommentResponse, ReviewRecord, SourceAvailabilityRecord, SourceAvailabilitySignal,
+    SyncCategoryListInput, SyncChaptersResponse, TrackerListingRecord, UpdateUserListRequest,
+    UpdateWorkMetadataRequest, UpsertUserLibraryRequest, UserLibraryEntry, UserListDetailResponse,
+    UserListItemInput, UserListItemRecord, UserListSummary, WireExternalIds, WorkAliasRecord,
+    WorkChapterMetadata, WorkMetadataDetailsResponse, WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::{normalize_text, trigram_similarity};
 use crate::pg_store::PgCatalogStore;
@@ -20,6 +22,67 @@ use crate::pg_store::PgCatalogStore;
 pub const AUTO_HIDE_REPORT_THRESHOLD: usize = 3;
 pub const MAX_COMMENT_CHARS: usize = 1000;
 pub const MAX_CHAPTER_SYNC_BATCH: usize = 1000;
+pub const MAX_LIST_ITEMS: usize = 500;
+pub const MAX_SYNC_CATEGORIES_BATCH: usize = 100;
+
+pub(crate) fn sanitize_list_visibility(raw: Option<&str>) -> Option<String> {
+    let norm = raw?.trim().to_ascii_lowercase();
+    match norm.as_str() {
+        "private" => Some("private".to_string()),
+        "unlisted" => Some("unlisted".to_string()),
+        "public" => Some("public".to_string()),
+        _ => None,
+    }
+}
+
+pub(crate) fn sanitize_list_title(raw: &str) -> Option<String> {
+    let clean: String = raw.trim().chars().take(120).collect();
+    if clean.is_empty() {
+        None
+    } else {
+        Some(clean)
+    }
+}
+
+pub(crate) fn sanitize_list_description(raw: Option<&str>) -> String {
+    raw.map(|s| s.trim().chars().take(600).collect::<String>())
+        .unwrap_or_default()
+}
+
+pub(crate) fn sanitize_list_note(raw: Option<&str>) -> String {
+    raw.map(|s| s.trim().chars().take(300).collect::<String>())
+        .unwrap_or_default()
+}
+
+pub(crate) fn sanitize_source_category_key(raw: Option<&str>) -> Option<String> {
+    raw.map(|s| s.trim().chars().take(160).collect::<String>())
+        .filter(|s| !s.is_empty())
+}
+
+pub(crate) fn make_list_slug(title: &str) -> String {
+    let mut base = String::new();
+    let mut prev_dash = false;
+    for ch in title.chars() {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_alphanumeric() {
+            base.push(lower);
+            prev_dash = false;
+        } else if !prev_dash && !base.is_empty() {
+            base.push('-');
+            prev_dash = true;
+        }
+        if base.len() >= 44 {
+            break;
+        }
+    }
+    let trimmed = base.trim_matches('-');
+    let suffix = &Uuid::new_v4().simple().to_string()[..6];
+    if trimmed.is_empty() {
+        format!("list-{suffix}")
+    } else {
+        format!("{trimmed}-{suffix}")
+    }
+}
 
 pub(crate) fn sanitize_author(raw: Option<&str>) -> Option<String> {
     raw.map(|s| s.trim().chars().take(160).collect::<String>())
@@ -440,9 +503,35 @@ struct StoredLibraryEntry {
     updated_at_ms: i64,
 }
 
+#[derive(Debug, Clone)]
+struct StoredUserListItem {
+    work_id: String,
+    position: i32,
+    note: String,
+    added_at_ms: i64,
+}
+
+#[derive(Debug, Clone)]
+struct StoredUserList {
+    list_id: String,
+    slug: String,
+    owner_sub: String,
+    owner_handle: String,
+    title: String,
+    description: String,
+    visibility: String,
+    is_nsfw: bool,
+    source_category_key: Option<String>,
+    items: Vec<StoredUserListItem>,
+    followers: HashSet<String>,
+    created_at_ms: i64,
+    updated_at_ms: i64,
+}
+
 pub struct CatalogStore {
     works: RwLock<HashMap<String, WorkRecord>>,
     reading_lists: RwLock<HashMap<(String, String), StoredLibraryEntry>>,
+    user_lists: RwLock<HashMap<String, StoredUserList>>,
     seed_state: RwLock<HashMap<String, (i32, Option<i64>)>>,
 }
 
@@ -457,6 +546,7 @@ impl CatalogStore {
         Self {
             works: RwLock::new(HashMap::new()),
             reading_lists: RwLock::new(HashMap::new()),
+            user_lists: RwLock::new(HashMap::new()),
             seed_state: RwLock::new(HashMap::new()),
         }
     }
@@ -1694,6 +1784,497 @@ impl CatalogStore {
             .is_some()
     }
 
+    fn summarize_user_list(
+        list: &StoredUserList,
+        works: &HashMap<String, WorkRecord>,
+        viewer_sub: Option<&str>,
+    ) -> UserListSummary {
+        let mut ordered = list.items.clone();
+        ordered.sort_by_key(|i| (i.position, i.added_at_ms));
+        let preview_covers: Vec<String> = ordered
+            .iter()
+            .filter_map(|i| works.get(&i.work_id).and_then(|w| w.cover_url.clone()))
+            .take(4)
+            .collect();
+        UserListSummary {
+            list_id: list.list_id.clone(),
+            slug: list.slug.clone(),
+            owner_handle: list.owner_handle.clone(),
+            title: list.title.clone(),
+            description: list.description.clone(),
+            visibility: list.visibility.clone(),
+            is_nsfw: list.is_nsfw,
+            source_category_key: list.source_category_key.clone(),
+            item_count: list
+                .items
+                .iter()
+                .filter(|i| works.contains_key(&i.work_id))
+                .count(),
+            follower_count: list.followers.len(),
+            preview_covers,
+            is_owner: viewer_sub.is_some_and(|s| s == list.owner_sub),
+            is_following: viewer_sub.is_some_and(|s| list.followers.contains(s)),
+            created_at_ms: list.created_at_ms,
+            updated_at_ms: list.updated_at_ms,
+        }
+    }
+
+    pub fn list_public_lists(
+        &self,
+        query: Option<&str>,
+        sort: &str,
+        include_nsfw: bool,
+        limit: usize,
+        offset: usize,
+        viewer_sub: Option<&str>,
+    ) -> PublicListsResponse {
+        let works = self.works.read().expect("catalog lock");
+        let lists = self.user_lists.read().expect("user lists lock");
+        let q = query
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty());
+
+        let mut matched: Vec<UserListSummary> = lists
+            .values()
+            .filter(|l| l.visibility == "public")
+            .filter(|l| include_nsfw || !l.is_nsfw)
+            .filter(|l| {
+                let Some(ref q) = q else {
+                    return true;
+                };
+                l.title.to_ascii_lowercase().contains(q)
+                    || l.description.to_ascii_lowercase().contains(q)
+                    || l.owner_handle.to_ascii_lowercase().contains(q)
+            })
+            .map(|l| Self::summarize_user_list(l, &works, viewer_sub))
+            .collect();
+
+        match sort {
+            "recent" => matched.sort_by(|a, b| {
+                b.updated_at_ms
+                    .cmp(&a.updated_at_ms)
+                    .then_with(|| b.follower_count.cmp(&a.follower_count))
+            }),
+            _ => matched.sort_by(|a, b| {
+                b.follower_count
+                    .cmp(&a.follower_count)
+                    .then_with(|| b.item_count.cmp(&a.item_count))
+                    .then_with(|| b.updated_at_ms.cmp(&a.updated_at_ms))
+            }),
+        }
+
+        let total = matched.len();
+        let page = matched
+            .into_iter()
+            .skip(offset)
+            .take(limit.clamp(1, 100))
+            .collect();
+        PublicListsResponse { lists: page, total }
+    }
+
+    pub fn get_user_list(
+        &self,
+        id_or_slug: &str,
+        viewer_sub: Option<&str>,
+    ) -> Option<UserListDetailResponse> {
+        let works = self.works.read().expect("catalog lock");
+        let lists = self.user_lists.read().expect("user lists lock");
+        let list = lists
+            .get(id_or_slug)
+            .or_else(|| lists.values().find(|l| l.slug == id_or_slug))?;
+        if list.visibility == "private" && viewer_sub != Some(list.owner_sub.as_str()) {
+            return None;
+        }
+        let summary = Self::summarize_user_list(list, &works, viewer_sub);
+        let mut ordered = list.items.clone();
+        ordered.sort_by_key(|i| (i.position, i.added_at_ms));
+        let items = ordered
+            .into_iter()
+            .filter_map(|item| {
+                let work = works.get(&item.work_id)?;
+                Some(UserListItemRecord {
+                    work: summarize(work, viewer_sub),
+                    position: item.position,
+                    note: item.note,
+                    added_at_ms: item.added_at_ms,
+                })
+            })
+            .collect();
+        Some(UserListDetailResponse {
+            list: summary,
+            items,
+        })
+    }
+
+    pub fn list_my_lists(&self, user_sub: &str) -> MyListsResponse {
+        let works = self.works.read().expect("catalog lock");
+        let lists = self.user_lists.read().expect("user lists lock");
+        let mut owned: Vec<UserListSummary> = lists
+            .values()
+            .filter(|l| l.owner_sub == user_sub)
+            .map(|l| Self::summarize_user_list(l, &works, Some(user_sub)))
+            .collect();
+        owned.sort_by_key(|a| std::cmp::Reverse(a.updated_at_ms));
+
+        let mut following: Vec<UserListSummary> = lists
+            .values()
+            .filter(|l| l.owner_sub != user_sub && l.followers.contains(user_sub))
+            .filter(|l| l.visibility != "private")
+            .map(|l| Self::summarize_user_list(l, &works, Some(user_sub)))
+            .collect();
+        following.sort_by_key(|a| std::cmp::Reverse(a.updated_at_ms));
+
+        MyListsResponse { owned, following }
+    }
+
+    pub fn create_user_list(
+        &self,
+        owner_sub: &str,
+        owner_handle: &str,
+        req: CreateUserListRequest,
+    ) -> Option<UserListSummary> {
+        let title = sanitize_list_title(&req.title)?;
+        let description = sanitize_list_description(req.description.as_deref());
+        let visibility = sanitize_list_visibility(req.visibility.as_deref())
+            .unwrap_or_else(|| "private".to_string());
+        let is_nsfw = req.is_nsfw.unwrap_or(false);
+        let source_category_key = sanitize_source_category_key(req.source_category_key.as_deref());
+        let now = now_ms();
+
+        let works = self.works.read().expect("catalog lock");
+        let mut items = Vec::new();
+        if let Some(raw_items) = req.items {
+            let mut seen = HashSet::new();
+            for (idx, item) in raw_items.into_iter().take(MAX_LIST_ITEMS).enumerate() {
+                if !works.contains_key(&item.work_id) || !seen.insert(item.work_id.clone()) {
+                    continue;
+                }
+                items.push(StoredUserListItem {
+                    work_id: item.work_id,
+                    position: idx as i32,
+                    note: sanitize_list_note(item.note.as_deref()),
+                    added_at_ms: now,
+                });
+            }
+        }
+
+        let list_id = format!("lst_{}", Uuid::new_v4().simple());
+        let slug = make_list_slug(&title);
+        let stored = StoredUserList {
+            list_id: list_id.clone(),
+            slug,
+            owner_sub: owner_sub.to_string(),
+            owner_handle: owner_handle.to_string(),
+            title,
+            description,
+            visibility,
+            is_nsfw,
+            source_category_key,
+            items,
+            followers: HashSet::new(),
+            created_at_ms: now,
+            updated_at_ms: now,
+        };
+        let summary = Self::summarize_user_list(&stored, &works, Some(owner_sub));
+        let mut lists = self.user_lists.write().expect("user lists lock");
+        lists.insert(list_id, stored);
+        Some(summary)
+    }
+
+    pub fn update_user_list(
+        &self,
+        owner_sub: &str,
+        list_id: &str,
+        req: UpdateUserListRequest,
+    ) -> Option<UserListSummary> {
+        let works = self.works.read().expect("catalog lock");
+        let mut lists = self.user_lists.write().expect("user lists lock");
+        let list = lists.get_mut(list_id)?;
+        if list.owner_sub != owner_sub {
+            return None;
+        }
+        if let Some(t) = req.title.as_deref().and_then(sanitize_list_title) {
+            list.title = t;
+        }
+        if let Some(d) = req.description.as_deref() {
+            list.description = sanitize_list_description(Some(d));
+        }
+        if let Some(v) = sanitize_list_visibility(req.visibility.as_deref()) {
+            list.visibility = v;
+        }
+        if let Some(nsfw) = req.is_nsfw {
+            list.is_nsfw = nsfw;
+        }
+        list.updated_at_ms = now_ms();
+        Some(Self::summarize_user_list(list, &works, Some(owner_sub)))
+    }
+
+    pub fn delete_user_list(&self, owner_sub: &str, list_id: &str) -> bool {
+        let mut lists = self.user_lists.write().expect("user lists lock");
+        if lists.get(list_id).is_some_and(|l| l.owner_sub == owner_sub) {
+            lists.remove(list_id);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn replace_user_list_items(
+        &self,
+        owner_sub: &str,
+        list_id: &str,
+        raw_items: Vec<UserListItemInput>,
+    ) -> Option<UserListDetailResponse> {
+        let works = self.works.read().expect("catalog lock");
+        let mut lists = self.user_lists.write().expect("user lists lock");
+        let list = lists.get_mut(list_id)?;
+        if list.owner_sub != owner_sub {
+            return None;
+        }
+        let now = now_ms();
+        let mut seen = HashSet::new();
+        let mut next_items = Vec::new();
+        for (idx, item) in raw_items.into_iter().take(MAX_LIST_ITEMS).enumerate() {
+            if !works.contains_key(&item.work_id) || !seen.insert(item.work_id.clone()) {
+                continue;
+            }
+            next_items.push(StoredUserListItem {
+                work_id: item.work_id,
+                position: idx as i32,
+                note: sanitize_list_note(item.note.as_deref()),
+                added_at_ms: now,
+            });
+        }
+        list.items = next_items;
+        list.updated_at_ms = now;
+        let summary = Self::summarize_user_list(list, &works, Some(owner_sub));
+        let items = list
+            .items
+            .iter()
+            .filter_map(|item| {
+                let work = works.get(&item.work_id)?;
+                Some(UserListItemRecord {
+                    work: summarize(work, Some(owner_sub)),
+                    position: item.position,
+                    note: item.note.clone(),
+                    added_at_ms: item.added_at_ms,
+                })
+            })
+            .collect();
+        Some(UserListDetailResponse {
+            list: summary,
+            items,
+        })
+    }
+
+    pub fn sync_category_lists(
+        &self,
+        owner_sub: &str,
+        owner_handle: &str,
+        categories: Vec<SyncCategoryListInput>,
+    ) -> Vec<UserListSummary> {
+        let works = self.works.read().expect("catalog lock");
+        let mut lists = self.user_lists.write().expect("user lists lock");
+        let now = now_ms();
+        let mut out = Vec::new();
+
+        for cat in categories.into_iter().take(MAX_SYNC_CATEGORIES_BATCH) {
+            let Some(cat_key) = sanitize_source_category_key(Some(&cat.source_category_key)) else {
+                continue;
+            };
+            let Some(title) = sanitize_list_title(&cat.title) else {
+                continue;
+            };
+            let existing_id = lists
+                .values()
+                .find(|l| {
+                    l.owner_sub == owner_sub
+                        && l.source_category_key.as_deref() == Some(cat_key.as_str())
+                })
+                .map(|l| l.list_id.clone());
+
+            let mut seen = HashSet::new();
+            let mut valid_ids = Vec::new();
+            for wid in cat.work_ids.into_iter().take(MAX_LIST_ITEMS) {
+                if works.contains_key(&wid) && seen.insert(wid.clone()) {
+                    valid_ids.push(wid);
+                }
+            }
+
+            if let Some(list_id) = existing_id {
+                if let Some(list) = lists.get_mut(&list_id) {
+                    list.title = title;
+                    list.owner_handle = owner_handle.to_string();
+                    if let Some(desc) = cat.description.as_deref() {
+                        list.description = sanitize_list_description(Some(desc));
+                    }
+                    if let Some(vis) = sanitize_list_visibility(cat.visibility.as_deref()) {
+                        list.visibility = vis;
+                    }
+                    if let Some(nsfw) = cat.is_nsfw {
+                        list.is_nsfw = nsfw;
+                    }
+                    let existing_notes: HashMap<String, (String, i64)> = list
+                        .items
+                        .iter()
+                        .map(|i| (i.work_id.clone(), (i.note.clone(), i.added_at_ms)))
+                        .collect();
+                    list.items = valid_ids
+                        .into_iter()
+                        .enumerate()
+                        .map(|(idx, wid)| {
+                            let (note, added_at_ms) = existing_notes
+                                .get(&wid)
+                                .cloned()
+                                .unwrap_or_else(|| (String::new(), now));
+                            StoredUserListItem {
+                                work_id: wid,
+                                position: idx as i32,
+                                note,
+                                added_at_ms,
+                            }
+                        })
+                        .collect();
+                    list.updated_at_ms = now;
+                    out.push(Self::summarize_user_list(list, &works, Some(owner_sub)));
+                }
+            } else {
+                let list_id = format!("lst_{}", Uuid::new_v4().simple());
+                let slug = make_list_slug(&title);
+                let items = valid_ids
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, wid)| StoredUserListItem {
+                        work_id: wid,
+                        position: idx as i32,
+                        note: String::new(),
+                        added_at_ms: now,
+                    })
+                    .collect();
+                let stored = StoredUserList {
+                    list_id: list_id.clone(),
+                    slug,
+                    owner_sub: owner_sub.to_string(),
+                    owner_handle: owner_handle.to_string(),
+                    title,
+                    description: sanitize_list_description(cat.description.as_deref()),
+                    visibility: sanitize_list_visibility(cat.visibility.as_deref())
+                        .unwrap_or_else(|| "private".to_string()),
+                    is_nsfw: cat.is_nsfw.unwrap_or(false),
+                    source_category_key: Some(cat_key),
+                    items,
+                    followers: HashSet::new(),
+                    created_at_ms: now,
+                    updated_at_ms: now,
+                };
+                out.push(Self::summarize_user_list(&stored, &works, Some(owner_sub)));
+                lists.insert(list_id, stored);
+            }
+        }
+        out
+    }
+
+    pub fn toggle_follow_list(
+        &self,
+        id_or_slug: &str,
+        user_sub: &str,
+    ) -> Option<FollowListResponse> {
+        let mut lists = self.user_lists.write().expect("user lists lock");
+        let list_id = lists
+            .get(id_or_slug)
+            .or_else(|| lists.values().find(|l| l.slug == id_or_slug))
+            .map(|l| l.list_id.clone())?;
+        let list = lists.get_mut(&list_id)?;
+        if list.visibility == "private" && list.owner_sub != user_sub {
+            return None;
+        }
+        let following = if list.followers.contains(user_sub) {
+            list.followers.remove(user_sub);
+            false
+        } else {
+            list.followers.insert(user_sub.to_string());
+            true
+        };
+        Some(FollowListResponse {
+            list_id,
+            following,
+            follower_count: list.followers.len(),
+        })
+    }
+
+    pub fn clone_list(
+        &self,
+        id_or_slug: &str,
+        user_sub: &str,
+        user_handle: &str,
+        req: CloneListRequest,
+    ) -> Option<CloneListResponse> {
+        let works = self.works.read().expect("catalog lock");
+        let mut lists = self.user_lists.write().expect("user lists lock");
+        let source = lists
+            .get(id_or_slug)
+            .or_else(|| lists.values().find(|l| l.slug == id_or_slug))?
+            .clone();
+        if source.visibility == "private" && source.owner_sub != user_sub {
+            return None;
+        }
+        let title = req
+            .title
+            .as_deref()
+            .and_then(sanitize_list_title)
+            .unwrap_or_else(|| source.title.clone());
+        let now = now_ms();
+        let list_id = format!("lst_{}", Uuid::new_v4().simple());
+        let slug = make_list_slug(&title);
+        let cloned_items: Vec<StoredUserListItem> = source
+            .items
+            .iter()
+            .filter(|i| works.contains_key(&i.work_id))
+            .cloned()
+            .collect();
+        let stored = StoredUserList {
+            list_id: list_id.clone(),
+            slug,
+            owner_sub: user_sub.to_string(),
+            owner_handle: user_handle.to_string(),
+            title,
+            description: source.description,
+            visibility: "private".to_string(),
+            is_nsfw: source.is_nsfw,
+            source_category_key: None,
+            items: cloned_items.clone(),
+            followers: HashSet::new(),
+            created_at_ms: now,
+            updated_at_ms: now,
+        };
+        let summary = Self::summarize_user_list(&stored, &works, Some(user_sub));
+        lists.insert(list_id, stored);
+        drop(lists);
+        drop(works);
+
+        let mut added_to_library = 0usize;
+        if req.add_to_library.unwrap_or(true) {
+            let mut reading = self.reading_lists.write().expect("reading list lock");
+            for item in &cloned_items {
+                let key = (user_sub.to_string(), item.work_id.clone());
+                if let std::collections::hash_map::Entry::Vacant(e) = reading.entry(key) {
+                    e.insert(StoredLibraryEntry {
+                        status: "plan_to_read".to_string(),
+                        progress_chapter: None,
+                        is_favorite: false,
+                        updated_at_ms: now,
+                    });
+                    added_to_library += 1;
+                }
+            }
+        }
+
+        Some(CloneListResponse {
+            list: summary,
+            added_to_library,
+        })
+    }
+
     pub fn list_genres(&self, parent: Option<&str>, limit: usize) -> Vec<GenreCount> {
         let works = self.works.read().expect("catalog lock");
         let norm_parent = parent.map(normalize_tag_key).filter(|p| !p.is_empty());
@@ -1881,13 +2462,13 @@ impl CatalogStore {
 }
 
 pub enum CatalogBackend {
-    Memory(CatalogStore),
+    Memory(Box<CatalogStore>),
     Postgres(PgCatalogStore),
 }
 
 impl CatalogBackend {
     pub fn memory() -> Self {
-        Self::Memory(CatalogStore::new())
+        Self::Memory(Box::default())
     }
 
     pub fn postgres(pg: PgCatalogStore) -> Self {
@@ -2239,6 +2820,130 @@ impl CatalogBackend {
                 pg.save_seed_slice_progress(slice_key, last_page, seeded_delta, completed)
                     .await
             }
+        }
+    }
+
+    pub async fn list_public_lists(
+        &self,
+        query: Option<&str>,
+        sort: &str,
+        include_nsfw: bool,
+        limit: usize,
+        offset: usize,
+        viewer_sub: Option<&str>,
+    ) -> Result<PublicListsResponse, sqlx::Error> {
+        match self {
+            Self::Memory(s) => {
+                Ok(s.list_public_lists(query, sort, include_nsfw, limit, offset, viewer_sub))
+            }
+            Self::Postgres(pg) => {
+                pg.list_public_lists(query, sort, include_nsfw, limit, offset, viewer_sub)
+                    .await
+            }
+        }
+    }
+
+    pub async fn get_user_list(
+        &self,
+        id_or_slug: &str,
+        viewer_sub: Option<&str>,
+    ) -> Result<Option<UserListDetailResponse>, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.get_user_list(id_or_slug, viewer_sub)),
+            Self::Postgres(pg) => pg.get_user_list(id_or_slug, viewer_sub).await,
+        }
+    }
+
+    pub async fn list_my_lists(&self, user_sub: &str) -> Result<MyListsResponse, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.list_my_lists(user_sub)),
+            Self::Postgres(pg) => pg.list_my_lists(user_sub).await,
+        }
+    }
+
+    pub async fn create_user_list(
+        &self,
+        owner_sub: &str,
+        owner_handle: &str,
+        req: CreateUserListRequest,
+    ) -> Result<Option<UserListSummary>, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.create_user_list(owner_sub, owner_handle, req)),
+            Self::Postgres(pg) => pg.create_user_list(owner_sub, owner_handle, req).await,
+        }
+    }
+
+    pub async fn update_user_list(
+        &self,
+        owner_sub: &str,
+        list_id: &str,
+        req: UpdateUserListRequest,
+    ) -> Result<Option<UserListSummary>, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.update_user_list(owner_sub, list_id, req)),
+            Self::Postgres(pg) => pg.update_user_list(owner_sub, list_id, req).await,
+        }
+    }
+
+    pub async fn delete_user_list(
+        &self,
+        owner_sub: &str,
+        list_id: &str,
+    ) -> Result<bool, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.delete_user_list(owner_sub, list_id)),
+            Self::Postgres(pg) => pg.delete_user_list(owner_sub, list_id).await,
+        }
+    }
+
+    pub async fn replace_user_list_items(
+        &self,
+        owner_sub: &str,
+        list_id: &str,
+        items: Vec<UserListItemInput>,
+    ) -> Result<Option<UserListDetailResponse>, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.replace_user_list_items(owner_sub, list_id, items)),
+            Self::Postgres(pg) => pg.replace_user_list_items(owner_sub, list_id, items).await,
+        }
+    }
+
+    pub async fn sync_category_lists(
+        &self,
+        owner_sub: &str,
+        owner_handle: &str,
+        categories: Vec<SyncCategoryListInput>,
+    ) -> Result<Vec<UserListSummary>, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.sync_category_lists(owner_sub, owner_handle, categories)),
+            Self::Postgres(pg) => {
+                pg.sync_category_lists(owner_sub, owner_handle, categories)
+                    .await
+            }
+        }
+    }
+
+    pub async fn toggle_follow_list(
+        &self,
+        id_or_slug: &str,
+        user_sub: &str,
+    ) -> Result<Option<FollowListResponse>, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.toggle_follow_list(id_or_slug, user_sub)),
+            Self::Postgres(pg) => pg.toggle_follow_list(id_or_slug, user_sub).await,
+        }
+    }
+
+    pub async fn clone_list(
+        &self,
+        id_or_slug: &str,
+        user_sub: &str,
+        user_handle: &str,
+        req: CloneListRequest,
+    ) -> Result<Option<CloneListResponse>, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.clone_list(id_or_slug, user_sub, user_handle, req)),
+            Self::Postgres(pg) => pg.clone_list(id_or_slug, user_sub, user_handle, req).await,
         }
     }
 }

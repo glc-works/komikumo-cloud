@@ -83,22 +83,73 @@ export function buildWorkJsonLd(
   return schema;
 }
 
+export interface SeoListContext {
+  slug: string;
+  title: string;
+  description?: string | null;
+  ownerHandle?: string | null;
+  visibility?: string | null;
+  isNsfw?: boolean;
+  coverUrl?: string | null;
+}
+
 export function buildRouteSeo({
   page,
   lang,
   selectedWork = null,
   creatorSlug = null,
+  listSlug = null,
+  activeList = null,
 }: {
   page: PageRoute;
   lang: Lang;
   selectedWork?: SeoWorkContext | null;
   creatorSlug?: string | null;
+  listSlug?: string | null;
+  activeList?: SeoListContext | null;
 }): RouteSeoMetadata {
   const isId = lang === "id";
   const defaultOgImage = isId ? OG_IMAGE_ID : OG_IMAGE_EN;
   const defaultOgAlt = "MSync — Manga, Manhwa, Manhua Community Catalog & Multi-Device Sync";
   const ogLocale = isId ? "id_ID" : "en_US";
   const indexRobots = "index, follow, max-image-preview:large, max-snippet:-1";
+
+  if (page === "lists" && (activeList || listSlug)) {
+    const slug = activeList?.slug || listSlug || "";
+    const canonicalUrl = `${SITE_ORIGIN}${routeToPath("lists", null, null, slug)}`;
+    const isPrivateOrNsfw = Boolean(
+      activeList?.isNsfw ||
+      activeList?.visibility === "unlisted" ||
+      activeList?.visibility === "private",
+    );
+    const title = activeList
+      ? `${activeList.title} — ${isId ? "List MSync" : "MSync List"}`
+      : isId
+        ? "List Bacaan — MSync"
+        : "Reading List — MSync";
+    const fallbackDesc = activeList?.ownerHandle
+      ? isId
+        ? `List kurasi oleh @${activeList.ownerHandle} di MSync. Lihat daftar lengkapnya langsung tanpa perlu memasang source.`
+        : `Curated reading list by @${activeList.ownerHandle} on MSync. Browse every title immediately with zero source setup.`
+      : isId
+        ? "List bacaan terkurasi di MSync. Buka dan simpan ke Pustakaku dalam satu klik."
+        : "Curated reading list on MSync. Preview and save to My Library in one click.";
+    const ogImage =
+      !activeList?.isNsfw && activeList?.coverUrl && /^https:\/\//i.test(activeList.coverUrl)
+        ? activeList.coverUrl
+        : defaultOgImage;
+    return {
+      title,
+      description: truncateDescription(activeList?.description || fallbackDesc),
+      canonicalUrl,
+      robots: isPrivateOrNsfw ? "noindex, nofollow" : indexRobots,
+      ogType: "article",
+      ogLocale,
+      ogImage,
+      ogImageAlt: title,
+      jsonLd: null,
+    };
+  }
 
   if (page === "community" && selectedWork) {
     const canonicalUrl = `${SITE_ORIGIN}${routeToPath("community", selectedWork.workId)}`;
@@ -122,7 +173,7 @@ export function buildRouteSeo({
     };
   }
 
-  const canonicalUrl = `${SITE_ORIGIN}${routeToPath(page, null, creatorSlug)}`;
+  const canonicalUrl = `${SITE_ORIGIN}${routeToPath(page, null, creatorSlug, listSlug)}`;
 
   switch (page) {
     case "download":
@@ -243,6 +294,20 @@ export function buildRouteSeo({
           : "Track your personal reading status and chapter progress in MSync.",
         canonicalUrl,
         robots: "noindex, nofollow",
+        ogType: "website",
+        ogLocale,
+        ogImage: defaultOgImage,
+        ogImageAlt: defaultOgAlt,
+        jsonLd: null,
+      };
+    case "lists":
+      return {
+        title: isId ? "List Bacaan Komunitas — MSync" : "Community Reading Lists — MSync",
+        description: isId
+          ? "Jelajahi playlist dan kategori bacaan publik dari komunitas MSync. Buka langsung tanpa perlu pasang source, atau simpan ke Pustakaku dalam 1 klik."
+          : "Explore public reading playlists and shared categories from the MSync community. Preview titles instantly without installing sources, or clone them to your library in one click.",
+        canonicalUrl,
+        robots: indexRobots,
         ogType: "website",
         ogLocale,
         ogImage: defaultOgImage,

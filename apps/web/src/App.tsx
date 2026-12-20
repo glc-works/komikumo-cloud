@@ -29,6 +29,12 @@ import {
   type ReadingStatus,
   type UserLibraryEntry,
 } from "./components/LibraryPage";
+import {
+  ListsPage,
+  type ListVisibility,
+  type MyListsResponse,
+  type UserListSummary,
+} from "./components/ListsPage";
 import { DocsPage } from "./components/DocsPage";
 import { FaqPage } from "./components/FaqPage";
 import { ChangelogsPage } from "./components/ChangelogsPage";
@@ -119,6 +125,8 @@ export function App() {
   const [page, setPage] = useState<PageRoute>(initialRoute.page);
   const [routeWorkId, setRouteWorkId] = useState<string | null>(initialRoute.workId);
   const [creatorSlug, setCreatorSlug] = useState<string | null>(initialRoute.creatorSlug ?? null);
+  const [listSlug, setListSlug] = useState<string | null>(initialRoute.listSlug ?? null);
+  const [activeList, setActiveList] = useState<UserListSummary | null>(null);
   const [docTopic, setDocTopic] = useState<HelpTopicId | null>(null);
   const [lang, setLang] = useState<Lang>(readInitialLang);
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
@@ -171,6 +179,8 @@ export function App() {
   const [introDismissed, setIntroDismissed] = useState<boolean>(readInitialIntroDismissed);
 
   const [libraryEntries, setLibraryEntries] = useState<UserLibraryEntry[]>([]);
+  const [myLists, setMyLists] = useState<MyListsResponse>({ owned: [], following: [] });
+  const [libraryRefreshTick, setLibraryRefreshTick] = useState(0);
   const [libraryLoading, setLibraryLoading] = useState(false);
   const [librarySavingWorkId, setLibrarySavingWorkId] = useState<string | null>(null);
 
@@ -210,6 +220,18 @@ export function App() {
       page,
       lang,
       creatorSlug,
+      listSlug,
+      activeList: activeList
+        ? {
+            slug: activeList.slug,
+            title: activeList.title,
+            description: activeList.description,
+            ownerHandle: activeList.ownerHandle,
+            visibility: activeList.visibility,
+            isNsfw: activeList.isNsfw,
+            coverUrl: activeList.previewCovers[0] ?? null,
+          }
+        : null,
       selectedWork: selected
         ? {
             workId: selected.workId,
@@ -224,7 +246,7 @@ export function App() {
         : null,
     });
     applyDocumentSeo(seo);
-  }, [page, lang, creatorSlug, selected]);
+  }, [page, lang, creatorSlug, listSlug, activeList, selected]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -232,6 +254,7 @@ export function App() {
       setPage(parsed.page);
       setRouteWorkId(parsed.workId);
       setCreatorSlug(parsed.creatorSlug ?? null);
+      setListSlug(parsed.listSlug ?? null);
       setMobileNavOpen(false);
     };
     window.addEventListener("popstate", onPopState);
@@ -249,14 +272,16 @@ export function App() {
     nextPage: PageRoute,
     nextWorkId: string | null = null,
     nextCreatorSlug: string | null = null,
+    nextListSlug: string | null = null,
   ) {
-    const nextPath = routeToPath(nextPage, nextWorkId, nextCreatorSlug);
+    const nextPath = routeToPath(nextPage, nextWorkId, nextCreatorSlug, nextListSlug);
     if (window.location.pathname !== nextPath) {
       window.history.pushState({}, "", nextPath);
     }
     setPage(nextPage);
     setRouteWorkId(nextWorkId);
     setCreatorSlug(nextCreatorSlug);
+    setListSlug(nextListSlug);
     setMobileNavOpen(false);
     if (nextPage !== "community") {
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -912,29 +937,69 @@ export function App() {
   useEffect(() => {
     if (!token || apiOffline) {
       setLibraryEntries([]);
+      setMyLists({ owned: [], following: [] });
       setLibraryLoading(false);
       return;
     }
     const controller = new AbortController();
     setLibraryLoading(true);
-    fetch(`${API_BASE}/v1/me/library`, {
-      headers: authHeaders,
-      signal: controller.signal,
-    })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: { entries: UserLibraryEntry[] } | null) => {
-        if (data && Array.isArray(data.entries)) {
-          setLibraryEntries(data.entries);
-        }
+    Promise.all([
+      fetch(`${API_BASE}/v1/me/library`, {
+        headers: authHeaders,
+        signal: controller.signal,
       })
-      .catch((err: unknown) => {
-        if (err instanceof DOMException && err.name === "AbortError") return;
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetch(`${API_BASE}/v1/me/lists`, {
+        headers: authHeaders,
+        signal: controller.signal,
       })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ])
+      .then(
+        ([libData, listsData]: [
+          { entries?: UserLibraryEntry[] } | null,
+          MyListsResponse | null,
+        ]) => {
+          if (libData && Array.isArray(libData.entries)) {
+            setLibraryEntries(libData.entries);
+          }
+          if (listsData && Array.isArray(listsData.owned)) {
+            setMyLists({
+              owned: listsData.owned,
+              following: Array.isArray(listsData.following) ? listsData.following : [],
+            });
+          }
+        },
+      )
       .finally(() => {
         setLibraryLoading(false);
       });
     return () => controller.abort();
-  }, [token, apiOffline, authHeaders]);
+  }, [token, apiOffline, authHeaders, libraryRefreshTick]);
+
+  async function handleUpdateMyList(
+    listId: string,
+    patch: { visibility?: ListVisibility; isNsfw?: boolean },
+  ) {
+    if (!token || apiOffline) return;
+    try {
+      const res = await fetch(`${API_BASE}/v1/me/lists/${encodeURIComponent(listId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", ...authHeaders },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const updated = (await res.json()) as UserListSummary;
+      setMyLists((prev) => ({
+        ...prev,
+        owned: prev.owned.map((l) => (l.listId === updated.listId ? updated : l)),
+      }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update list");
+    }
+  }
 
   async function handleSaveLibrary(
     workId: string,
@@ -982,6 +1047,7 @@ export function App() {
 
   const navItems = [
     ["community", t.navCommunity],
+    ["lists", t.navLists],
     ["library", t.navLibrary],
     ["creators", t.navCreators],
     ["download", t.navDownload],
@@ -1973,6 +2039,25 @@ export function App() {
           </>
         )}
 
+        {page === "lists" && (
+          <ListsPage
+            lang={lang}
+            apiBase={API_BASE}
+            webReaderUrl={WEB_READER_URL}
+            token={token}
+            canSignIn={isOidcConfigured()}
+            listSlug={listSlug}
+            onSelectListSlug={(slug) => navigate("lists", null, null, slug)}
+            onSelectWork={(w) => {
+              setSelected(w);
+              setChapterFilter("");
+            }}
+            onSignIn={() => void startOidcLogin()}
+            onLoadedList={setActiveList}
+            onClonedToLibrary={() => setLibraryRefreshTick((v) => v + 1)}
+          />
+        )}
+
         {page === "library" && (
           <LibraryPage
             lang={lang}
@@ -1984,6 +2069,7 @@ export function App() {
             loading={libraryLoading}
             savingWorkId={librarySavingWorkId}
             selectedWorkId={selected?.workId ?? null}
+            myLists={myLists}
             onSelectWork={(w) => {
               setSelected(w);
               setChapterFilter("");
@@ -1997,6 +2083,9 @@ export function App() {
             }}
             onSignIn={() => void startOidcLogin()}
             onBrowseCatalog={() => navigate("community", null)}
+            onOpenList={(slug) => navigate("lists", null, null, slug)}
+            onBrowseLists={() => navigate("lists", null, null, null)}
+            onUpdateList={handleUpdateMyList}
             labels={t}
           />
         )}

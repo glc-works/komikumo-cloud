@@ -477,3 +477,156 @@ pub struct RankingsResponse {
     pub format: Option<String>,
     pub rankings: Vec<RankedWorkEntry>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserListSummary {
+    pub list_id: String,
+    pub slug: String,
+    pub owner_handle: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    pub visibility: String,
+    #[serde(default)]
+    pub is_nsfw: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_category_key: Option<String>,
+    #[serde(default)]
+    pub item_count: usize,
+    #[serde(default)]
+    pub follower_count: usize,
+    #[serde(default)]
+    pub preview_covers: Vec<String>,
+    #[serde(default)]
+    pub is_owner: bool,
+    #[serde(default)]
+    pub is_following: bool,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserListItemRecord {
+    pub work: WorkSummary,
+    pub position: i32,
+    #[serde(default)]
+    pub note: String,
+    pub added_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserListDetailResponse {
+    pub list: UserListSummary,
+    pub items: Vec<UserListItemRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicListsResponse {
+    pub lists: Vec<UserListSummary>,
+    pub total: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MyListsResponse {
+    pub owned: Vec<UserListSummary>,
+    pub following: Vec<UserListSummary>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserListItemInput {
+    pub work_id: String,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateUserListRequest {
+    pub title: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub visibility: Option<String>,
+    #[serde(default)]
+    pub is_nsfw: Option<bool>,
+    #[serde(default)]
+    pub source_category_key: Option<String>,
+    #[serde(default)]
+    pub items: Option<Vec<UserListItemInput>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateUserListRequest {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub visibility: Option<String>,
+    #[serde(default)]
+    pub is_nsfw: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaceUserListItemsRequest {
+    pub items: Vec<UserListItemInput>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncCategoryListInput {
+    pub source_category_key: String,
+    pub title: String,
+    #[serde(default)]
+    pub work_ids: Vec<String>,
+    #[serde(default)]
+    pub is_nsfw: Option<bool>,
+    #[serde(default)]
+    pub visibility: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncCategoriesRequest {
+    pub categories: Vec<SyncCategoryListInput>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncCategoriesResponse {
+    pub lists: Vec<UserListSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FollowListResponse {
+    pub list_id: String,
+    pub following: bool,
+    pub follower_count: usize,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloneListRequest {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub add_to_library: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloneListResponse {
+    pub list: UserListSummary,
+    pub added_to_library: usize,
+}

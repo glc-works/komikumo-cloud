@@ -2,6 +2,7 @@ export const I18N = {
   id: {
     brandSub: "Manga, Manhwa & Manhua · Sync",
     navCommunity: "Katalog",
+    navLists: "List",
     navLibrary: "Pustakaku",
     navCreators: "Kreator",
     navDownload: "Unduh",
@@ -103,6 +104,7 @@ export const I18N = {
   en: {
     brandSub: "Manga, Manhwa & Manhua · Sync",
     navCommunity: "Catalog",
+    navLists: "Lists",
     navLibrary: "My Library",
     navCreators: "Creators",
     navDownload: "Download",

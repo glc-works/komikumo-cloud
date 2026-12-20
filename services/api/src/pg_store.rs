@@ -4,21 +4,27 @@ use uuid::Uuid;
 use crate::anilist::AnilistEnrichment;
 use crate::models::{
     CanonicalWorkFingerprint, CatalogCheckItem, CatalogCheckResult, CatalogStatsResponse,
-    ChapterCommentCount, ChapterMetadataInput, CommentRecord, CommentSort, CommentVoteResponse,
-    GenreCount, OfficialLinkRecord, PostCommentRequest, RankedWorkEntry, RateRequest,
-    ReportCommentResponse, ReviewRecord, SourceAvailabilityRecord, SourceAvailabilitySignal,
-    SyncChaptersResponse, TrackerListingRecord, UpdateWorkMetadataRequest,
-    UpsertUserLibraryRequest, UserLibraryEntry, WireExternalIds, WorkAliasRecord,
-    WorkChapterMetadata, WorkMetadataDetailsResponse, WorkResolveRequest, WorkSummary,
+    ChapterCommentCount, ChapterMetadataInput, CloneListRequest, CloneListResponse, CommentRecord,
+    CommentSort, CommentVoteResponse, CreateUserListRequest, FollowListResponse, GenreCount,
+    MyListsResponse, OfficialLinkRecord, PostCommentRequest, PublicListsResponse, RankedWorkEntry,
+    RateRequest, ReportCommentResponse, ReviewRecord, SourceAvailabilityRecord,
+    SourceAvailabilitySignal, SyncCategoryListInput, SyncChaptersResponse, TrackerListingRecord,
+    UpdateUserListRequest, UpdateWorkMetadataRequest, UpsertUserLibraryRequest, UserLibraryEntry,
+    UserListDetailResponse, UserListItemInput, UserListItemRecord, UserListSummary,
+    WireExternalIds, WorkAliasRecord, WorkChapterMetadata, WorkMetadataDetailsResponse,
+    WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::normalize_text;
 use crate::store::{
-    is_format_meta_tag, is_self_hosted_cover_url, merge_tags, normalize_tag_key,
+    is_format_meta_tag, is_self_hosted_cover_url, make_list_slug, merge_tags, normalize_tag_key,
     sanitize_alias_record, sanitize_author, sanitize_chapter_number, sanitize_chapter_title,
-    sanitize_cover_url, sanitize_official_link, sanitize_published_at, sanitize_reading_status,
-    sanitize_release_year, sanitize_source_signal, sanitize_status, sanitize_synopsis,
-    sanitize_tags, sanitize_tracker_listing, should_upgrade_cover, DeleteCommentOutcome,
-    AUTO_HIDE_REPORT_THRESHOLD, MAX_CHAPTER_SYNC_BATCH, MAX_COMMENT_CHARS,
+    sanitize_cover_url, sanitize_list_description, sanitize_list_note, sanitize_list_title,
+    sanitize_list_visibility, sanitize_official_link, sanitize_published_at,
+    sanitize_reading_status, sanitize_release_year, sanitize_source_category_key,
+    sanitize_source_signal, sanitize_status, sanitize_synopsis, sanitize_tags,
+    sanitize_tracker_listing, should_upgrade_cover, DeleteCommentOutcome,
+    AUTO_HIDE_REPORT_THRESHOLD, MAX_CHAPTER_SYNC_BATCH, MAX_COMMENT_CHARS, MAX_LIST_ITEMS,
+    MAX_SYNC_CATEGORIES_BATCH,
 };
 
 const MIGRATION_0001: &str = include_str!("../migrations/0001_initial_catalog_social.sql");
@@ -29,6 +35,7 @@ const MIGRATION_0005: &str = include_str!("../migrations/0005_creator_follows_su
 const MIGRATION_0006: &str = include_str!("../migrations/0006_work_aliases_trackers_sources.sql");
 const MIGRATION_0007: &str = include_str!("../migrations/0007_user_reading_list.sql");
 const MIGRATION_0008: &str = include_str!("../migrations/0008_catalog_seeder_signals.sql");
+const MIGRATION_0009: &str = include_str!("../migrations/0009_user_lists.sql");
 
 #[derive(Clone)]
 pub struct PgCatalogStore {
@@ -46,6 +53,7 @@ impl PgCatalogStore {
         sqlx::raw_sql(MIGRATION_0006).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0007).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0008).execute(&pool).await?;
+        sqlx::raw_sql(MIGRATION_0009).execute(&pool).await?;
         Ok(Self { pool })
     }
 
@@ -2073,6 +2081,849 @@ impl PgCatalogStore {
         Ok(res.rows_affected() > 0)
     }
 
+    async fn fetch_list_summary_by_id(
+        &self,
+        list_id: &str,
+        viewer_sub: Option<&str>,
+    ) -> Result<Option<UserListSummary>, sqlx::Error> {
+        let row = sqlx::query(
+            r#"
+            SELECT
+                l.list_id,
+                l.slug,
+                l.owner_sub,
+                l.owner_handle,
+                l.title,
+                l.description,
+                l.visibility,
+                l.is_nsfw,
+                l.source_category_key,
+                l.created_at_ms,
+                l.updated_at_ms,
+                (SELECT COUNT(*)::bigint FROM user_list_items li WHERE li.list_id = l.list_id) AS item_count,
+                (SELECT COUNT(*)::bigint FROM user_list_follows lf WHERE lf.list_id = l.list_id) AS follower_count,
+                COALESCE(
+                    ARRAY(
+                        SELECT w.cover_url
+                        FROM user_list_items li
+                        INNER JOIN canonical_works w ON w.work_id = li.work_id
+                        WHERE li.list_id = l.list_id
+                          AND w.cover_url IS NOT NULL
+                          AND trim(w.cover_url) <> ''
+                        ORDER BY li.position ASC, li.added_at_ms ASC
+                        LIMIT 4
+                    ),
+                    ARRAY[]::TEXT[]
+                ) AS preview_covers,
+                CASE WHEN $2::TEXT IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM user_list_follows lf WHERE lf.list_id = l.list_id AND lf.user_sub = $2
+                ) THEN TRUE ELSE FALSE END AS is_following
+            FROM user_lists l
+            WHERE l.list_id = $1
+            "#,
+        )
+        .bind(list_id)
+        .bind(viewer_sub)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|r| row_to_list_summary(r, viewer_sub)))
+    }
+
+    async fn fetch_list_items(
+        &self,
+        list_id: &str,
+        viewer_sub: Option<&str>,
+    ) -> Result<Vec<UserListItemRecord>, sqlx::Error> {
+        let rows = sqlx::query(
+            r#"
+            SELECT
+                w.work_id,
+                w.canonical_title,
+                w.author,
+                w.synopsis,
+                w.status,
+                w.release_year,
+                w.cover_url,
+                w.canonical_tags,
+                w.mal_id,
+                w.anilist_id,
+                w.kitsu_id,
+                w.mangadex_id,
+                w.mangaupdates_id,
+                COALESCE(ROUND(AVG(r.stars)::numeric, 1)::float8, 0.0) AS average_rating,
+                COUNT(DISTINCT r.user_sub)::bigint AS rating_count,
+                (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) AS comment_count,
+                MAX(CASE WHEN $2::TEXT IS NOT NULL AND r.user_sub = $2 THEN r.stars ELSE NULL END)::SMALLINT AS user_rating,
+                (SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id) AS chapter_count,
+                (SELECT MAX(wc.chapter_number) FROM work_chapters wc WHERE wc.work_id = w.work_id) AS latest_chapter,
+                li.position AS item_position,
+                li.note AS item_note,
+                li.added_at_ms AS item_added_at_ms
+            FROM user_list_items li
+            INNER JOIN canonical_works w ON w.work_id = li.work_id
+            LEFT JOIN work_ratings r ON r.work_id = w.work_id
+            WHERE li.list_id = $1
+            GROUP BY
+                w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year,
+                w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id,
+                w.mangaupdates_id, li.position, li.note, li.added_at_ms
+            ORDER BY li.position ASC, li.added_at_ms ASC
+            LIMIT 500
+            "#,
+        )
+        .bind(list_id)
+        .bind(viewer_sub)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let position: i32 = row.get("item_position");
+                let note: String = row.get("item_note");
+                let added_at_ms: i64 = row.get("item_added_at_ms");
+                let work = row_to_summary(row);
+                UserListItemRecord {
+                    work,
+                    position,
+                    note,
+                    added_at_ms,
+                }
+            })
+            .collect())
+    }
+
+    pub async fn list_public_lists(
+        &self,
+        query: Option<&str>,
+        sort: &str,
+        include_nsfw: bool,
+        limit: usize,
+        offset: usize,
+        viewer_sub: Option<&str>,
+    ) -> Result<PublicListsResponse, sqlx::Error> {
+        let q_pattern = query
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("%{}%", s.to_ascii_lowercase()));
+
+        let total: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(*)::bigint
+            FROM user_lists l
+            WHERE l.visibility = 'public'
+              AND ($1::BOOL = TRUE OR l.is_nsfw = FALSE)
+              AND (
+                  $2::TEXT IS NULL
+                  OR lower(l.title) LIKE $2
+                  OR lower(l.description) LIKE $2
+                  OR lower(l.owner_handle) LIKE $2
+              )
+            "#,
+        )
+        .bind(include_nsfw)
+        .bind(q_pattern.as_deref())
+        .fetch_one(&self.pool)
+        .await?;
+
+        let order_clause = match sort {
+            "recent" => "l.updated_at_ms DESC, follower_count DESC",
+            _ => "follower_count DESC, item_count DESC, l.updated_at_ms DESC",
+        };
+        let sql = format!(
+            r#"
+            SELECT
+                l.list_id,
+                l.slug,
+                l.owner_sub,
+                l.owner_handle,
+                l.title,
+                l.description,
+                l.visibility,
+                l.is_nsfw,
+                l.source_category_key,
+                l.created_at_ms,
+                l.updated_at_ms,
+                (SELECT COUNT(*)::bigint FROM user_list_items li WHERE li.list_id = l.list_id) AS item_count,
+                (SELECT COUNT(*)::bigint FROM user_list_follows lf WHERE lf.list_id = l.list_id) AS follower_count,
+                COALESCE(
+                    ARRAY(
+                        SELECT w.cover_url
+                        FROM user_list_items li
+                        INNER JOIN canonical_works w ON w.work_id = li.work_id
+                        WHERE li.list_id = l.list_id
+                          AND w.cover_url IS NOT NULL
+                          AND trim(w.cover_url) <> ''
+                        ORDER BY li.position ASC, li.added_at_ms ASC
+                        LIMIT 4
+                    ),
+                    ARRAY[]::TEXT[]
+                ) AS preview_covers,
+                CASE WHEN $3::TEXT IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM user_list_follows lf WHERE lf.list_id = l.list_id AND lf.user_sub = $3
+                ) THEN TRUE ELSE FALSE END AS is_following
+            FROM user_lists l
+            WHERE l.visibility = 'public'
+              AND ($1::BOOL = TRUE OR l.is_nsfw = FALSE)
+              AND (
+                  $2::TEXT IS NULL
+                  OR lower(l.title) LIKE $2
+                  OR lower(l.description) LIKE $2
+                  OR lower(l.owner_handle) LIKE $2
+              )
+            ORDER BY {order_clause}
+            LIMIT $4 OFFSET $5
+            "#
+        );
+
+        let rows = sqlx::query(&sql)
+            .bind(include_nsfw)
+            .bind(q_pattern.as_deref())
+            .bind(viewer_sub)
+            .bind(limit.clamp(1, 100) as i64)
+            .bind(offset as i64)
+            .fetch_all(&self.pool)
+            .await?;
+
+        Ok(PublicListsResponse {
+            lists: rows
+                .into_iter()
+                .map(|r| row_to_list_summary(r, viewer_sub))
+                .collect(),
+            total: total.max(0) as usize,
+        })
+    }
+
+    pub async fn get_user_list(
+        &self,
+        id_or_slug: &str,
+        viewer_sub: Option<&str>,
+    ) -> Result<Option<UserListDetailResponse>, sqlx::Error> {
+        let meta: Option<(String, String, String)> = sqlx::query_as(
+            "SELECT list_id, owner_sub, visibility FROM user_lists WHERE list_id = $1 OR slug = $1 LIMIT 1",
+        )
+        .bind(id_or_slug)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        let Some((list_id, owner_sub, visibility)) = meta else {
+            return Ok(None);
+        };
+        if visibility == "private" && viewer_sub != Some(owner_sub.as_str()) {
+            return Ok(None);
+        }
+
+        let Some(summary) = self.fetch_list_summary_by_id(&list_id, viewer_sub).await? else {
+            return Ok(None);
+        };
+        let items = self.fetch_list_items(&list_id, viewer_sub).await?;
+        Ok(Some(UserListDetailResponse {
+            list: summary,
+            items,
+        }))
+    }
+
+    pub async fn list_my_lists(&self, user_sub: &str) -> Result<MyListsResponse, sqlx::Error> {
+        let owned_rows = sqlx::query(
+            r#"
+            SELECT
+                l.list_id,
+                l.slug,
+                l.owner_sub,
+                l.owner_handle,
+                l.title,
+                l.description,
+                l.visibility,
+                l.is_nsfw,
+                l.source_category_key,
+                l.created_at_ms,
+                l.updated_at_ms,
+                (SELECT COUNT(*)::bigint FROM user_list_items li WHERE li.list_id = l.list_id) AS item_count,
+                (SELECT COUNT(*)::bigint FROM user_list_follows lf WHERE lf.list_id = l.list_id) AS follower_count,
+                COALESCE(
+                    ARRAY(
+                        SELECT w.cover_url
+                        FROM user_list_items li
+                        INNER JOIN canonical_works w ON w.work_id = li.work_id
+                        WHERE li.list_id = l.list_id
+                          AND w.cover_url IS NOT NULL
+                          AND trim(w.cover_url) <> ''
+                        ORDER BY li.position ASC, li.added_at_ms ASC
+                        LIMIT 4
+                    ),
+                    ARRAY[]::TEXT[]
+                ) AS preview_covers,
+                FALSE AS is_following
+            FROM user_lists l
+            WHERE l.owner_sub = $1
+            ORDER BY l.updated_at_ms DESC
+            LIMIT 200
+            "#,
+        )
+        .bind(user_sub)
+        .fetch_all(&self.pool)
+        .await?;
+
+        let following_rows = sqlx::query(
+            r#"
+            SELECT
+                l.list_id,
+                l.slug,
+                l.owner_sub,
+                l.owner_handle,
+                l.title,
+                l.description,
+                l.visibility,
+                l.is_nsfw,
+                l.source_category_key,
+                l.created_at_ms,
+                l.updated_at_ms,
+                (SELECT COUNT(*)::bigint FROM user_list_items li WHERE li.list_id = l.list_id) AS item_count,
+                (SELECT COUNT(*)::bigint FROM user_list_follows lf WHERE lf.list_id = l.list_id) AS follower_count,
+                COALESCE(
+                    ARRAY(
+                        SELECT w.cover_url
+                        FROM user_list_items li
+                        INNER JOIN canonical_works w ON w.work_id = li.work_id
+                        WHERE li.list_id = l.list_id
+                          AND w.cover_url IS NOT NULL
+                          AND trim(w.cover_url) <> ''
+                        ORDER BY li.position ASC, li.added_at_ms ASC
+                        LIMIT 4
+                    ),
+                    ARRAY[]::TEXT[]
+                ) AS preview_covers,
+                TRUE AS is_following
+            FROM user_list_follows lf
+            INNER JOIN user_lists l ON l.list_id = lf.list_id
+            WHERE lf.user_sub = $1
+              AND l.owner_sub <> $1
+              AND l.visibility <> 'private'
+            ORDER BY l.updated_at_ms DESC
+            LIMIT 200
+            "#,
+        )
+        .bind(user_sub)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(MyListsResponse {
+            owned: owned_rows
+                .into_iter()
+                .map(|r| row_to_list_summary(r, Some(user_sub)))
+                .collect(),
+            following: following_rows
+                .into_iter()
+                .map(|r| row_to_list_summary(r, Some(user_sub)))
+                .collect(),
+        })
+    }
+
+    pub async fn create_user_list(
+        &self,
+        owner_sub: &str,
+        owner_handle: &str,
+        req: CreateUserListRequest,
+    ) -> Result<Option<UserListSummary>, sqlx::Error> {
+        let Some(title) = sanitize_list_title(&req.title) else {
+            return Ok(None);
+        };
+        let description = sanitize_list_description(req.description.as_deref());
+        let visibility = sanitize_list_visibility(req.visibility.as_deref())
+            .unwrap_or_else(|| "private".to_string());
+        let is_nsfw = req.is_nsfw.unwrap_or(false);
+        let source_category_key = sanitize_source_category_key(req.source_category_key.as_deref());
+        let now = now_ms();
+        let list_id = format!("lst_{}", Uuid::new_v4().simple());
+        let slug = make_list_slug(&title);
+
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            r#"
+            INSERT INTO user_lists (
+                list_id, slug, owner_sub, owner_handle, title, description,
+                visibility, is_nsfw, source_category_key, created_at_ms, updated_at_ms
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            "#,
+        )
+        .bind(&list_id)
+        .bind(&slug)
+        .bind(owner_sub)
+        .bind(owner_handle)
+        .bind(&title)
+        .bind(&description)
+        .bind(&visibility)
+        .bind(is_nsfw)
+        .bind(source_category_key.as_deref())
+        .bind(now)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+
+        if let Some(items) = req.items {
+            let mut seen = std::collections::HashSet::new();
+            for (idx, item) in items.into_iter().take(MAX_LIST_ITEMS).enumerate() {
+                if !seen.insert(item.work_id.clone()) {
+                    continue;
+                }
+                let note = sanitize_list_note(item.note.as_deref());
+                sqlx::query(
+                    r#"
+                    INSERT INTO user_list_items (list_id, work_id, position, note, added_at_ms)
+                    SELECT $1, w.work_id, $3, $4, $5
+                    FROM canonical_works w
+                    WHERE w.work_id = $2
+                    ON CONFLICT (list_id, work_id) DO NOTHING
+                    "#,
+                )
+                .bind(&list_id)
+                .bind(&item.work_id)
+                .bind(idx as i32)
+                .bind(&note)
+                .bind(now)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+        tx.commit().await?;
+
+        self.fetch_list_summary_by_id(&list_id, Some(owner_sub))
+            .await
+    }
+
+    pub async fn update_user_list(
+        &self,
+        owner_sub: &str,
+        list_id: &str,
+        req: UpdateUserListRequest,
+    ) -> Result<Option<UserListSummary>, sqlx::Error> {
+        let existing: Option<(String, String, String, bool)> = sqlx::query_as(
+            "SELECT title, description, visibility, is_nsfw FROM user_lists WHERE list_id = $1 AND owner_sub = $2",
+        )
+        .bind(list_id)
+        .bind(owner_sub)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        let Some((cur_title, cur_desc, cur_vis, cur_nsfw)) = existing else {
+            return Ok(None);
+        };
+        let title = req
+            .title
+            .as_deref()
+            .and_then(sanitize_list_title)
+            .unwrap_or(cur_title);
+        let description = req
+            .description
+            .as_deref()
+            .map(|d| sanitize_list_description(Some(d)))
+            .unwrap_or(cur_desc);
+        let visibility = sanitize_list_visibility(req.visibility.as_deref()).unwrap_or(cur_vis);
+        let is_nsfw = req.is_nsfw.unwrap_or(cur_nsfw);
+        let now = now_ms();
+
+        sqlx::query(
+            r#"
+            UPDATE user_lists
+            SET title = $3, description = $4, visibility = $5, is_nsfw = $6, updated_at_ms = $7
+            WHERE list_id = $1 AND owner_sub = $2
+            "#,
+        )
+        .bind(list_id)
+        .bind(owner_sub)
+        .bind(&title)
+        .bind(&description)
+        .bind(&visibility)
+        .bind(is_nsfw)
+        .bind(now)
+        .execute(&self.pool)
+        .await?;
+
+        self.fetch_list_summary_by_id(list_id, Some(owner_sub))
+            .await
+    }
+
+    pub async fn delete_user_list(
+        &self,
+        owner_sub: &str,
+        list_id: &str,
+    ) -> Result<bool, sqlx::Error> {
+        let res = sqlx::query("DELETE FROM user_lists WHERE list_id = $1 AND owner_sub = $2")
+            .bind(list_id)
+            .bind(owner_sub)
+            .execute(&self.pool)
+            .await?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    pub async fn replace_user_list_items(
+        &self,
+        owner_sub: &str,
+        list_id: &str,
+        items: Vec<UserListItemInput>,
+    ) -> Result<Option<UserListDetailResponse>, sqlx::Error> {
+        let exists: Option<String> = sqlx::query_scalar(
+            "SELECT list_id FROM user_lists WHERE list_id = $1 AND owner_sub = $2",
+        )
+        .bind(list_id)
+        .bind(owner_sub)
+        .fetch_optional(&self.pool)
+        .await?;
+        if exists.is_none() {
+            return Ok(None);
+        }
+
+        let now = now_ms();
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("DELETE FROM user_list_items WHERE list_id = $1")
+            .bind(list_id)
+            .execute(&mut *tx)
+            .await?;
+
+        let mut seen = std::collections::HashSet::new();
+        for (idx, item) in items.into_iter().take(MAX_LIST_ITEMS).enumerate() {
+            if !seen.insert(item.work_id.clone()) {
+                continue;
+            }
+            let note = sanitize_list_note(item.note.as_deref());
+            sqlx::query(
+                r#"
+                INSERT INTO user_list_items (list_id, work_id, position, note, added_at_ms)
+                SELECT $1, w.work_id, $3, $4, $5
+                FROM canonical_works w
+                WHERE w.work_id = $2
+                ON CONFLICT (list_id, work_id) DO NOTHING
+                "#,
+            )
+            .bind(list_id)
+            .bind(&item.work_id)
+            .bind(idx as i32)
+            .bind(&note)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        sqlx::query("UPDATE user_lists SET updated_at_ms = $2 WHERE list_id = $1")
+            .bind(list_id)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+
+        let Some(summary) = self
+            .fetch_list_summary_by_id(list_id, Some(owner_sub))
+            .await?
+        else {
+            return Ok(None);
+        };
+        let records = self.fetch_list_items(list_id, Some(owner_sub)).await?;
+        Ok(Some(UserListDetailResponse {
+            list: summary,
+            items: records,
+        }))
+    }
+
+    pub async fn sync_category_lists(
+        &self,
+        owner_sub: &str,
+        owner_handle: &str,
+        categories: Vec<SyncCategoryListInput>,
+    ) -> Result<Vec<UserListSummary>, sqlx::Error> {
+        let now = now_ms();
+        let mut synced_ids = Vec::new();
+        let mut tx = self.pool.begin().await?;
+
+        for cat in categories.into_iter().take(MAX_SYNC_CATEGORIES_BATCH) {
+            let Some(cat_key) = sanitize_source_category_key(Some(&cat.source_category_key)) else {
+                continue;
+            };
+            let Some(title) = sanitize_list_title(&cat.title) else {
+                continue;
+            };
+
+            let existing: Option<(String, String, String, bool)> = sqlx::query_as(
+                "SELECT list_id, description, visibility, is_nsfw FROM user_lists WHERE owner_sub = $1 AND source_category_key = $2",
+            )
+            .bind(owner_sub)
+            .bind(&cat_key)
+            .fetch_optional(&mut *tx)
+            .await?;
+
+            let list_id = if let Some((existing_id, cur_desc, cur_vis, cur_nsfw)) = existing {
+                let next_desc = cat
+                    .description
+                    .as_deref()
+                    .map(|d| sanitize_list_description(Some(d)))
+                    .unwrap_or(cur_desc);
+                let next_vis =
+                    sanitize_list_visibility(cat.visibility.as_deref()).unwrap_or(cur_vis);
+                let next_nsfw = cat.is_nsfw.unwrap_or(cur_nsfw);
+                sqlx::query(
+                    r#"
+                    UPDATE user_lists
+                    SET owner_handle = $2, title = $3, description = $4, visibility = $5, is_nsfw = $6, updated_at_ms = $7
+                    WHERE list_id = $1
+                    "#,
+                )
+                .bind(&existing_id)
+                .bind(owner_handle)
+                .bind(&title)
+                .bind(&next_desc)
+                .bind(&next_vis)
+                .bind(next_nsfw)
+                .bind(now)
+                .execute(&mut *tx)
+                .await?;
+                existing_id
+            } else {
+                let new_id = format!("lst_{}", Uuid::new_v4().simple());
+                let slug = make_list_slug(&title);
+                let desc = sanitize_list_description(cat.description.as_deref());
+                let vis = sanitize_list_visibility(cat.visibility.as_deref())
+                    .unwrap_or_else(|| "private".to_string());
+                let is_nsfw = cat.is_nsfw.unwrap_or(false);
+                sqlx::query(
+                    r#"
+                    INSERT INTO user_lists (
+                        list_id, slug, owner_sub, owner_handle, title, description,
+                        visibility, is_nsfw, source_category_key, created_at_ms, updated_at_ms
+                    )
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                    "#,
+                )
+                .bind(&new_id)
+                .bind(&slug)
+                .bind(owner_sub)
+                .bind(owner_handle)
+                .bind(&title)
+                .bind(&desc)
+                .bind(&vis)
+                .bind(is_nsfw)
+                .bind(&cat_key)
+                .bind(now)
+                .bind(now)
+                .execute(&mut *tx)
+                .await?;
+                new_id
+            };
+
+            // Preserve existing per-item notes and added_at_ms for works that stay in the category.
+            let prev_rows: Vec<(String, String, i64)> = sqlx::query_as(
+                "SELECT work_id, note, added_at_ms FROM user_list_items WHERE list_id = $1",
+            )
+            .bind(&list_id)
+            .fetch_all(&mut *tx)
+            .await?;
+            let prev_map: std::collections::HashMap<String, (String, i64)> = prev_rows
+                .into_iter()
+                .map(|(wid, note, added)| (wid, (note, added)))
+                .collect();
+
+            sqlx::query("DELETE FROM user_list_items WHERE list_id = $1")
+                .bind(&list_id)
+                .execute(&mut *tx)
+                .await?;
+
+            let mut seen = std::collections::HashSet::new();
+            for (idx, wid) in cat.work_ids.into_iter().take(MAX_LIST_ITEMS).enumerate() {
+                if !seen.insert(wid.clone()) {
+                    continue;
+                }
+                let (note, added) = prev_map
+                    .get(&wid)
+                    .cloned()
+                    .unwrap_or_else(|| (String::new(), now));
+                sqlx::query(
+                    r#"
+                    INSERT INTO user_list_items (list_id, work_id, position, note, added_at_ms)
+                    SELECT $1, w.work_id, $3, $4, $5
+                    FROM canonical_works w
+                    WHERE w.work_id = $2
+                    ON CONFLICT (list_id, work_id) DO NOTHING
+                    "#,
+                )
+                .bind(&list_id)
+                .bind(&wid)
+                .bind(idx as i32)
+                .bind(&note)
+                .bind(added)
+                .execute(&mut *tx)
+                .await?;
+            }
+
+            synced_ids.push(list_id);
+        }
+
+        tx.commit().await?;
+
+        let mut out = Vec::with_capacity(synced_ids.len());
+        for list_id in synced_ids {
+            if let Some(summary) = self
+                .fetch_list_summary_by_id(&list_id, Some(owner_sub))
+                .await?
+            {
+                out.push(summary);
+            }
+        }
+        Ok(out)
+    }
+
+    pub async fn toggle_follow_list(
+        &self,
+        id_or_slug: &str,
+        user_sub: &str,
+    ) -> Result<Option<FollowListResponse>, sqlx::Error> {
+        let meta: Option<(String, String, String)> = sqlx::query_as(
+            "SELECT list_id, owner_sub, visibility FROM user_lists WHERE list_id = $1 OR slug = $1 LIMIT 1",
+        )
+        .bind(id_or_slug)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        let Some((list_id, owner_sub, visibility)) = meta else {
+            return Ok(None);
+        };
+        if visibility == "private" && owner_sub != user_sub {
+            return Ok(None);
+        }
+
+        let deleted =
+            sqlx::query("DELETE FROM user_list_follows WHERE list_id = $1 AND user_sub = $2")
+                .bind(&list_id)
+                .bind(user_sub)
+                .execute(&self.pool)
+                .await?;
+
+        let following = if deleted.rows_affected() > 0 {
+            false
+        } else {
+            sqlx::query(
+                "INSERT INTO user_list_follows (list_id, user_sub, created_at_ms) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+            )
+            .bind(&list_id)
+            .bind(user_sub)
+            .bind(now_ms())
+            .execute(&self.pool)
+            .await?;
+            true
+        };
+
+        let follower_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*)::bigint FROM user_list_follows WHERE list_id = $1")
+                .bind(&list_id)
+                .fetch_one(&self.pool)
+                .await?;
+
+        Ok(Some(FollowListResponse {
+            list_id,
+            following,
+            follower_count: follower_count.max(0) as usize,
+        }))
+    }
+
+    pub async fn clone_list(
+        &self,
+        id_or_slug: &str,
+        user_sub: &str,
+        user_handle: &str,
+        req: CloneListRequest,
+    ) -> Result<Option<CloneListResponse>, sqlx::Error> {
+        let meta: Option<(String, String, String, String, String, bool)> = sqlx::query_as(
+            "SELECT list_id, owner_sub, visibility, title, description, is_nsfw FROM user_lists WHERE list_id = $1 OR slug = $1 LIMIT 1",
+        )
+        .bind(id_or_slug)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        let Some((src_id, owner_sub, visibility, src_title, src_desc, src_nsfw)) = meta else {
+            return Ok(None);
+        };
+        if visibility == "private" && owner_sub != user_sub {
+            return Ok(None);
+        }
+
+        let title = req
+            .title
+            .as_deref()
+            .and_then(sanitize_list_title)
+            .unwrap_or(src_title);
+        let now = now_ms();
+        let new_id = format!("lst_{}", Uuid::new_v4().simple());
+        let slug = make_list_slug(&title);
+
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            r#"
+            INSERT INTO user_lists (
+                list_id, slug, owner_sub, owner_handle, title, description,
+                visibility, is_nsfw, source_category_key, created_at_ms, updated_at_ms
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, 'private', $7, NULL, $8, $9)
+            "#,
+        )
+        .bind(&new_id)
+        .bind(&slug)
+        .bind(user_sub)
+        .bind(user_handle)
+        .bind(&title)
+        .bind(&src_desc)
+        .bind(src_nsfw)
+        .bind(now)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            r#"
+            INSERT INTO user_list_items (list_id, work_id, position, note, added_at_ms)
+            SELECT $1, li.work_id, li.position, li.note, $3
+            FROM user_list_items li
+            WHERE li.list_id = $2
+            ON CONFLICT (list_id, work_id) DO NOTHING
+            "#,
+        )
+        .bind(&new_id)
+        .bind(&src_id)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+
+        let added_to_library = if req.add_to_library.unwrap_or(true) {
+            let res = sqlx::query(
+                r#"
+                INSERT INTO user_reading_list (user_sub, work_id, status, progress_chapter, is_favorite, updated_at_ms)
+                SELECT $1, li.work_id, 'plan_to_read', NULL, FALSE, $3
+                FROM user_list_items li
+                WHERE li.list_id = $2
+                ON CONFLICT (user_sub, work_id) DO NOTHING
+                "#,
+            )
+            .bind(user_sub)
+            .bind(&src_id)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+            res.rows_affected() as usize
+        } else {
+            0
+        };
+
+        tx.commit().await?;
+
+        let Some(summary) = self
+            .fetch_list_summary_by_id(&new_id, Some(user_sub))
+            .await?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(CloneListResponse {
+            list: summary,
+            added_to_library,
+        }))
+    }
+
     pub async fn list_genres(
         &self,
         parent: Option<&str>,
@@ -2350,6 +3201,29 @@ fn row_to_summary(row: sqlx::postgres::PgRow) -> WorkSummary {
         external_ids: if ext.is_empty() { None } else { Some(ext) },
         chapter_count: chapter_count.max(0) as usize,
         latest_chapter: row.get("latest_chapter"),
+    }
+}
+
+fn row_to_list_summary(row: sqlx::postgres::PgRow, viewer_sub: Option<&str>) -> UserListSummary {
+    let owner_sub: String = row.get("owner_sub");
+    let item_count: i64 = row.get("item_count");
+    let follower_count: i64 = row.get("follower_count");
+    UserListSummary {
+        list_id: row.get("list_id"),
+        slug: row.get("slug"),
+        owner_handle: row.get("owner_handle"),
+        title: row.get("title"),
+        description: row.get("description"),
+        visibility: row.get("visibility"),
+        is_nsfw: row.get("is_nsfw"),
+        source_category_key: row.get("source_category_key"),
+        item_count: item_count.max(0) as usize,
+        follower_count: follower_count.max(0) as usize,
+        preview_covers: row.get("preview_covers"),
+        is_owner: viewer_sub.is_some_and(|s| s == owner_sub),
+        is_following: row.get("is_following"),
+        created_at_ms: row.get("created_at_ms"),
+        updated_at_ms: row.get("updated_at_ms"),
     }
 }
 

@@ -7,7 +7,7 @@ use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{header, HeaderMap, StatusCode},
     response::IntoResponse,
-    routing::{delete, get, post, put},
+    routing::{delete, get, patch, post, put},
     Json, Router,
 };
 use serde::Deserialize;
@@ -25,12 +25,13 @@ use crate::creators::{
 use crate::media::{detect_image_mime, MediaError, MediaStore, MAX_MEDIA_BYTES};
 use crate::models::{
     BatchContributeRequest, BatchContributeResponse, CanonicalWorkFingerprint, CatalogCheckRequest,
-    CatalogCheckResponse, ChapterCountsResponse, ChapterMetadataInput, CommentRecord, CommentSort,
-    CommentVoteResponse, CommentsResponse, EnrichWorkResponse, GenreListResponse,
-    PostCommentRequest, RankingsResponse, RateRequest, ReportCommentRequest, ReportCommentResponse,
-    ReviewsResponse, SyncChaptersRequest, SyncChaptersResponse, UpdateWorkMetadataRequest,
-    UpsertUserLibraryRequest, UserLibraryResponse, WorkChaptersResponse, WorkListResponse,
-    WorkResolveRequest, WorkSummary,
+    CatalogCheckResponse, ChapterCountsResponse, ChapterMetadataInput, CloneListRequest,
+    CommentRecord, CommentSort, CommentVoteResponse, CommentsResponse, CreateUserListRequest,
+    EnrichWorkResponse, GenreListResponse, PostCommentRequest, RankingsResponse, RateRequest,
+    ReplaceUserListItemsRequest, ReportCommentRequest, ReportCommentResponse, ReviewsResponse,
+    SyncCategoriesRequest, SyncCategoriesResponse, SyncChaptersRequest, SyncChaptersResponse,
+    UpdateUserListRequest, UpdateWorkMetadataRequest, UpsertUserLibraryRequest,
+    UserLibraryResponse, WorkChaptersResponse, WorkListResponse, WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::normalize_text;
 use crate::store::{is_self_hosted_cover_url, CatalogBackend, DeleteCommentOutcome};
@@ -320,6 +321,17 @@ pub fn build_router(state: AppState) -> Router {
             "/v1/me/library/{work_id}",
             put(upsert_my_library).delete(delete_my_library),
         )
+        .route("/v1/lists", get(list_public_lists))
+        .route("/v1/lists/{id_or_slug}", get(get_user_list))
+        .route("/v1/lists/{id_or_slug}/follow", post(toggle_follow_list))
+        .route("/v1/lists/{id_or_slug}/clone", post(clone_user_list))
+        .route("/v1/me/lists", get(list_my_lists).post(create_my_list))
+        .route("/v1/me/lists/sync-categories", post(sync_my_category_lists))
+        .route(
+            "/v1/me/lists/{list_id}",
+            patch(update_my_list).delete(delete_my_list),
+        )
+        .route("/v1/me/lists/{list_id}/items", put(replace_my_list_items))
         .merge(media_upload_route)
         .merge(batch_contribute_route)
         .layer(TraceLayer::new_for_http())
@@ -483,6 +495,290 @@ async fn delete_my_library(
     } else {
         Err(StatusCode::NOT_FOUND)
     }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListPublicListsQuery {
+    q: Option<String>,
+    sort: Option<String>,
+    include_nsfw: Option<bool>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+}
+
+async fn list_public_lists(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<ListPublicListsQuery>,
+) -> Result<axum::response::Response, StatusCode> {
+    let actor = state.auth.authenticate(&headers).await;
+    let viewer_sub = actor.as_ref().map(|a| a.sub.as_str());
+    if !check_read_rate(&state, &headers, viewer_sub) {
+        return Ok(rate_limited_response());
+    }
+    let query_text =
+        q.q.as_deref()
+            .map(|s| {
+                s.trim()
+                    .chars()
+                    .take(MAX_SEARCH_QUERY_CHARS)
+                    .collect::<String>()
+            })
+            .filter(|s| !s.is_empty());
+    let sort = match q.sort.as_deref() {
+        Some("recent") => "recent",
+        _ => "popular",
+    };
+    let include_nsfw = q.include_nsfw.unwrap_or(false);
+    let limit = q.limit.unwrap_or(24).clamp(1, 60);
+    let offset = q.offset.unwrap_or(0).min(2000);
+
+    let res = state
+        .store
+        .list_public_lists(
+            query_text.as_deref(),
+            sort,
+            include_nsfw,
+            limit,
+            offset,
+            viewer_sub,
+        )
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "list_public_lists failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+    let cache_ctrl = if viewer_sub.is_some() {
+        "private, no-store"
+    } else {
+        "public, max-age=30, stale-while-revalidate=60"
+    };
+    Ok(([(header::CACHE_CONTROL, cache_ctrl)], Json(res)).into_response())
+}
+
+async fn get_user_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id_or_slug): Path<String>,
+) -> Result<axum::response::Response, StatusCode> {
+    let actor = state.auth.authenticate(&headers).await;
+    let viewer_sub = actor.as_ref().map(|a| a.sub.as_str());
+    if !check_read_rate(&state, &headers, viewer_sub) {
+        return Ok(rate_limited_response());
+    }
+    let detail = state
+        .store
+        .get_user_list(&id_or_slug, viewer_sub)
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "get_user_list failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let cache_ctrl = if detail.list.visibility == "public" && viewer_sub.is_none() {
+        "public, max-age=30, stale-while-revalidate=60"
+    } else {
+        "private, no-store"
+    };
+    Ok(([(header::CACHE_CONTROL, cache_ctrl)], Json(detail)).into_response())
+}
+
+async fn list_my_lists(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<axum::response::Response, StatusCode> {
+    let actor = state
+        .auth
+        .authenticate(&headers)
+        .await
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !check_read_rate(&state, &headers, Some(&actor.sub)) {
+        return Ok(rate_limited_response());
+    }
+    let res = state.store.list_my_lists(&actor.sub).await.map_err(|err| {
+        tracing::error!(error = %err, "list_my_lists failed");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
+    Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(res)).into_response())
+}
+
+async fn create_my_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<CreateUserListRequest>,
+) -> Result<axum::response::Response, StatusCode> {
+    let actor = state
+        .auth
+        .authenticate(&headers)
+        .await
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let created = state
+        .store
+        .create_user_list(&actor.sub, &actor.handle, req)
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "create_my_list failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?
+        .ok_or(StatusCode::BAD_REQUEST)?;
+    Ok((
+        StatusCode::CREATED,
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(created),
+    )
+        .into_response())
+}
+
+async fn update_my_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(list_id): Path<String>,
+    Json(req): Json<UpdateUserListRequest>,
+) -> Result<axum::response::Response, StatusCode> {
+    let actor = state
+        .auth
+        .authenticate(&headers)
+        .await
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let updated = state
+        .store
+        .update_user_list(&actor.sub, &list_id, req)
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "update_my_list failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(updated),
+    )
+        .into_response())
+}
+
+async fn delete_my_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(list_id): Path<String>,
+) -> Result<StatusCode, StatusCode> {
+    let actor = state
+        .auth
+        .authenticate(&headers)
+        .await
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let deleted = state
+        .store
+        .delete_user_list(&actor.sub, &list_id)
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "delete_my_list failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+    if deleted {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(StatusCode::NOT_FOUND)
+    }
+}
+
+async fn replace_my_list_items(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(list_id): Path<String>,
+    Json(req): Json<ReplaceUserListItemsRequest>,
+) -> Result<axum::response::Response, StatusCode> {
+    let actor = state
+        .auth
+        .authenticate(&headers)
+        .await
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let detail = state
+        .store
+        .replace_user_list_items(&actor.sub, &list_id, req.items)
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "replace_my_list_items failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(detail)).into_response())
+}
+
+async fn sync_my_category_lists(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<SyncCategoriesRequest>,
+) -> Result<axum::response::Response, StatusCode> {
+    let actor = state
+        .auth
+        .authenticate(&headers)
+        .await
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let lists = state
+        .store
+        .sync_category_lists(&actor.sub, &actor.handle, req.categories)
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "sync_my_category_lists failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(SyncCategoriesResponse { lists }),
+    )
+        .into_response())
+}
+
+async fn toggle_follow_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id_or_slug): Path<String>,
+) -> Result<axum::response::Response, StatusCode> {
+    let actor = state
+        .auth
+        .authenticate(&headers)
+        .await
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let res = state
+        .store
+        .toggle_follow_list(&id_or_slug, &actor.sub)
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "toggle_follow_list failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(res)).into_response())
+}
+
+async fn clone_user_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id_or_slug): Path<String>,
+    body: Option<Json<CloneListRequest>>,
+) -> Result<axum::response::Response, StatusCode> {
+    let actor = state
+        .auth
+        .authenticate(&headers)
+        .await
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let req = body.map(|b| b.0).unwrap_or_default();
+    let res = state
+        .store
+        .clone_list(&id_or_slug, &actor.sub, &actor.handle, req)
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "clone_user_list failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    Ok((
+        StatusCode::CREATED,
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(res),
+    )
+        .into_response())
 }
 
 async fn health(State(state): State<AppState>) -> Json<serde_json::Value> {
@@ -3927,7 +4223,7 @@ mod tests {
             .expect("connect test postgres");
         let pool = pg.pool();
         sqlx::query(
-            "TRUNCATE TABLE user_reading_list, work_source_availability, work_official_links, work_tracker_listings, work_chapters, comment_reports, comment_votes, work_comments, work_ratings, work_aliases, canonical_works, creator_reports, creator_follows, creator_chapters, creator_series, creator_media, catalog_seed_state RESTART IDENTITY CASCADE",
+            "TRUNCATE TABLE user_list_follows, user_list_items, user_lists, user_reading_list, work_source_availability, work_official_links, work_tracker_listings, work_chapters, comment_reports, comment_votes, work_comments, work_ratings, work_aliases, canonical_works, creator_reports, creator_follows, creator_chapters, creator_series, creator_media, catalog_seed_state RESTART IDENTITY CASCADE",
         )
         .execute(&pool)
         .await
@@ -4343,5 +4639,274 @@ mod tests {
             serde_json::from_slice(&batch_res.into_body().collect().await.unwrap().to_bytes())
                 .unwrap();
         assert_eq!(batch.processed, 1);
+    }
+
+    #[tokio::test]
+    async fn pg_api_user_lists_share_sync_follow_clone() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let (bluelock, slamdunk, solo) = seed_pg_catalog_fixtures(&store).await;
+
+        // 1. Sync categories from phone (standard private + optional NSFW vault list)
+        let sync_body = serde_json::json!({
+            "categories": [
+                {
+                    "sourceCategoryKey": "default:sports-top",
+                    "title": "Sports Terbaik",
+                    "workIds": [bluelock, slamdunk]
+                },
+                {
+                    "sourceCategoryKey": "vault:late-night",
+                    "title": "Koleksi 18+ Pilihan",
+                    "workIds": [solo],
+                    "isNsfw": true,
+                    "visibility": "public"
+                }
+            ]
+        });
+        let sync_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/me/lists/sync-categories")
+                    .header("authorization", "Bearer dev:alice")
+                    .header("content-type", "application/json")
+                    .body(Body::from(sync_body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sync_res.status(), StatusCode::OK);
+        let synced: SyncCategoriesResponse =
+            serde_json::from_slice(&sync_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(synced.lists.len(), 2);
+        let sports = &synced.lists[0];
+        let nsfw_list = &synced.lists[1];
+        assert_eq!(sports.visibility, "private");
+        assert_eq!(sports.item_count, 2);
+        assert_eq!(sports.preview_covers.len(), 2);
+        assert!(nsfw_list.is_nsfw);
+        assert_eq!(nsfw_list.visibility, "public");
+
+        // 2. Private list is invisible to another user (404), visible to owner (200)
+        let denied_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/v1/lists/{}", sports.slug))
+                    .header("authorization", "Bearer dev:bob-reader")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(denied_res.status(), StatusCode::NOT_FOUND);
+
+        let owner_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/v1/lists/{}", sports.slug))
+                    .header("authorization", "Bearer dev:alice")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(owner_res.status(), StatusCode::OK);
+
+        // 3. Public explore hides NSFW by default, shows it when includeNsfw=true
+        let pub_safe_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/lists")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(pub_safe_res.status(), StatusCode::OK);
+        let pub_safe: crate::models::PublicListsResponse =
+            serde_json::from_slice(&pub_safe_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(pub_safe.total, 0);
+
+        let pub_nsfw_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/lists?includeNsfw=true")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(pub_nsfw_res.status(), StatusCode::OK);
+        let pub_nsfw: crate::models::PublicListsResponse =
+            serde_json::from_slice(&pub_nsfw_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(pub_nsfw.total, 1);
+        assert_eq!(pub_nsfw.lists[0].list_id, nsfw_list.list_id);
+
+        // 4. Alice flips Sports list to public + adds description; subsequent category sync preserves both
+        let patch_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PATCH")
+                    .uri(format!("/v1/me/lists/{}", sports.list_id))
+                    .header("authorization", "Bearer dev:alice")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"visibility":"public","description":"Wajib baca penggemar olahraga"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(patch_res.status(), StatusCode::OK);
+
+        let resync_body = serde_json::json!({
+            "categories": [
+                {
+                    "sourceCategoryKey": "default:sports-top",
+                    "title": "Sports Terbaik 2026",
+                    "workIds": [bluelock, slamdunk, solo]
+                }
+            ]
+        });
+        let resync_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/me/lists/sync-categories")
+                    .header("authorization", "Bearer dev:alice")
+                    .header("content-type", "application/json")
+                    .body(Body::from(resync_body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resync_res.status(), StatusCode::OK);
+        let resynced: SyncCategoriesResponse =
+            serde_json::from_slice(&resync_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(resynced.lists[0].visibility, "public");
+        assert_eq!(
+            resynced.lists[0].description,
+            "Wajib baca penggemar olahraga"
+        );
+        assert_eq!(resynced.lists[0].title, "Sports Terbaik 2026");
+        assert_eq!(resynced.lists[0].item_count, 3);
+
+        // 5. Bob views public list anonymously/signed-in, follows it, and clones it into his library
+        let follow_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/lists/{}/follow", sports.slug))
+                    .header("authorization", "Bearer dev:bob-reader")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(follow_res.status(), StatusCode::OK);
+        let followed: crate::models::FollowListResponse =
+            serde_json::from_slice(&follow_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert!(followed.following);
+        assert_eq!(followed.follower_count, 1);
+
+        let clone_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/lists/{}/clone", sports.slug))
+                    .header("authorization", "Bearer dev:bob-reader")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"addToLibrary":true}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(clone_res.status(), StatusCode::CREATED);
+        let cloned: crate::models::CloneListResponse =
+            serde_json::from_slice(&clone_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(cloned.list.visibility, "private");
+        assert_eq!(cloned.list.item_count, 3);
+        assert_eq!(cloned.added_to_library, 3);
+
+        let bob_lists_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/me/lists")
+                    .header("authorization", "Bearer dev:bob-reader")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bob_lists_res.status(), StatusCode::OK);
+        let bob_lists: crate::models::MyListsResponse = serde_json::from_slice(
+            &bob_lists_res
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes(),
+        )
+        .unwrap();
+        assert_eq!(bob_lists.owned.len(), 1);
+        assert_eq!(bob_lists.following.len(), 1);
+        assert_eq!(bob_lists.following[0].list_id, sports.list_id);
+
+        // 6. Bob replaces items on his cloned list and deletes it
+        let replace_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/v1/me/lists/{}/items", cloned.list.list_id))
+                    .header("authorization", "Bearer dev:bob-reader")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "items": [{"workId": bluelock, "note": "Favorit nomor 1"}]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(replace_res.status(), StatusCode::OK);
+        let replaced: crate::models::UserListDetailResponse =
+            serde_json::from_slice(&replace_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(replaced.items.len(), 1);
+        assert_eq!(replaced.items[0].note, "Favorit nomor 1");
+
+        let del_res = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/v1/me/lists/{}", cloned.list.list_id))
+                    .header("authorization", "Bearer dev:bob-reader")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(del_res.status(), StatusCode::NO_CONTENT);
     }
 }
