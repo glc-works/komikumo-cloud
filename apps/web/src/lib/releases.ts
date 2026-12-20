@@ -72,7 +72,7 @@ function fallbackAsset(suffix: string, tag = FALLBACK_TAG): ReleaseAsset {
 export const FALLBACK_STABLE_FEED: ReleaseFeed = {
   channel: "stable",
   tag_name: FALLBACK_TAG,
-  name: `Mihon Sync ${FALLBACK_TAG}`,
+  name: `MSync ${FALLBACK_TAG}`,
   published_at: "2026-12-17T01:07:54Z",
   html_url: `https://github.com/${MIHON_SYNC_REPO}/releases/tag/${FALLBACK_TAG}`,
   body: [
@@ -120,10 +120,10 @@ export const FALLBACK_STABLE_FEED: ReleaseFeed = {
 export const FALLBACK_NIGHTLY_FEED: ReleaseFeed = {
   channel: "nightly",
   tag_name: FALLBACK_NIGHTLY_TAG,
-  name: `Mihon Sync Nightly ${FALLBACK_NIGHTLY_TAG}`,
+  name: `MSync Nightly ${FALLBACK_NIGHTLY_TAG}`,
   published_at: "2026-12-18T08:55:59Z",
   html_url: `https://github.com/${MIHON_SYNC_REPO}/releases/tag/${FALLBACK_NIGHTLY_TAG}`,
-  body: `Mihon Sync nightly (${FALLBACK_NIGHTLY_TAG}) — package id.glcode.mihonsync.debug (side-by-side with stable).`,
+  body: `MSync nightly (${FALLBACK_NIGHTLY_TAG}) — package id.glcode.mihonsync.debug (side-by-side with stable).`,
   assets: [
     fallbackAsset("arm64-v8a", FALLBACK_NIGHTLY_TAG),
     fallbackAsset("universal", FALLBACK_NIGHTLY_TAG),
@@ -218,7 +218,7 @@ export function selectChannelFeedFromGitHubReleases(
   return {
     channel,
     tag_name: latest.tag_name,
-    name: latest.name || `Mihon Sync ${latest.tag_name}`,
+    name: latest.name || `MSync ${latest.tag_name}`,
     published_at: latest.published_at || "",
     body: latest.body || "",
     html_url:

@@ -96,7 +96,7 @@ export const I18N = {
     statRatings: "rating",
     statComments: "komentar",
     footerFork:
-      "Mihon Sync & MSync oleh GLC Works. Proyek open-source independen — kami tidak menghosting manga pihak ketiga maupun menyediakan repositori ekstensi.",
+      "MSync oleh GLC Works. Fork independen dari Mihon — kami tidak menghosting manga pihak ketiga maupun menyediakan repositori ekstensi.",
     footerReader: "Web Reader",
   },
   en: {
@@ -196,7 +196,7 @@ export const I18N = {
     statRatings: "ratings",
     statComments: "comments",
     footerFork:
-      "Mihon Sync & MSync by GLC Works. Independent open-source project — we do not host third-party manga or provide extension repositories.",
+      "MSync by GLC Works. Independent fork of Mihon — we do not host third-party manga or provide extension repositories.",
     footerReader: "Web Reader",
   },
 } as const;

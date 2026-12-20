@@ -18,7 +18,7 @@ export interface ParsedRoute {
 
 /**
  * Maps browser pathname + hash to unified Hub routes, preserving compatibility
- * with legacy `.html` paths and in-app Mihon Sync deep-link anchors
+ * with legacy `.html` paths and in-app MSync deep-link anchors
  * (`#guide`, `#migrate`, `#privacy`, `#faq`).
  */
 export function parseRoute(pathname: string, hash = ""): ParsedRoute {
@@ -73,7 +73,7 @@ export function parseRoute(pathname: string, hash = ""): ParsedRoute {
     };
   }
 
-  // In-app Android links from older Mihon Sync builds point to `/#guide`, `/#migrate`, `/#faq`, `/#privacy`
+  // In-app Android links from older MSync builds point to `/#guide`, `/#migrate`, `/#faq`, `/#privacy`
   if (normalized === "/") {
     if (cleanHash === "faq") {
       return { page: "faq", workId: null, hash: cleanHash };

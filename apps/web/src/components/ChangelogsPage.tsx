@@ -28,7 +28,7 @@ export function ChangelogsPage({ lang, feed }: ChangelogsPageProps) {
       <div className="section-head wrap-head">
         <div>
           <p className="kicker">RELEASE HISTORY</p>
-          <h2>{isId ? "Catatan Rilis Mihon Sync" : "Mihon Sync Changelogs"}</h2>
+          <h2>{isId ? "Catatan Rilis MSync" : "MSync Changelogs"}</h2>
         </div>
         <a
           className="btn-ghost"

@@ -23,10 +23,10 @@ interface FaqItem {
 const FAQ_ITEMS: FaqItem[] = [
   {
     id: "side-by-side",
-    qId: "Apakah Mihon Sync bisa dipasang bersamaan dengan Mihon resmi?",
-    aId: "Bisa. Mihon Sync memakai package ID id.glcode.mihonsync sehingga tidak menimpa Mihon resmi (app.mihon). Kamu bisa mengekspor cadangan .tachibk dari Mihon resmi dan memulihkannya langsung di Mihon Sync.",
-    qEn: "Can Mihon Sync be installed alongside official Mihon?",
-    aEn: "Yes. Mihon Sync uses package ID id.glcode.mihonsync so it installs cleanly side-by-side with official Mihon (app.mihon). Export a .tachibk backup from official Mihon and restore it directly in Mihon Sync.",
+    qId: "Apakah MSync bisa dipasang bersamaan dengan Mihon resmi?",
+    aId: "Bisa. MSync adalah fork independen dari Mihon dan memakai package ID id.glcode.mihonsync sehingga tidak menimpa Mihon resmi (app.mihon). Kamu bisa mengekspor cadangan .tachibk dari Mihon resmi dan memulihkannya langsung di MSync.",
+    qEn: "Can MSync be installed alongside official Mihon?",
+    aEn: "Yes. MSync is an independent fork of Mihon and uses package ID id.glcode.mihonsync so it installs cleanly side-by-side with official Mihon (app.mihon). Export a .tachibk backup from official Mihon and restore it directly in MSync.",
   },
   {
     id: "copyright-hosting",
@@ -38,9 +38,9 @@ const FAQ_ITEMS: FaqItem[] = [
   {
     id: "byor-extensions",
     qId: "Bagaimana cara kerja sumber bacaan & Bring Your Own Repo (BYOR)?",
-    aId: "MSync dan Mihon Sync tidak menyertakan sumber konten bawaan selain karya orisinal MSync Creators dan berkas lokal (.cbz/.cbr). Pengguna bebas menghubungkan server pribadi (Suwayomi/Komga), mengimpor plugin portabel (.msync-src.json) buatan sendiri, atau menambahkan URL repositori pihak ketiga secara mandiri langsung di perangkat masing-masing.",
+    aId: "MSync tidak menyertakan sumber konten bawaan selain karya orisinal MSync Creators dan berkas lokal (.cbz/.cbr). Pengguna bebas menghubungkan server pribadi (Suwayomi/Komga), mengimpor plugin portabel (.msync-src.json) buatan sendiri, atau menambahkan URL repositori pihak ketiga secara mandiri langsung di perangkat masing-masing.",
     qEn: "How do reading sources and Bring Your Own Repo (BYOR) work?",
-    aEn: "MSync and Mihon Sync ship with zero bundled third-party content sources beyond original MSync Creators works and local archives (.cbz/.cbr). Users may connect their own self-hosted servers (Suwayomi/Komga), import custom portable plugins (.msync-src.json), or add external repositories independently on their own device.",
+    aEn: "MSync ships with zero bundled third-party content sources beyond original MSync Creators works and local archives (.cbz/.cbr). Users may connect their own self-hosted servers (Suwayomi/Komga), import custom portable plugins (.msync-src.json), or add external repositories independently on their own device.",
   },
   {
     id: "ios-pwa",
