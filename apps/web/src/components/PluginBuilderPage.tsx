@@ -40,7 +40,7 @@ const DEFAULT_CUSTOM: CustomSelectorConfig = {
 };
 
 const TEMPLATE_REPO_SAMPLE_URL =
-  "https://raw.githubusercontent.com/glc-works/msync-plugin-repo-template/main/dist/index.json";
+  "https://raw.githubusercontent.com/glc-works/komikumo-plugin-repo-template/main/dist/index.json";
 
 export function PluginBuilderPage({ lang }: Props) {
   const isId = lang === "id";
@@ -894,16 +894,16 @@ export function PluginBuilderPage({ lang }: Props) {
           <h3>{isId ? "Terbitkan Repo Komunitas Sendiri" : "Publish a Signed Community Repo"}</h3>
           <p className="muted">
             {isId
-              ? "Gunakan template glc-works/msync-plugin-repo-template di GitHub kamu. GitHub Actions otomatis menandatangani index.json (Ed25519 + SHA-256) ke GitHub Pages."
-              : "Use glc-works/msync-plugin-repo-template on your own GitHub account. GitHub Actions automatically signs index.json (Ed25519 + SHA-256) to GitHub Pages."}
+              ? "Gunakan template glc-works/komikumo-plugin-repo-template di GitHub kamu. GitHub Actions otomatis menandatangani index.json (Ed25519 + SHA-256) ke GitHub Pages."
+              : "Use glc-works/komikumo-plugin-repo-template on your own GitHub account. GitHub Actions automatically signs index.json (Ed25519 + SHA-256) to GitHub Pages."}
           </p>
           <a
             className="btn-secondary btn-sm"
-            href="https://github.com/glc-works/msync-plugin-repo-template"
+            href="https://github.com/glc-works/komikumo-plugin-repo-template"
             target="_blank"
             rel="noopener noreferrer"
           >
-            msync-plugin-repo-template ↗
+            komikumo-plugin-repo-template ↗
           </a>
         </article>
 

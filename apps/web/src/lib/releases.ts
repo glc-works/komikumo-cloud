@@ -1,5 +1,5 @@
-export const MIHON_SYNC_REPO = "glc-works/mihon-sync";
-export const MSYNC_REPO = "glc-works/msync";
+export const MIHON_SYNC_REPO = "glc-works/komikumo-android";
+export const MSYNC_REPO = "glc-works/komikumo";
 export const WEB_READER_URL = "https://msync-app.glcode.id/";
 export const OBTAINIUM_PRESET_URL = "https://msync.glcode.id/obtainium.json";
 export const OBTAINIUM_MSYNC_PRESET_URL = "https://msync.glcode.id/obtainium-msync.json";

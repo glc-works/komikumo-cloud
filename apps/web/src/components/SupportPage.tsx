@@ -143,7 +143,7 @@ export function SupportPage({ lang, onNavigateCreators }: SupportPageProps) {
               target="_blank"
               rel="noopener noreferrer"
             >
-              ★ glc-works/msync ↗
+              ★ glc-works/komikumo ↗
             </a>
             <a
               className="btn-secondary btn-sm"
@@ -151,7 +151,7 @@ export function SupportPage({ lang, onNavigateCreators }: SupportPageProps) {
               target="_blank"
               rel="noopener noreferrer"
             >
-              ★ glc-works/mihon-sync ↗
+              ★ glc-works/komikumo-android ↗
             </a>
             {SUPPORT_URLS.discord && (
               <a

@@ -134,7 +134,7 @@ export interface PluginBuilderInput {
 }
 
 const SCHEMA_URL =
-  "https://raw.githubusercontent.com/glc-works/msync-plugin-repo-template/main/schemas/msync-src.schema.json";
+  "https://raw.githubusercontent.com/glc-works/komikumo-plugin-repo-template/main/schemas/msync-src.schema.json";
 
 export function extractRootHost(rawUrl: string): string {
   const parsed = new URL(String(rawUrl || "").trim());

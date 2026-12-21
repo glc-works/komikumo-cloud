@@ -519,7 +519,7 @@ export function DocsPage({
             <div className="dl-actions">
               <a
                 className="btn-ghost"
-                href="https://github.com/glc-works/mihon-sync/blob/main/docs/FORKING.md"
+                href="https://github.com/glc-works/komikumo-android/blob/main/docs/FORKING.md"
                 target="_blank"
                 rel="noopener noreferrer"
               >

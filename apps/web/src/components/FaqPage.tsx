@@ -50,7 +50,7 @@ export function FaqPage({ lang }: FaqPageProps) {
         </a>
         <a
           className="btn-ghost"
-          href="https://github.com/glc-works/mihon-sync/issues"
+          href="https://github.com/glc-works/komikumo-android/issues"
           target="_blank"
           rel="noopener noreferrer"
         >

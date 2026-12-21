@@ -1,8 +1,8 @@
-# Security Policy — MSync Cloud
+# Security Policy — Komikumo Cloud
 
 ## Trust Model & Boundaries
 
-`msync-cloud` is the optional community metadata, social reviews/comments, and web landing/PWA monorepo for the MSync ecosystem.
+`komikumo-cloud` (formerly `msync-cloud`) is the optional community metadata, social reviews/comments, and web landing/PWA monorepo for the Komikumo ecosystem.
 
 1. **No copyrighted media hosting**: `services/api` stores only normalized work titles, aliases, community scores, and user comments — never manga pages, archives, or pirate source URLs.
 2. **User-owned sync storage**: Reading history, library state, and Private Vault snapshots stay in the user's own storage (GLC Drive, WebDAV, or S3-compatible bucket) encrypted client-side where enabled.
@@ -10,4 +10,4 @@
 
 ## Reporting a Vulnerability
 
-Please report security issues privately via GitHub Security Advisories on `glc-works/msync-cloud` rather than opening a public issue.
+Please report security issues privately via GitHub Security Advisories on `glc-works/komikumo-cloud` rather than opening a public issue.

@@ -1,12 +1,12 @@
 # Komikumo Cloud (formerly MSync Cloud)
 
-Open-source Public Hub & backend monorepo for **[Komikumo](https://github.com/glc-works/mihon-sync)** — unifying the **Community & Canonical Catalog Hub** (`https://msync.glcode.id/`), **Download / Docs / FAQ**, **Android App Links & Obtainium preset**, and **Rust API** (`https://msync-api.glcode.id`).
+Open-source Public Hub & backend monorepo for **[Komikumo](https://github.com/glc-works/komikumo-android)** — unifying the **Community & Canonical Catalog Hub** (`https://msync.glcode.id/`), **Download / Docs / FAQ**, **Android App Links & Obtainium preset**, and **Rust API** (`https://msync-api.glcode.id`).
 
 > **About Komikumo (コミクモ):** Formerly known as **MSync**, **Komikumo** combines *Komik* (comics) and *Kumo* (cloud) — an open-source ecosystem for reading and syncing Manga, Manhwa, Manhua, and comics across Android, Desktop, and Web with zero central sync servers.
 
 - **Public Hub & Community:** <https://msync.glcode.id/>
-- **Komikumo Web Reader (PWA):** <https://msync-app.glcode.id/> ([`glc-works/msync`](https://github.com/glc-works/msync))
-- **Android App (Komikumo):** [`glc-works/mihon-sync`](https://github.com/glc-works/mihon-sync)
+- **Komikumo Web Reader (PWA):** <https://msync-app.glcode.id/> ([`glc-works/komikumo`](https://github.com/glc-works/komikumo))
+- **Android App (Komikumo):** [`glc-works/komikumo-android`](https://github.com/glc-works/komikumo-android)
 
 ## Monorepo Structure
 
