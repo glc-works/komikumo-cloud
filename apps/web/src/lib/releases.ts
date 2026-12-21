@@ -10,10 +10,10 @@ export function resolveWebReaderUrl(hostname?: string): string {
 export const WEB_READER_URL = resolveWebReaderUrl();
 export const OBTAINIUM_PRESET_URL = "https://komikumo.com/obtainium.json";
 export const OBTAINIUM_MSYNC_PRESET_URL = "https://komikumo.com/obtainium-msync.json";
-export const FALLBACK_TAG = "v0.21.3-sync.58";
-export const FALLBACK_NIGHTLY_TAG = "r8420";
-export const MSYNC_ANDROID_EXPERIMENTAL_TAG = "android-v0.9.11";
-export const MSYNC_DESKTOP_FALLBACK_TAG = "desktop-v0.9.11";
+export const FALLBACK_TAG = "v0.21.3-sync.62";
+export const FALLBACK_NIGHTLY_TAG = "r8451";
+export const MSYNC_ANDROID_EXPERIMENTAL_TAG = "android-v0.9.14";
+export const MSYNC_DESKTOP_FALLBACK_TAG = "desktop-v0.9.15";
 export const MSYNC_ANDROID_EXPERIMENTAL_APK_URL = `https://github.com/${MSYNC_REPO}/releases/download/${MSYNC_ANDROID_EXPERIMENTAL_TAG}/msync-${MSYNC_ANDROID_EXPERIMENTAL_TAG}-full.apk`;
 export const MSYNC_ANDROID_EXPERIMENTAL_STORE_APK_URL = `https://github.com/${MSYNC_REPO}/releases/download/${MSYNC_ANDROID_EXPERIMENTAL_TAG}/msync-${MSYNC_ANDROID_EXPERIMENTAL_TAG}-store.apk`;
 export const MSYNC_ANDROID_EXPERIMENTAL_RELEASE_URL = `https://github.com/${MSYNC_REPO}/releases/tag/${MSYNC_ANDROID_EXPERIMENTAL_TAG}`;
