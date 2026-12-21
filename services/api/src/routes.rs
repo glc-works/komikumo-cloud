@@ -1917,9 +1917,11 @@ mod tests {
         let app: Router = Router::new()
             .route("/", get(|| async {}))
             .layer(cors_layer(Some(
-                "https://msync.glcode.id, https://msync-app.glcode.id".into(),
+                "https://komikumo.com, https://app.komikumo.com, https://msync.glcode.id, https://msync-app.glcode.id".into(),
             )));
         for (origin, allowed) in [
+            ("https://komikumo.com", true),
+            ("https://app.komikumo.com", true),
             ("https://msync.glcode.id", true),
             ("https://msync-app.glcode.id", true),
             ("https://evil.example", false),

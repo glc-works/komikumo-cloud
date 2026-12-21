@@ -129,6 +129,10 @@ const TRUSTED_COVER_HOST_SUFFIXES: &[&str] = &[
     "media.kitsu.app",
     "media.kitsu.io",
     "uploads.mangadex.org",
+    "api.komikumo.com",
+    "komikumo.com",
+    "komikumo-api.glcode.id",
+    "komikumo.glcode.id",
     "msync-api.glcode.id",
     "msync.glcode.id",
 ];

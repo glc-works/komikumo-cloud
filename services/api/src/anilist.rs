@@ -549,7 +549,7 @@ pub async fn fetch_anilist_metadata(title: &str) -> Option<AnilistEnrichment> {
 
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(4))
-        .user_agent("msync-cloud-api/0.2 (+https://msync.glcode.id)")
+        .user_agent("komikumo-api/0.2 (+https://komikumo.com)")
         .build()
         .ok()?;
 

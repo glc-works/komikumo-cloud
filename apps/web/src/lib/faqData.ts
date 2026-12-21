@@ -23,9 +23,9 @@ export const FAQ_ITEMS: FaqItem[] = [
   },
   {
     id: "copyright-hosting",
-    qId: "Apakah msync.glcode.id menghosting manga pihak ketiga atau berafiliasi dengan repo ekstensi?",
+    qId: "Apakah komikumo.com menghosting manga pihak ketiga atau berafiliasi dengan repo ekstensi?",
     aId: "Tidak sama sekali. Kami tidak menghosting manga komersial pihak ketiga dan tidak menyediakan, merekomendasikan, maupun berafiliasi dengan repositori ekstensi pihak ketiga mana pun. Halaman Katalog hanya menyimpan metadata katalog (judul, sinopsis, indeks nomor/judul chapter, rating, dan diskusi teks). Satu-satunya gambar komik yang dihosting adalah karya orisinal yang diunggah langsung oleh pemegang hak ciptanya di Komikumo Creators — lengkap dengan mekanisme pelaporan & takedown DMCA otomatis.",
-    qEn: "Does msync.glcode.id host third-party manga or affiliate with external extension repositories?",
+    qEn: "Does komikumo.com host third-party manga or affiliate with external extension repositories?",
     aEn: "No. We never host third-party commercial manga and do not provide, endorse, or affiliate with any external extension repositories. The Catalog hub stores metadata only (titles, synopses, chapter number/title index, ratings, and text discussions). The only comic images hosted are original works uploaded directly by their rights holders on Komikumo Creators, protected by automated DMCA reporting and takedown.",
   },
   {
@@ -38,9 +38,9 @@ export const FAQ_ITEMS: FaqItem[] = [
   {
     id: "ios-pwa",
     qId: "Bagaimana cara pakai di iPhone / iPad (iOS / iPadOS)?",
-    aId: "Kami tidak merilis aplikasi berbayar di Apple App Store. Akses resmi iOS & Browser adalah Komikumo Web Reader (PWA) di https://msync-app.glcode.id/ — buka di Safari, ketuk Share, lalu pilih Add to Home Screen.",
+    aId: "Kami tidak merilis aplikasi berbayar di Apple App Store. Akses resmi iOS & Browser adalah Komikumo Web Reader (PWA) di https://app.komikumo.com/ — buka di Safari, ketuk Share, lalu pilih Add to Home Screen.",
     qEn: "How do I use Komikumo on iPhone / iPad (iOS / iPadOS)?",
-    aEn: "We do not publish any paid app on the Apple App Store. Official iOS & browser access is Komikumo Web Reader (PWA) at https://msync-app.glcode.id/ — open it in Safari, tap Share, and choose Add to Home Screen.",
+    aEn: "We do not publish any paid app on the Apple App Store. Official iOS & browser access is Komikumo Web Reader (PWA) at https://app.komikumo.com/ — open it in Safari, tap Share, and choose Add to Home Screen.",
   },
   {
     id: "apk-variants",

@@ -155,8 +155,8 @@ export function DocsPage({
                   <strong>Komikumo Web Reader (PWA)</strong>
                   <p className="muted">
                     {isId
-                      ? "Tanpa App Store — buka msync-app.glcode.id di Safari lalu pilih Share → Add to Home Screen."
-                      : "No App Store needed — open msync-app.glcode.id in Safari and choose Share → Add to Home Screen."}
+                      ? "Tanpa App Store — buka app.komikumo.com di Safari lalu pilih Share → Add to Home Screen."
+                      : "No App Store needed — open app.komikumo.com in Safari and choose Share → Add to Home Screen."}
                   </p>
                 </div>
               </div>
@@ -205,7 +205,7 @@ export function DocsPage({
                   <strong>{isId ? "Untuk iPhone / iPad:" : "On iPhone / iPad:"}</strong>{" "}
                   {isId ? "Buka " : "Open "}
                   <a href={WEB_READER_URL} target="_blank" rel="noopener noreferrer">
-                    msync-app.glcode.id ↗
+                    app.komikumo.com ↗
                   </a>{" "}
                   {isId
                     ? "di Safari → ketuk tombol Share → pilih Add to Home Screen."
@@ -413,8 +413,8 @@ export function DocsPage({
                     : "Stealth PIN & End-to-End Encryption (.mse2):"}
                 </strong>{" "}
                 {isId
-                  ? "Aktifkan mode tersembunyi + PIN dan passphrase E2E (Argon2id + AES-256-GCM) untuk Private Vault. Profil vault otomatis terkunci saat aplikasi ke background dan tidak pernah mengirim judul/genre ke katalog publik msync.glcode.id."
-                  : "Enable hidden mode + PIN and an E2E passphrase (Argon2id + AES-256-GCM) for Private Vaults. Vault profiles auto-lock in the background and never send titles or genres to the public msync.glcode.id catalog."}
+                  ? "Aktifkan mode tersembunyi + PIN dan passphrase E2E (Argon2id + AES-256-GCM) untuk Private Vault. Profil vault otomatis terkunci saat aplikasi ke background dan tidak pernah mengirim judul/genre ke katalog publik komikumo.com."
+                  : "Enable hidden mode + PIN and an E2E passphrase (Argon2id + AES-256-GCM) for Private Vaults. Vault profiles auto-lock in the background and never send titles or genres to the public komikumo.com catalog."}
               </li>
             </ol>
           </section>

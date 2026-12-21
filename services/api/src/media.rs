@@ -296,7 +296,7 @@ impl MediaStore {
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(6))
             .redirect(reqwest::redirect::Policy::limited(3))
-            .user_agent("msync-cloud-api/0.2 (+https://msync.glcode.id)")
+            .user_agent("komikumo-api/0.2 (+https://komikumo.com)")
             .build()
             .ok()?;
 

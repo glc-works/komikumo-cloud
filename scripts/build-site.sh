@@ -1,8 +1,8 @@
 #!/bin/sh
-# Builds the unified msync.glcode.id Public Hub (Community + Landing + Download + Docs) into dist-site/.
+# Builds the unified Komikumo Public Hub (komikumo.com & msync.glcode.id) into dist-site/.
 set -eu
 cd "$(dirname "$0")/.."
-(cd apps/web && npm ci && npm run check && npm test && VITE_API_BASE_URL=https://msync-api.glcode.id npm run build -- --base=/)
+(cd apps/web && npm ci && npm run check && npm test && VITE_API_BASE_URL=https://api.komikumo.com npm run build -- --base=/)
 rm -rf dist-site
 cp -R apps/web/dist dist-site
 for required in \

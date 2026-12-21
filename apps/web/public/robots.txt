@@ -35,4 +35,4 @@ Allow: /
 Disallow: /oauth/
 Disallow: /library
 
-Sitemap: https://msync.glcode.id/sitemap.xml
+Sitemap: https://komikumo.com/sitemap.xml

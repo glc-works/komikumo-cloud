@@ -1,8 +1,15 @@
 export const MIHON_SYNC_REPO = "glc-works/komikumo-android";
 export const MSYNC_REPO = "glc-works/komikumo";
-export const WEB_READER_URL = "https://msync-app.glcode.id/";
-export const OBTAINIUM_PRESET_URL = "https://msync.glcode.id/obtainium.json";
-export const OBTAINIUM_MSYNC_PRESET_URL = "https://msync.glcode.id/obtainium-msync.json";
+export const PRIMARY_WEB_READER_URL = "https://app.komikumo.com/";
+export const LEGACY_WEB_READER_URL = "https://msync-app.glcode.id/";
+export function resolveWebReaderUrl(hostname?: string): string {
+  const host =
+    hostname ?? (typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "");
+  return host === "msync.glcode.id" ? LEGACY_WEB_READER_URL : PRIMARY_WEB_READER_URL;
+}
+export const WEB_READER_URL = resolveWebReaderUrl();
+export const OBTAINIUM_PRESET_URL = "https://komikumo.com/obtainium.json";
+export const OBTAINIUM_MSYNC_PRESET_URL = "https://komikumo.com/obtainium-msync.json";
 export const FALLBACK_TAG = "v0.21.3-sync.58";
 export const FALLBACK_NIGHTLY_TAG = "r8420";
 export const MSYNC_ANDROID_EXPERIMENTAL_TAG = "android-v0.9.11";

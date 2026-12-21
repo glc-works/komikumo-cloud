@@ -684,8 +684,8 @@ export function PluginBuilderPage({ lang }: Props) {
             <div className="pb-explorer">
               <div className="notice">
                 {isId
-                  ? "Zero-Server BYOR: msync.glcode.id tidak menyimpan atau me-listing situs pihak ketiga. Tempel URL index.json repo komunitas (atau buka file .msync-src.json lokal) untuk mengaudit host yang diakses, status tanda tangan Ed25519, lalu pasang 1-klik ke MSync."
-                  : "Zero-Server BYOR: msync.glcode.id never stores or lists third-party piracy repositories. Paste any community repo index.json URL (or load a local .msync-src.json) right in your browser to audit its allowed hosts, Ed25519 signature, and 1-click install to MSync."}
+                  ? "Zero-Server BYOR: komikumo.com tidak menyimpan atau me-listing situs pihak ketiga. Tempel URL index.json repo komunitas (atau buka file .msync-src.json lokal) untuk mengaudit host yang diakses, status tanda tangan Ed25519, lalu pasang 1-klik ke Komikumo."
+                  : "Zero-Server BYOR: komikumo.com never stores or lists third-party repositories. Paste any community repo index.json URL (or load a local .msync-src.json) right in your browser to audit its allowed hosts, Ed25519 signature, and 1-click install to Komikumo."}
               </div>
 
               <form

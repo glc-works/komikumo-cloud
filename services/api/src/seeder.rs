@@ -194,7 +194,7 @@ pub fn spawn_anilist_catalog_seeder(store: Arc<CatalogBackend>) {
 
         let Ok(client) = reqwest::Client::builder()
             .timeout(Duration::from_secs(12))
-            .user_agent("msync-cloud-api/0.2 (+https://msync.glcode.id)")
+            .user_agent("komikumo-api/0.2 (+https://komikumo.com)")
             .build()
         else {
             tracing::warn!("Failed to initialize HTTP client for AniList catalog seeder");

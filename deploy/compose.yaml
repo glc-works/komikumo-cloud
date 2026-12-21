@@ -25,7 +25,7 @@ services:
     environment:
       DATABASE_URL: postgres://msync:${POSTGRES_PASSWORD}@db:5432/msync
       CREATOR_MEDIA_DIR: /data/media
-      CORS_ALLOWED_ORIGIN: https://msync.glcode.id,https://msync-app.glcode.id
+      CORS_ALLOWED_ORIGIN: https://komikumo.com,https://app.komikumo.com,https://msync.glcode.id,https://msync-app.glcode.id
       GLC_OIDC_ISSUER: https://account.glcode.id
       GLC_OIDC_JWKS_URL: https://account.glcode.id/oauth/jwks
       GLC_OIDC_AUDIENCE: https://account.glcode.id/oauth/userinfo

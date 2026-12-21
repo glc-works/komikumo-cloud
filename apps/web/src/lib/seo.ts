@@ -2,7 +2,7 @@ import { FAQ_ITEMS } from "./faqData.ts";
 import type { Lang } from "./i18n.ts";
 import { routeToPath, type PageRoute } from "./routing.ts";
 
-export const SITE_ORIGIN = "https://msync.glcode.id";
+export const SITE_ORIGIN = "https://komikumo.com";
 const OG_IMAGE_ID = `${SITE_ORIGIN}/assets/og-card.png`;
 const OG_IMAGE_EN = `${SITE_ORIGIN}/assets/og-card-en.png`;
 
