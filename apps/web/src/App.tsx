@@ -74,6 +74,9 @@ import {
 } from "./lib/showcase";
 import { I18N, SUPPORTED_LANGUAGES, getNextLang, normalizeLang, type Lang } from "./lib/i18n";
 import { applyDocumentSeo, buildRouteSeo } from "./lib/seo";
+import komikumoLogoPrimary from "./assets/brand/komikumo-latin-horizontal-primary.svg";
+import komikumoLogoReverse from "./assets/brand/komikumo-latin-horizontal-reverse.svg";
+import kumoWaveMascot from "./assets/brand/kumo-wave.svg";
 
 interface CatalogStats {
   workCount: number;
@@ -1072,11 +1075,7 @@ export function App() {
             }}
           >
             <img
-              src={
-                theme === "light"
-                  ? "/brand/komikumo-latin-horizontal-primary.svg"
-                  : "/brand/komikumo-latin-horizontal-reverse.svg"
-              }
+              src={theme === "light" ? komikumoLogoPrimary : komikumoLogoReverse}
               alt="Komikumo"
               className="brand-wordmark"
             />
@@ -1133,7 +1132,7 @@ export function App() {
             >
               {SUPPORTED_LANGUAGES.map((item) => (
                 <option key={item.code} value={item.code}>
-                  {item.shortLabel} · {item.nativeLabel}
+                  {item.shortLabel}
                 </option>
               ))}
             </select>
@@ -1262,7 +1261,7 @@ export function App() {
           <>
             {!introDismissed && !token && !routeWorkId && (
               <div className="catalog-intro-strip">
-                <img src="/brand/kumo-wave.svg" alt="" className="kumo-intro-mascot" />
+                <img src={kumoWaveMascot} alt="" className="kumo-intro-mascot" />
                 <span className="catalog-intro-copy">{t.introStripText}</span>
                 <div className="catalog-intro-actions">
                   <button
