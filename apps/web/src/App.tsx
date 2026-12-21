@@ -1244,13 +1244,7 @@ export function App() {
                   className="btn-ghost btn-sm"
                   onClick={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
                 >
-                  {theme === "light"
-                    ? lang === "id"
-                      ? "☾ Mode Gelap"
-                      : "☾ Dark Mode"
-                    : lang === "id"
-                      ? "☀ Mode Terang"
-                      : "☀ Light Mode"}
+                  {theme === "light" ? t.darkMode : t.lightMode}
                 </button>
               </div>
             </nav>
@@ -1299,7 +1293,7 @@ export function App() {
                 {hasActiveFilters && worksInitialized ? (
                   <span className="hub-count-pill is-filtered">
                     {sortedWorks.length}
-                    {hasMoreWorks ? "+" : ""} {lang === "id" ? "hasil" : "results"}
+                    {hasMoreWorks ? "+" : ""} {t.resultsLabel}
                   </span>
                 ) : stats ? (
                   <span className="hub-count-pill">
@@ -1412,11 +1406,9 @@ export function App() {
                 >
                   <UiSelect
                     searchable
-                    ariaLabel={lang === "id" ? "Semua Genre" : "All Genres"}
-                    searchPlaceholder={
-                      lang === "id" ? "Cari genre (mis. Sports)…" : "Search genre (e.g. Sports)…"
-                    }
-                    emptyText={lang === "id" ? "Genre tidak ditemukan." : "No matching genre."}
+                    ariaLabel={t.genreAll}
+                    searchPlaceholder={t.genreSearchPlaceholder}
+                    emptyText={t.genreEmpty}
                     value={normalizeTagKey(tagFilter)}
                     active={Boolean(tagFilter)}
                     onChange={(v) => {
@@ -1424,7 +1416,7 @@ export function App() {
                       setSubTagFilter("");
                     }}
                     options={[
-                      { value: "", label: lang === "id" ? "Semua Genre" : "All Genres" },
+                      { value: "", label: t.genreAll },
                       ...searchableGenreOptions.map((g) => ({
                         value: g.tag,
                         label: formatTagLabel(g.tag),
@@ -1437,22 +1429,16 @@ export function App() {
                   {tagFilter && activeSubGenres.length > 0 && (
                     <UiSelect
                       searchable
-                      ariaLabel={lang === "id" ? "Semua Sub-Genre" : "All Sub-Genres"}
-                      searchPlaceholder={
-                        lang === "id"
-                          ? `Cari sub-genre ${formatTagLabel(tagFilter)}…`
-                          : `Search ${formatTagLabel(tagFilter)} sub-genre…`
-                      }
-                      emptyText={
-                        lang === "id" ? "Sub-genre tidak ditemukan." : "No matching sub-genre."
-                      }
+                      ariaLabel={t.subGenreAll}
+                      searchPlaceholder={t.subGenreSearchPlaceholder}
+                      emptyText={t.subGenreEmpty}
                       value={normalizeTagKey(subTagFilter)}
                       active={Boolean(subTagFilter)}
                       onChange={(v) => setSubTagFilter(v)}
                       options={[
                         {
                           value: "",
-                          label: lang === "id" ? "Semua Sub-Genre" : "All Sub-Genres",
+                          label: t.subGenreAll,
                         },
                         ...activeSubGenres.map((sg) => ({
                           value: sg.tag,
@@ -1875,11 +1861,7 @@ export function App() {
 
             <main id="catalog-all-grid" className="catalog-stage">
               {!worksInitialized && !apiOffline ? (
-                <div
-                  className="catalog-grid"
-                  aria-busy="true"
-                  aria-label={lang === "id" ? "Memuat katalog" : "Loading catalog"}
-                >
+                <div className="catalog-grid" aria-busy="true" aria-label={t.loadingCatalog}>
                   {Array.from({ length: 12 }).map((_, idx) => (
                     <div key={`csk-${idx}`} className="catalog-card-shell" aria-hidden="true">
                       <div className="catalog-card catalog-skeleton-card">
@@ -2024,9 +2006,7 @@ export function App() {
                     <div className="catalog-load-more">
                       {!hasActiveFilters && stats && stats.workCount > sortedWorks.length && (
                         <span className="meta">
-                          {lang === "id"
-                            ? `Menampilkan ${sortedWorks.length} dari ${stats.workCount} judul`
-                            : `Showing ${sortedWorks.length} of ${stats.workCount} titles`}
+                          {`${t.showingPrefix} ${sortedWorks.length} ${t.ofSeparator} ${stats.workCount} ${t.statWorks}`}
                         </span>
                       )}
                       <button
@@ -2035,13 +2015,7 @@ export function App() {
                         disabled={loadingMoreWorks}
                         onClick={() => void loadMoreWorks()}
                       >
-                        {loadingMoreWorks
-                          ? lang === "id"
-                            ? "Memuat…"
-                            : "Loading…"
-                          : lang === "id"
-                            ? "Muat Lebih Banyak"
-                            : "Load More Titles"}
+                        {loadingMoreWorks ? t.loadingShort : t.loadMoreTitles}
                       </button>
                     </div>
                   )}
@@ -2213,7 +2187,7 @@ export function App() {
                 navigate("support");
               }}
             >
-              {lang === "id" ? "Dukung kami" : "Support us"}
+              {t.footerSupport}
             </a>
             <a href={WEB_READER_URL} target="_blank" rel="noopener noreferrer">
               {t.footerReader} ↗
