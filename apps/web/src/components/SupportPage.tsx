@@ -16,13 +16,13 @@ export function SupportPage({ lang, onNavigateCreators }: SupportPageProps) {
         <p className="kicker">{isId ? "DUKUNG MSYNC · GLC WORKS" : "SUPPORT MSYNC · GLC WORKS"}</p>
         <h2>
           {isId
-            ? "Bantu Jaga MSync Tetap Gratis, Cepat & Bebas Iklan"
-            : "Help Keep MSync Free, Fast & Ad-Free"}
+            ? "Bantu Jaga Komikumo Tetap Gratis, Cepat & Bebas Iklan"
+            : "Help Keep Komikumo Free, Fast & Ad-Free"}
         </h2>
         <p className="muted">
           {isId
-            ? "MSync dikembangkan secara independen oleh GLC Works di bawah lisensi AGPL-3.0. Dukunganmu membantu biaya server katalog komunitas, sinkronisasi lintas perangkat, dan build otomatis Android & Desktop."
-            : "MSync is independently built by GLC Works under AGPL-3.0. Your support funds community catalog hosting, cross-device sync infrastructure, and automated Android & Desktop builds."}
+            ? "Komikumo dikembangkan secara independen oleh GLC Works di bawah lisensi AGPL-3.0. Dukunganmu membantu biaya server katalog komunitas, sinkronisasi lintas perangkat, dan build otomatis Android & Desktop."
+            : "Komikumo is independently built by GLC Works under AGPL-3.0. Your support funds community catalog hosting, cross-device sync infrastructure, and automated Android & Desktop builds."}
         </p>
 
         <div style={{ marginTop: 18 }}>
@@ -72,8 +72,8 @@ export function SupportPage({ lang, onNavigateCreators }: SupportPageProps) {
         </h2>
         <p className="muted">
           {isId
-            ? "MSync dan ekosistem ini ada berkat fondasi open-source luar biasa dari The Mihon Open Source Project. MSync adalah fork independen dari Mihon. Jika kamu ingin mengapresiasi dan mendukung langsung tim pengembang Mihon original, seluruh donasi di bawah ini langsung masuk 100% ke tim resmi Mihon (terpisah dari GLC Works)."
-            : "MSync and this ecosystem exist thanks to the incredible open-source foundation built by The Mihon Open Source Project. MSync is an independent fork of Mihon. If you would like to support the original Mihon maintainers directly, every link below goes 100% to the official Mihon team (separate from GLC Works)."}
+            ? "Komikumo dan ekosistem ini ada berkat fondasi open-source luar biasa dari The Mihon Open Source Project. Komikumo adalah fork independen dari Mihon. Jika kamu ingin mengapresiasi dan mendukung langsung tim pengembang Mihon original, seluruh donasi di bawah ini langsung masuk 100% ke tim resmi Mihon (terpisah dari GLC Works)."
+            : "Komikumo and this ecosystem exist thanks to the incredible open-source foundation built by The Mihon Open Source Project. Komikumo is an independent fork of Mihon. If you would like to support the original Mihon maintainers directly, every link below goes 100% to the official Mihon team (separate from GLC Works)."}
         </p>
 
         <div className="cards-2" style={{ marginTop: 14 }}>
@@ -172,8 +172,8 @@ export function SupportPage({ lang, onNavigateCreators }: SupportPageProps) {
           </h3>
           <p className="muted" style={{ margin: 0 }}>
             {isId
-              ? "Ingin menyematkan, melakukan white-label, atau menggunakan kode MSync untuk produk komersial tertutup? Hubungi GLC Works untuk lisensi komersial resmi."
-              : "Need to embed, white-label, or deploy MSync inside a proprietary commercial product without AGPL-3.0 copyleft obligations? Contact GLC Works for a commercial license."}
+              ? "Ingin menyematkan, melakukan white-label, atau menggunakan kode Komikumo untuk produk komersial tertutup? Hubungi GLC Works untuk lisensi komersial resmi."
+              : "Need to embed, white-label, or deploy Komikumo inside a proprietary commercial product without AGPL-3.0 copyleft obligations? Contact GLC Works for a commercial license."}
           </p>
           <div className="dl-actions" style={{ marginTop: 6 }}>
             <a

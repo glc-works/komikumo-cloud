@@ -51,8 +51,8 @@ export function DownloadPage({
   const isNightly = channel === "nightly";
   const activeFeed = isNightly ? feed : stableFeed;
   const androidHeading = isNightly
-    ? `MSync Android Nightly ${feed.tag_name}`
-    : `MSync Android ${stableFeed.tag_name}`;
+    ? `Komikumo Android Nightly ${feed.tag_name}`
+    : `Komikumo Android ${stableFeed.tag_name}`;
   const releaseHighlights = extractReleaseHighlights(activeFeed.body);
 
   async function copyObtainiumUrl() {
@@ -76,8 +76,8 @@ export function DownloadPage({
           </h1>
           <p className="hero-lead">
             {isId
-              ? "MSync — berakar dari Mihon + Sync untuk Manga, Manhwa, dan Manhua. Koleksi serta progres bacamu otomatis sinkron lewat penyimpanan sendiri, lengkap dengan rating dan diskusi per chapter."
-              : "MSync — born from Mihon + Sync for Manga, Manhwa, and Manhua. Your library and reading progress stay in sync across Android, desktop, and web using your own storage, with community ratings and chapter discussions."}
+              ? "Komikumo (sebelumnya MSync) — pembaca Manga, Manhwa, dan Manhua open-source lintas perangkat. Koleksi serta progres bacamu otomatis sinkron lewat penyimpanan sendiri, lengkap dengan rating dan diskusi per chapter."
+              : "Komikumo (formerly MSync) — open-source Manga, Manhwa, and Manhua reader. Your library and reading progress stay in sync across Android, desktop, and web using your own storage, with community ratings and chapter discussions."}
           </p>
           <div className="hero-actions">
             <a className="btn-primary btn-lg" href={stableVariants.arm64.browser_download_url}>
@@ -101,13 +101,13 @@ export function DownloadPage({
           <div className="hero-stage-media">
             <img
               src="/assets/msync-flagship.webp"
-              alt="MSync Desktop and Web Reader for Manga, Manhwa, and Manhua"
+              alt="Komikumo Desktop and Web Reader for Manga, Manhwa, and Manhua"
               className="hero-shot"
             />
             <div className="hero-phone-frame">
               <img
                 src="/assets/msync-mobile.webp"
-                alt="MSync Android Manga Reader"
+                alt="Komikumo Android Manga Reader"
                 className="hero-phone-shot"
               />
             </div>
@@ -122,11 +122,11 @@ export function DownloadPage({
         <div className="section-head wrap-head">
           <div>
             <p className="kicker">ANDROID · DESKTOP · WEB READER PWA</p>
-            <h2>{isId ? "Tiga platform utama MSync" : "Three main MSync platforms"}</h2>
+            <h2>{isId ? "Tiga platform utama Komikumo" : "Three main Komikumo platforms"}</h2>
             <p className="muted" style={{ marginTop: "6px" }}>
               {isId
-                ? "MSync adalah fork independen dari Mihon. Mulai dari HP, komputer, atau browser — koleksi dan progres tetap tersinkron."
-                : "MSync is an independent fork of Mihon. Start on Android, desktop, or the browser — your library and progress stay in sync."}
+                ? "Komikumo adalah fork independen dari Mihon. Mulai dari HP, komputer, atau browser — koleksi dan progres tetap tersinkron."
+                : "Komikumo is an independent fork of Mihon. Start on Android, desktop, or the browser — your library and progress stay in sync."}
             </p>
           </div>
         </div>
@@ -134,7 +134,7 @@ export function DownloadPage({
         <div className="platform-grid">
           <article className="dl-card featured">
             <span className="badge accent">{isId ? "DIREKOMENDASIKAN" : "RECOMMENDED"}</span>
-            <h3>MSync Android</h3>
+            <h3>Komikumo Android</h3>
             <p className="muted">
               {isId
                 ? `APK Standard arm64-v8a ${stableFeed.tag_name} untuk hampir semua HP & tablet Android modern (64-bit). Package ID id.glcode.mihonsync — terpasang berdampingan aman dengan Mihon resmi (app.mihon). Android 8.0 (API 26)+.`
@@ -150,7 +150,7 @@ export function DownloadPage({
 
           <article className="dl-card featured">
             <span className="badge teal">LINUX · MACOS · WINDOWS</span>
-            <h3>MSync Desktop (Tauri v2)</h3>
+            <h3>Komikumo Desktop (Tauri v2)</h3>
             <p className="muted">
               {isId
                 ? "Klien desktop native bebas CORS untuk BYOR plugins, Suwayomi, Komga, WebDAV, dan S3 — berbagi pustaka & progres halaman yang sama dengan HP Android."
@@ -164,15 +164,15 @@ export function DownloadPage({
                 rel="noopener noreferrer"
               >
                 {isId
-                  ? `Unduh MSync Desktop (${msyncReleases.desktopTag}) ↗`
-                  : `Download MSync Desktop (${msyncReleases.desktopTag}) ↗`}
+                  ? `Unduh Komikumo Desktop (${msyncReleases.desktopTag}) ↗`
+                  : `Download Komikumo Desktop (${msyncReleases.desktopTag}) ↗`}
               </a>
             </div>
           </article>
 
           <article className="dl-card featured">
             <span className="badge teal">IOS · IPADOS · BROWSER</span>
-            <h3>MSync Web Reader (PWA)</h3>
+            <h3>Komikumo Web Reader (PWA)</h3>
             <p className="muted">
               {isId
                 ? "Aplikasi pembaca local-first berbasis Rust WASM dengan BYOR plugins, CBZ, dan sinkronisasi 2 arah GLC Drive / WebDAV / S3. Di iOS: buka di Safari → Share → Add to Home Screen."
@@ -211,8 +211,8 @@ export function DownloadPage({
             <p className="muted" style={{ marginTop: "6px" }}>
               {isNightly
                 ? isId
-                  ? 'Package ID id.glcode.mihonsync.debug — terpasang berdampingan aman dengan MSync Stable & Mihon resmi. Memakai ikon ungu-indigo berlabel NIGHTLY dan nama aplikasi "MSync Nightly" agar tidak tertukar.'
-                  : 'Package ID id.glcode.mihonsync.debug — installs side-by-side safely alongside MSync Stable & official Mihon. Uses a distinct indigo-violet icon with a NIGHTLY badge and "MSync Nightly" app name so you won\'t mix them up.'
+                  ? 'Package ID id.glcode.mihonsync.debug — terpasang berdampingan aman dengan Komikumo Stable & Mihon resmi. Memakai ikon ungu-indigo berlabel NIGHTLY dan nama aplikasi "Komikumo Nightly" agar tidak tertukar.'
+                  : 'Package ID id.glcode.mihonsync.debug — installs side-by-side safely alongside Komikumo Stable & official Mihon. Uses a distinct indigo-violet icon with a NIGHTLY badge and "Komikumo Nightly" app name so you won\'t mix them up.'
                 : isId
                   ? "Clean, No-GMS, Universal, armeabi-v7a, Nightly, dan Obtainium. Package ID id.glcode.mihonsync tetap sama."
                   : "Clean, No-GMS, Universal, armeabi-v7a, Nightly, and Obtainium. Package ID id.glcode.mihonsync stays the same."}
@@ -435,7 +435,7 @@ export function DownloadPage({
         </div>
       </section>
 
-      <section className="panel" aria-label="MSync Exp">
+      <section className="panel" aria-label="Komikumo Exp">
         <div className="section-head wrap-head">
           <div>
             <p className="kicker">
@@ -443,11 +443,11 @@ export function DownloadPage({
                 ? "EDISI ANDROID KEDUA · EKSPERIMENTAL"
                 : "SECOND ANDROID EDITION · EXPERIMENTAL"}
             </p>
-            <h2>{`MSync Exp (${msyncReleases.androidTag})`}</h2>
+            <h2>{`Komikumo Exp (${msyncReleases.androidTag})`}</h2>
             <p className="muted">
               {isId
-                ? "Package ID id.glcode.msync — terpasang berdampingan aman dengan MSync di HP yang sama dan berbagi koleksi lewat GLC Cloud Sync."
-                : "Package ID id.glcode.msync — installs side-by-side safely alongside MSync on the same phone and shares your library via GLC Cloud Sync."}
+                ? "Package ID id.glcode.msync — terpasang berdampingan aman dengan Komikumo di HP yang sama dan berbagi koleksi lewat GLC Cloud Sync."
+                : "Package ID id.glcode.msync — installs side-by-side safely alongside Komikumo on the same phone and shares your library via GLC Cloud Sync."}
             </p>
           </div>
           <span className="badge gold">
@@ -464,13 +464,13 @@ export function DownloadPage({
             </span>
             <h3>
               {isId
-                ? "MSync Exp Full APK (Ekstensi APK Opt-in)"
-                : "MSync Exp Full APK (External APK Opt-in)"}
+                ? "Komikumo Exp Full APK (Ekstensi APK Opt-in)"
+                : "Komikumo Exp Full APK (External APK Opt-in)"}
             </h3>
             <p className="muted">
               {isId
-                ? "UI kasual ala Webtoon/Apple Books, rating & komentar chapter komunitas, unduh chapter offline + notifikasi progres native, PLUS dukungan opt-in ekstensi .apk pihak ketiga standar (install privat 1-tap atau pakai ekstensi yang sudah terpasang di HP). MSync tidak menyediakan atau berafiliasi dengan repo pihak ketiga mana pun."
-                : "Casual Webtoon/Apple Books UI, community ratings & chapter comments, offline chapter downloads with native progress notifications, PLUS opt-in external .apk extension support (1-tap private install or reuse installed extensions). MSync does not provide or affiliate with any third-party repositories."}
+                ? "UI kasual ala Webtoon/Apple Books, rating & komentar chapter komunitas, unduh chapter offline + notifikasi progres native, PLUS dukungan opt-in ekstensi .apk pihak ketiga standar (install privat 1-tap atau pakai ekstensi yang sudah terpasang di HP). Komikumo tidak menyediakan atau berafiliasi dengan repo pihak ketiga mana pun."
+                : "Casual Webtoon/Apple Books UI, community ratings & chapter comments, offline chapter downloads with native progress notifications, PLUS opt-in external .apk extension support (1-tap private install or reuse installed extensions). Komikumo does not provide or affiliate with any third-party repositories."}
             </p>
             <div className="dl-actions">
               <a className="btn-secondary" href={msyncReleases.androidFullApkUrl}>
@@ -500,7 +500,9 @@ export function DownloadPage({
               {isId ? "CLEAN EDITION · ZERO APK LOADER" : "CLEAN EDITION · ZERO APK LOADER"}
             </span>
             <h3>
-              {isId ? "MSync Exp Store Clean APK (~2 MB)" : "MSync Exp Store Clean APK (~2 MB)"}
+              {isId
+                ? "Komikumo Exp Store Clean APK (~2 MB)"
+                : "Komikumo Exp Store Clean APK (~2 MB)"}
             </h3>
             <p className="muted">
               {isId
@@ -594,8 +596,8 @@ export function DownloadPage({
                 </td>
                 <td>
                   {isId
-                    ? "Pengguna kasual yang ingin UI baru ala Webtoon/Web + plugin portabel (berdampingan dengan MSync)"
-                    : "Casual readers wanting the new Webtoon/Web UI + portable plugins (installs side-by-side with MSync)"}
+                    ? "Pengguna kasual yang ingin UI baru ala Webtoon/Web + plugin portabel (berdampingan dengan Komikumo)"
+                    : "Casual readers wanting the new Webtoon/Web UI + portable plugins (installs side-by-side with Komikumo)"}
                 </td>
               </tr>
             </tbody>

@@ -45,8 +45,8 @@ export function FaqPage({ lang }: FaqPageProps) {
       <div className="dl-actions" style={{ marginTop: "18px" }}>
         <a className="btn-primary" href={WEB_READER_URL} target="_blank" rel="noopener noreferrer">
           {isId
-            ? "Buka MSync Web Reader (msync-app.glcode.id) ↗"
-            : "Open MSync Web Reader (msync-app.glcode.id) ↗"}
+            ? "Buka Komikumo Web Reader (msync-app.glcode.id) ↗"
+            : "Open Komikumo Web Reader (msync-app.glcode.id) ↗"}
         </a>
         <a
           className="btn-ghost"

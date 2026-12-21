@@ -42,7 +42,7 @@ describe("DownloadPage & Nightly release channel", () => {
     const { rerender, onChannelChange } = renderDownload();
 
     expect(
-      screen.getByRole("heading", { name: `MSync Android ${FALLBACK_STABLE_FEED.tag_name}` }),
+      screen.getByRole("heading", { name: `Komikumo Android ${FALLBACK_STABLE_FEED.tag_name}` }),
     ).toBeTruthy();
     expect(screen.getByText(/id\.glcode\.mihonsync —/)).toBeTruthy();
     expect(screen.getByRole("link", { name: /Unduh Clean APK/i })).toBeTruthy();
@@ -65,7 +65,7 @@ describe("DownloadPage & Nightly release channel", () => {
 
     expect(
       screen.getByRole("heading", {
-        name: `MSync Android Nightly ${FALLBACK_NIGHTLY_FEED.tag_name}`,
+        name: `Komikumo Android Nightly ${FALLBACK_NIGHTLY_FEED.tag_name}`,
       }),
     ).toBeTruthy();
     expect(screen.getAllByText(/id\.glcode\.mihonsync\.debug/).length).toBeGreaterThanOrEqual(1);
@@ -84,12 +84,12 @@ describe("DownloadPage & Nightly release channel", () => {
     renderDownload();
 
     const platforms = screen.getByRole("region", { name: /platform utama/i });
-    expect(within(platforms).getByRole("heading", { name: /MSync Android/i })).toBeTruthy();
+    expect(within(platforms).getByRole("heading", { name: /Komikumo Android/i })).toBeTruthy();
     expect(
-      within(platforms).getByRole("heading", { name: /MSync Desktop \(Tauri v2\)/i }),
+      within(platforms).getByRole("heading", { name: /Komikumo Desktop \(Tauri v2\)/i }),
     ).toBeTruthy();
     expect(
-      within(platforms).getByRole("heading", { name: /MSync Web Reader \(PWA\)/i }),
+      within(platforms).getByRole("heading", { name: /Komikumo Web Reader \(PWA\)/i }),
     ).toBeTruthy();
     expect(within(platforms).getByText("ANDROID · DESKTOP · WEB READER PWA")).toBeTruthy();
 
@@ -103,7 +103,7 @@ describe("DownloadPage & Nightly release channel", () => {
     );
 
     const desktopCta = within(platforms).getByRole("link", {
-      name: new RegExp(`Unduh MSync Desktop \\(${FALLBACK_MSYNC_RELEASES.desktopTag}\\)`, "i"),
+      name: new RegExp(`Unduh Komikumo Desktop \\(${FALLBACK_MSYNC_RELEASES.desktopTag}\\)`, "i"),
     });
     expect(desktopCta.getAttribute("href")).toBe(FALLBACK_MSYNC_RELEASES.desktopReleaseUrl);
 
@@ -125,9 +125,9 @@ describe("DownloadPage & Nightly release channel", () => {
       within(secondary).getByRole("button", { name: /Salin URL Preset/i }).className,
     ).toContain("btn-secondary");
 
-    const exp = screen.getByRole("region", { name: /MSync Exp/i });
+    const exp = screen.getByRole("region", { name: /Komikumo Exp/i });
     expect(within(exp).queryByText(/DIREKOMENDASIKAN/)).toBeNull();
-    expect(within(exp).queryByText(/MSync Android Experimental/)).toBeNull();
+    expect(within(exp).queryByText(/Komikumo Android Experimental/)).toBeNull();
     const fullApk = within(exp).getByRole("link", { name: /Unduh Full APK/i });
     expect(fullApk.className).toContain("btn-secondary");
     expect(fullApk.getAttribute("href")).toBe(FALLBACK_MSYNC_RELEASES.androidFullApkUrl);
@@ -142,7 +142,7 @@ describe("DownloadPage & Nightly release channel", () => {
       { tag_name: "update-feed", prerelease: true, draft: false, assets: [] },
       {
         tag_name: "r8421",
-        name: "MSync Nightly r8421",
+        name: "Komikumo Nightly r8421",
         prerelease: true,
         draft: false,
         published_at: "2026-12-18T12:00:00Z",
@@ -156,7 +156,7 @@ describe("DownloadPage & Nightly release channel", () => {
       },
       {
         tag_name: "v0.21.3-sync.58",
-        name: "MSync v0.21.3-sync.58",
+        name: "Komikumo v0.21.3-sync.58",
         prerelease: false,
         draft: false,
         published_at: "2026-12-17T01:07:54Z",

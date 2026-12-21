@@ -24,8 +24,8 @@ export const HELP_TOPICS: HelpTopicMeta[] = [
     kickerEn: "GETTING STARTED",
     titleId: "Install Aplikasi & Pilih Perangkat",
     titleEn: "Install the App & Choose Your Device",
-    summaryId: "Pilih MSync Android, Desktop, MSync Exp, atau iPhone/iPad PWA.",
-    summaryEn: "Pick MSync Android, Desktop, MSync Exp, or iPhone/iPad PWA.",
+    summaryId: "Pilih Komikumo Android, Desktop, Komikumo Exp, atau iPhone/iPad PWA.",
+    summaryEn: "Pick Komikumo Android, Desktop, Komikumo Exp, or iPhone/iPad PWA.",
     keywords: [
       "install",
       "pasang",

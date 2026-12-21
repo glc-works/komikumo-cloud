@@ -72,11 +72,11 @@ function fallbackAsset(suffix: string, tag = FALLBACK_TAG): ReleaseAsset {
 export const FALLBACK_STABLE_FEED: ReleaseFeed = {
   channel: "stable",
   tag_name: FALLBACK_TAG,
-  name: `MSync ${FALLBACK_TAG}`,
+  name: `Komikumo ${FALLBACK_TAG}`,
   published_at: "2026-12-17T01:07:54Z",
   html_url: `https://github.com/${MIHON_SYNC_REPO}/releases/tag/${FALLBACK_TAG}`,
   body: [
-    "- Cross-device installed Portable Plugin sync with SHA-256 verified auto-install & NSFW vault isolation (full parity with MSync Web PWA)",
+    "- Cross-device installed Portable Plugin sync with SHA-256 verified auto-install & NSFW vault isolation (full parity with Komikumo Web PWA)",
     "- Verified Android App Links (msync.glcode.id/oauth/callback) & folder-scoped drive.app OAuth",
     "- In-reader Chapter Comments, Social v2 & zero-PII telemetry toggle",
     "- 1-tap Free GLC ID signup (500 MB Drive/Mail) & FOSS Clean / No-GMS builds",
@@ -94,7 +94,7 @@ export const FALLBACK_STABLE_FEED: ReleaseFeed = {
       published_at: "2026-12-17T01:07:54Z",
       body: [
         "- Cross-device installed Portable Plugin sync (`portableInstalledPlugins`) with SHA-256 verified auto-install, repo anchoring, and LWW uninstall tombstones",
-        "- Scoped GLC Drive WebDAV prefix sync parity with MSync Web PWA",
+        "- Scoped GLC Drive WebDAV prefix sync parity with Komikumo Web PWA",
       ].join("\n"),
     },
     {
@@ -120,10 +120,10 @@ export const FALLBACK_STABLE_FEED: ReleaseFeed = {
 export const FALLBACK_NIGHTLY_FEED: ReleaseFeed = {
   channel: "nightly",
   tag_name: FALLBACK_NIGHTLY_TAG,
-  name: `MSync Nightly ${FALLBACK_NIGHTLY_TAG}`,
+  name: `Komikumo Nightly ${FALLBACK_NIGHTLY_TAG}`,
   published_at: "2026-12-18T08:55:59Z",
   html_url: `https://github.com/${MIHON_SYNC_REPO}/releases/tag/${FALLBACK_NIGHTLY_TAG}`,
-  body: `MSync nightly (${FALLBACK_NIGHTLY_TAG}) — package id.glcode.mihonsync.debug (side-by-side with stable).`,
+  body: `Komikumo nightly (${FALLBACK_NIGHTLY_TAG}) — package id.glcode.mihonsync.debug (side-by-side with stable).`,
   assets: [
     fallbackAsset("arm64-v8a", FALLBACK_NIGHTLY_TAG),
     fallbackAsset("universal", FALLBACK_NIGHTLY_TAG),
@@ -218,7 +218,7 @@ export function selectChannelFeedFromGitHubReleases(
   return {
     channel,
     tag_name: latest.tag_name,
-    name: latest.name || `MSync ${latest.tag_name}`,
+    name: latest.name || `Komikumo ${latest.tag_name}`,
     published_at: latest.published_at || "",
     body: latest.body || "",
     html_url:
@@ -258,7 +258,7 @@ export async function fetchMsyncReleases(signal?: AbortSignal): Promise<MsyncRel
   });
   if (!res.ok) throw new Error(`GitHub API HTTP ${res.status}`);
   const items = (await res.json()) as GitHubReleaseApiItem[];
-  if (!Array.isArray(items)) throw new Error("Invalid MSync releases response");
+  if (!Array.isArray(items)) throw new Error("Invalid Komikumo releases response");
   const published = items.filter((item) => !item.draft && item.tag_name);
   const androidRel = published.find((item) => (item.tag_name || "").startsWith("android-v"));
   const desktopRel = published.find((item) => (item.tag_name || "").startsWith("desktop-v"));

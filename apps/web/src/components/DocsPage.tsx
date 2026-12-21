@@ -128,13 +128,13 @@ export function DocsPage({
               </h2>
               <p className="muted">
                 {isId
-                  ? "MSync berasal dari akarnya sebagai fork independen Mihon dengan sinkronisasi lintas perangkat (Sync) sebagai fitur utamanya — dengan huruf M yang juga melambangkan Manga, Manhwa, Manhua, dan komik. Package ID dan cadangan .tachibk tetap kompatibel untuk migrasi."
-                  : "MSync comes from its origin as an independent fork of Mihon built around multi-device Sync as its core feature — with M also standing for Manga, Manhwa, Manhua, and comics. Package IDs and .tachibk backups stay compatible for migration."}
+                  ? "Komikumo berasal dari akarnya sebagai fork independen Mihon dengan sinkronisasi lintas perangkat (Sync) sebagai fitur utamanya — dengan huruf M yang juga melambangkan Manga, Manhwa, Manhua, dan komik. Package ID dan cadangan .tachibk tetap kompatibel untuk migrasi."
+                  : "Komikumo comes from its origin as an independent fork of Mihon built around multi-device Sync as its core feature — with M also standing for Manga, Manhwa, Manhua, and comics. Package IDs and .tachibk backups stay compatible for migration."}
               </p>
               <div className="cards-3" style={{ marginTop: "14px" }}>
                 <div className="guide-tip-card">
                   <span className="badge accent">ANDROID · UTAMA</span>
-                  <strong>MSync Android</strong>
+                  <strong>Komikumo Android</strong>
                   <p className="muted">
                     {isId
                       ? "Pilihan utama di HP/tablet Android (package ID id.glcode.mihonsync). Mendukung penuh ekstensi Mihon, plugin portabel, Private Vault, dan Cloud Sync."
@@ -143,16 +143,16 @@ export function DocsPage({
                 </div>
                 <div className="guide-tip-card">
                   <span className="badge teal">PC · MAC · LINUX · EXP</span>
-                  <strong>MSync Desktop &amp; MSync Exp</strong>
+                  <strong>Komikumo Desktop &amp; Komikumo Exp</strong>
                   <p className="muted">
                     {isId
-                      ? "Klien desktop native (Windows, macOS, Linux) serta edisi kedua MSync Exp Android (id.glcode.msync) yang sinkron dua arah."
-                      : "Native desktop client (Windows, macOS, Linux) plus the secondary MSync Exp Android edition (id.glcode.msync) syncing two-way."}
+                      ? "Klien desktop native (Windows, macOS, Linux) serta edisi kedua Komikumo Exp Android (id.glcode.msync) yang sinkron dua arah."
+                      : "Native desktop client (Windows, macOS, Linux) plus the secondary Komikumo Exp Android edition (id.glcode.msync) syncing two-way."}
                   </p>
                 </div>
                 <div className="guide-tip-card">
                   <span className="badge gold">IPHONE · IPAD · BROWSER</span>
-                  <strong>MSync Web Reader (PWA)</strong>
+                  <strong>Komikumo Web Reader (PWA)</strong>
                   <p className="muted">
                     {isId
                       ? "Tanpa App Store — buka msync-app.glcode.id di Safari lalu pilih Share → Add to Home Screen."
@@ -198,8 +198,8 @@ export function DocsPage({
                       : "Installs cleanly side-by-side:"}
                   </strong>{" "}
                   {isId
-                    ? "MSync Android memakai package ID id.glcode.mihonsync (Nightly: id.glcode.mihonsync.debug), sehingga tidak menimpa Mihon resmi (app.mihon) ataupun MSync Exp (id.glcode.msync)."
-                    : "MSync Android uses package ID id.glcode.mihonsync (Nightly: id.glcode.mihonsync.debug), so it never overwrites official Mihon (app.mihon) or MSync Exp (id.glcode.msync)."}
+                    ? "Komikumo Android memakai package ID id.glcode.mihonsync (Nightly: id.glcode.mihonsync.debug), sehingga tidak menimpa Mihon resmi (app.mihon) ataupun Komikumo Exp (id.glcode.msync)."
+                    : "Komikumo Android uses package ID id.glcode.mihonsync (Nightly: id.glcode.mihonsync.debug), so it never overwrites official Mihon (app.mihon) or Komikumo Exp (id.glcode.msync)."}
                 </li>
                 <li>
                   <strong>{isId ? "Untuk iPhone / iPad:" : "On iPhone / iPad:"}</strong>{" "}
@@ -227,8 +227,8 @@ export function DocsPage({
               </h2>
               <p className="muted">
                 {isId
-                  ? "MSync adalah pembaca netral yang tidak menyertakan, menghosting, maupun merekomendasikan sumber komik pihak ketiga mana pun. Kamu bebas membawa sumber sendiri — baik file lokal (.cbz/.zip), server pribadi (Suwayomi/Komga), karya orisinal MSync Creators, maupun URL repositori milikmu sendiri."
-                  : "MSync is a neutral reader that ships with zero bundled third-party sources and does not host, provide, or endorse external content repositories. You bring your own sources — local archives (.cbz/.zip), self-hosted servers (Suwayomi/Komga), original MSync Creators works, or your own repository URLs."}
+                  ? "Komikumo adalah pembaca netral yang tidak menyertakan, menghosting, maupun merekomendasikan sumber komik pihak ketiga mana pun. Kamu bebas membawa sumber sendiri — baik file lokal (.cbz/.zip), server pribadi (Suwayomi/Komga), karya orisinal Komikumo Creators, maupun URL repositori milikmu sendiri."
+                  : "Komikumo is a neutral reader that ships with zero bundled third-party sources and does not host, provide, or endorse external content repositories. You bring your own sources — local archives (.cbz/.zip), self-hosted servers (Suwayomi/Komga), original Komikumo Creators works, or your own repository URLs."}
               </p>
             </section>
 
@@ -244,7 +244,7 @@ export function DocsPage({
                 </h3>
                 <ol className="steps-list">
                   <li>
-                    <strong>{isId ? "Di MSync Android:" : "In MSync Android:"}</strong>{" "}
+                    <strong>{isId ? "Di Komikumo Android:" : "In Komikumo Android:"}</strong>{" "}
                     {isId
                       ? "Masuk Lainnya → Pengaturan → Jelajah → Repo ekstensi → ketuk Tambah, lalu masukkan URL indeks repo milikmu:"
                       : "Open More → Settings → Browse → Extension repos → tap Add, and enter your own repository index URL:"}
@@ -272,12 +272,12 @@ export function DocsPage({
                   <li>
                     <strong>
                       {isId
-                        ? "Di MSync Desktop / Web / MSync Exp:"
-                        : "In MSync Desktop / Web / MSync Exp:"}
+                        ? "Di Komikumo Desktop / Web / Komikumo Exp:"
+                        : "In Komikumo Desktop / Web / Komikumo Exp:"}
                     </strong>{" "}
                     {isId
-                      ? "Buka tab Browse → Portable Plugins untuk menempel URL index.json (berjalan di semua platform termasuk PC & iOS). Khusus MSync Exp Full APK, tersedia juga panel Android APK Extensions."
-                      : "Open Browse → Portable Plugins to add an index.json repo (runs across Android, Desktop, Web, and iOS). MSync Exp Full APK also includes an opt-in Android APK Extensions panel."}
+                      ? "Buka tab Browse → Portable Plugins untuk menempel URL index.json (berjalan di semua platform termasuk PC & iOS). Khusus Komikumo Exp Full APK, tersedia juga panel Android APK Extensions."
+                      : "Open Browse → Portable Plugins to add an index.json repo (runs across Android, Desktop, Web, and iOS). Komikumo Exp Full APK also includes an opt-in Android APK Extensions panel."}
                   </li>
                 </ol>
               </section>
@@ -294,11 +294,13 @@ export function DocsPage({
                 <ol className="steps-list">
                   <li>
                     <strong>
-                      {isId ? "Local Source (MSync Android):" : "Local Source (MSync Android):"}
+                      {isId
+                        ? "Local Source (Komikumo Android):"
+                        : "Local Source (Komikumo Android):"}
                     </strong>{" "}
                     {isId
-                      ? "Simpan folder seri berisi file .cbz / .zip / gambar di dalam folder local/ pada direktori penyimpanan MSync (Pengaturan → Data & penyimpanan). Metadata ComicInfo.xml dibaca otomatis."
-                      : "Place series folders containing .cbz / .zip / image files inside the local/ folder of your MSync storage directory (Settings → Data and storage). ComicInfo.xml metadata is parsed automatically."}
+                      ? "Simpan folder seri berisi file .cbz / .zip / gambar di dalam folder local/ pada direktori penyimpanan Komikumo (Pengaturan → Data & penyimpanan). Metadata ComicInfo.xml dibaca otomatis."
+                      : "Place series folders containing .cbz / .zip / image files inside the local/ folder of your Komikumo storage directory (Settings → Data and storage). ComicInfo.xml metadata is parsed automatically."}
                   </li>
                   <li>
                     <strong>
@@ -345,18 +347,18 @@ export function DocsPage({
                       : "Restore official Mihon backup (.tachibk):"}
                   </strong>{" "}
                   {isId
-                    ? "Di Mihon resmi buka Pengaturan → Data & penyimpanan → Buat cadangan. Lalu di MSync Android buka Pengaturan → Data & penyimpanan → Pulihkan cadangan."
-                    : "In official Mihon go to Settings → Data and storage → Create backup. Then in MSync Android open Settings → Data and storage → Restore backup."}
+                    ? "Di Mihon resmi buka Pengaturan → Data & penyimpanan → Buat cadangan. Lalu di Komikumo Android buka Pengaturan → Data & penyimpanan → Pulihkan cadangan."
+                    : "In official Mihon go to Settings → Data and storage → Create backup. Then in Komikumo Android open Settings → Data and storage → Restore backup."}
                 </li>
                 <li>
                   <strong>
                     {isId ? "Login di perangkat kedua:" : "Sign in on your second device:"}
                   </strong>{" "}
                   {isId
-                    ? "Gunakan akun/storage yang sama di tablet Android, MSync Desktop, atau "
-                    : "Sign in with the same storage on an Android tablet, MSync Desktop, or "}
+                    ? "Gunakan akun/storage yang sama di tablet Android, Komikumo Desktop, atau "
+                    : "Sign in with the same storage on an Android tablet, Komikumo Desktop, or "}
                   <a href={WEB_READER_URL} target="_blank" rel="noopener noreferrer">
-                    MSync Web Reader ↗
+                    Komikumo Web Reader ↗
                   </a>
                   {isId
                     ? ". Setiap perangkat menulis delta gzipped (< 2 KB) ke foldernya sendiri sehingga hemat kuota dan bebas konflik."
@@ -372,8 +374,8 @@ export function DocsPage({
               </h3>
               <p className="muted">
                 {isId
-                  ? "MSync memindahkan riwayat baca, posisi halaman tengah bab (last_page_read), bookmark, dan tanggal fetch sekaligus — lengkap dengan pencocokan judul bab non-standar serta event MANGA_MIGRATED agar judul lama tidak bangkit kembali sebagai zombie di perangkat lain."
-                  : "MSync migrates reading history, mid-chapter last_page_read, bookmarks, and fetch dates together — with fallback matching for unnumbered chapters and atomic MANGA_MIGRATED tombstones so old entries never resurrect as zombies on peer devices."}
+                  ? "Komikumo memindahkan riwayat baca, posisi halaman tengah bab (last_page_read), bookmark, dan tanggal fetch sekaligus — lengkap dengan pencocokan judul bab non-standar serta event MANGA_MIGRATED agar judul lama tidak bangkit kembali sebagai zombie di perangkat lain."
+                  : "Komikumo migrates reading history, mid-chapter last_page_read, bookmarks, and fetch dates together — with fallback matching for unnumbered chapters and atomic MANGA_MIGRATED tombstones so old entries never resurrect as zombies on peer devices."}
               </p>
             </section>
           </>
@@ -401,8 +403,8 @@ export function DocsPage({
                   {isId ? "Pasang kategori ke profil yang tepat:" : "Attach categories explicitly:"}
                 </strong>{" "}
                 {isId
-                  ? "Saat menambah kategori baru di menu Edit kategori, MSync kini selalu menanyakan profil pemilik kategori tersebut (Main atau profil kustommu) agar tidak bercampur antar profil."
-                  : "When adding a new category under Edit categories, MSync asks which profile should own it so categories never leak across profiles."}
+                  ? "Saat menambah kategori baru di menu Edit kategori, Komikumo kini selalu menanyakan profil pemilik kategori tersebut (Main atau profil kustommu) agar tidak bercampur antar profil."
+                  : "When adding a new category under Edit categories, Komikumo asks which profile should own it so categories never leak across profiles."}
               </li>
               <li>
                 <strong>

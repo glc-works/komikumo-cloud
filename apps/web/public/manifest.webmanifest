@@ -1,17 +1,35 @@
 {
-  "name": "MSync — Manga, Manhwa & Manhua Hub & Multi-Device Sync",
-  "short_name": "MSync",
+  "name": "Komikumo — Manga, Manhwa & Manhua Hub & Multi-Device Sync",
+  "short_name": "Komikumo",
   "description": "Community catalog for manga, manhwa, and manhua with chapter discussions, original creators, and zero-server multi-device sync across Android, Desktop, and Web.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0f1116",
-  "theme_color": "#0f1116",
+  "background_color": "#202124",
+  "theme_color": "#202124",
   "icons": [
     {
-      "src": "/favicon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

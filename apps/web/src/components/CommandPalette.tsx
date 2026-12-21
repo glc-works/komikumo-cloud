@@ -172,7 +172,9 @@ export function CommandPalette({
                   className={(s) => (s.highlighted ? "cmd-item active" : "cmd-item")}
                 >
                   <span>
-                    {isId ? "MSync Creators (Self-Publishing)" : "MSync Creators (Self-Publishing)"}
+                    {isId
+                      ? "Komikumo Creators (Self-Publishing)"
+                      : "Komikumo Creators (Self-Publishing)"}
                   </span>
                   <CommandShortcut className="cmd-kbd">/creators</CommandShortcut>
                 </CommandItem>
@@ -234,7 +236,9 @@ export function CommandPalette({
                   className={(s) => (s.highlighted ? "cmd-item active" : "cmd-item")}
                 >
                   <span>
-                    {isId ? "Dukung MSync (Donasi & Sponsor)" : "Support MSync (Donate & Sponsors)"}
+                    {isId
+                      ? "Dukung Komikumo (Donasi & Sponsor)"
+                      : "Support Komikumo (Donate & Sponsors)"}
                   </span>
                   <CommandShortcut className="cmd-kbd">/support</CommandShortcut>
                 </CommandItem>
@@ -301,7 +305,7 @@ export function CommandPalette({
                   keywords={["pwa", "web", "baca", "read"]}
                   className={(s) => (s.highlighted ? "cmd-item active" : "cmd-item")}
                 >
-                  <span>{isId ? "Buka MSync Web Reader ↗" : "Open MSync Web Reader ↗"}</span>
+                  <span>{isId ? "Buka Komikumo Web Reader ↗" : "Open Komikumo Web Reader ↗"}</span>
                 </CommandItem>
                 <CommandItem
                   value="action:theme"

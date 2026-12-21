@@ -110,7 +110,7 @@ export function buildRouteSeo({
 }): RouteSeoMetadata {
   const isId = lang === "id";
   const defaultOgImage = isId ? OG_IMAGE_ID : OG_IMAGE_EN;
-  const defaultOgAlt = "MSync — Manga, Manhwa, Manhua Community Catalog & Multi-Device Sync";
+  const defaultOgAlt = "Komikumo — Manga, Manhwa, Manhua Community Catalog & Multi-Device Sync";
   const ogLocale = isId ? "id_ID" : "en_US";
   const indexRobots = "index, follow, max-image-preview:large, max-snippet:-1";
 
@@ -123,10 +123,10 @@ export function buildRouteSeo({
       activeList?.visibility === "private",
     );
     const title = activeList
-      ? `${activeList.title} — ${isId ? "List MSync" : "MSync List"}`
+      ? `${activeList.title} — ${isId ? "List Komikumo" : "Komikumo List"}`
       : isId
-        ? "List Bacaan — MSync"
-        : "Reading List — MSync";
+        ? "List Bacaan — Komikumo"
+        : "Reading List — Komikumo";
     const fallbackDesc = activeList?.ownerHandle
       ? isId
         ? `List kurasi oleh @${activeList.ownerHandle} di MSync. Lihat daftar lengkapnya langsung tanpa perlu memasang source.`
@@ -155,20 +155,20 @@ export function buildRouteSeo({
     const canonicalUrl = `${SITE_ORIGIN}${routeToPath("community", selectedWork.workId)}`;
     const fallbackDesc = isId
       ? `Baca sinopsis, rating pembaca, dan diskusi per chapter untuk ${selectedWork.title} di katalog komunitas MSync.`
-      : `Explore synopsis, reader ratings, and per-chapter discussions for ${selectedWork.title} on the MSync community catalog.`;
+      : `Explore synopsis, reader ratings, and per-chapter discussions for ${selectedWork.title} on the Komikumo community catalog.`;
     const ogImage =
       selectedWork.coverUrl && /^https:\/\//i.test(selectedWork.coverUrl)
         ? selectedWork.coverUrl
         : defaultOgImage;
     return {
-      title: `${selectedWork.title} — MSync`,
+      title: `${selectedWork.title} — Komikumo`,
       description: truncateDescription(selectedWork.synopsis || fallbackDesc),
       canonicalUrl,
       robots: indexRobots,
       ogType: "article",
       ogLocale,
       ogImage,
-      ogImageAlt: `${selectedWork.title} — MSync`,
+      ogImageAlt: `${selectedWork.title} — Komikumo`,
       jsonLd: buildWorkJsonLd(selectedWork, canonicalUrl),
     };
   }
@@ -179,11 +179,11 @@ export function buildRouteSeo({
     case "download":
       return {
         title: isId
-          ? "Unduh MSync — Android APK, Desktop & Web Reader PWA"
-          : "Download MSync — Android APK, Desktop & Web Reader PWA",
+          ? "Unduh Komikumo — Android APK, Desktop & Web Reader PWA"
+          : "Download Komikumo — Android APK, Desktop & Web Reader PWA",
         description: isId
-          ? "Unduh MSync (berakar dari Mihon + Sync untuk Manga, Manhwa & Manhua) untuk Android (standard, clean, nogms), Windows, macOS, Linux, atau buka MSync Web Reader."
-          : "Download MSync (born from Mihon + Sync for Manga, Manhwa & Manhua) for Android (standard, clean, nogms), Windows, macOS, Linux, or launch MSync Web Reader PWA.",
+          ? "Unduh Komikumo (sebelumnya MSync) untuk Android (standard, clean, nogms), Windows, macOS, Linux, atau buka Komikumo Web Reader untuk Manga, Manhwa & Manhua."
+          : "Download Komikumo (formerly MSync) for Android (standard, clean, nogms), Windows, macOS, Linux, or launch Komikumo Web Reader PWA for Manga, Manhwa & Manhua.",
         canonicalUrl,
         robots: indexRobots,
         ogType: "website",
@@ -195,13 +195,13 @@ export function buildRouteSeo({
     case "creators":
       return {
         title: creatorSlug
-          ? `${creatorSlug} — MSync Creators`
+          ? `${creatorSlug} — Komikumo Creators`
           : isId
-            ? "MSync Creators — Publikasi Komik, Manga & Manhwa Orisinal"
-            : "MSync Creators — Publish Original Manga, Manhwa & Comics",
+            ? "Komikumo Creators — Publikasi Komik, Manga & Manhwa Orisinal"
+            : "Komikumo Creators — Publish Original Manga, Manhwa & Comics",
         description: isId
-          ? "Temukan dan terbitkan karya manga, manhwa, dan webtoon orisinal langsung dari kreator di MSync Creators dengan lisensi jelas dan nol potongan iklan."
-          : "Discover and publish original manga, manhwa, and webtoons directly from rights-holding creators on MSync Creators.",
+          ? "Temukan dan terbitkan karya manga, manhwa, dan webtoon orisinal langsung dari kreator di Komikumo Creators dengan lisensi jelas dan nol potongan iklan."
+          : "Discover and publish original manga, manhwa, and webtoons directly from rights-holding creators on Komikumo Creators.",
         canonicalUrl,
         robots: indexRobots,
         ogType: "website",
@@ -213,11 +213,11 @@ export function buildRouteSeo({
     case "docs":
       return {
         title: isId
-          ? "Panduan Install & Sinkronisasi — MSync"
-          : "Install & Multi-Device Sync Guide — MSync",
+          ? "Panduan Install & Sinkronisasi — Komikumo"
+          : "Install & Multi-Device Sync Guide — Komikumo",
         description: isId
-          ? "Panduan 5 langkah memasang MSync, migrasi backup .tachibk dari Mihon, sinkronisasi zero-server (GLC Drive, WebDAV, S3), dan Private Vault terenkripsi."
-          : "5-step guide to install MSync, migrate .tachibk backups from Mihon, configure zero-server sync (GLC Drive, WebDAV, S3), and enable encrypted Private Vaults.",
+          ? "Panduan 5 langkah memasang Komikumo, migrasi backup .tachibk dari Mihon, sinkronisasi zero-server (GLC Drive, WebDAV, S3), dan Private Vault terenkripsi."
+          : "5-step guide to install Komikumo, migrate .tachibk backups from Mihon, configure zero-server sync (GLC Drive, WebDAV, S3), and enable encrypted Private Vaults.",
         canonicalUrl,
         robots: indexRobots,
         ogType: "website",
@@ -229,11 +229,11 @@ export function buildRouteSeo({
     case "faq":
       return {
         title: isId
-          ? "FAQ & Asal Nama MSync — Pertanyaan Umum"
-          : "FAQ & MSync Name Origin — Frequently Asked Questions",
+          ? "FAQ & Asal Nama Komikumo — Pertanyaan Umum"
+          : "FAQ & Komikumo Name Origin — Frequently Asked Questions",
         description: isId
-          ? "Asal nama MSync (Mihon + Sync, M untuk Manga/Manhwa/Manhua), cara pasang side-by-side dengan Mihon, kebijakan hak cipta, BYOR, OPDS/WebDAV, dan Private Vault."
-          : "Where the name MSync comes from (Mihon + Sync, M for Manga/Manhwa/Manhua), side-by-side install with Mihon, copyright policy, BYOR, OPDS/WebDAV, and Private Vaults.",
+          ? "Asal nama Komikumo (Komik + Kumo, sebelumnya MSync), cara pasang side-by-side dengan Mihon, kebijakan hak cipta, BYOR, OPDS/WebDAV, dan Private Vault."
+          : "Where the name Komikumo comes from (Komik + Kumo, formerly MSync), side-by-side install with Mihon, copyright policy, BYOR, OPDS/WebDAV, and Private Vaults.",
         canonicalUrl,
         robots: indexRobots,
         ogType: "website",
@@ -245,11 +245,11 @@ export function buildRouteSeo({
     case "plugin-builder":
       return {
         title: isId
-          ? "Plugin Builder Portabel (.msync-src.json) — MSync"
-          : "Portable Plugin Builder (.msync-src.json) — MSync",
+          ? "Plugin Builder Portabel (.msync-src.json) — Komikumo"
+          : "Portable Plugin Builder (.msync-src.json) — Komikumo",
         description: isId
-          ? "Buat dan uji plugin sumber non-APK portabel bertanda tangan Ed25519 untuk MSync di Android, Desktop, dan Web."
-          : "Build and test Ed25519-signed portable non-APK source plugins for MSync across Android, Desktop, and Web.",
+          ? "Buat dan uji plugin sumber non-APK portabel bertanda tangan Ed25519 untuk Komikumo di Android, Desktop, dan Web."
+          : "Build and test Ed25519-signed portable non-APK source plugins for Komikumo across Android, Desktop, and Web.",
         canonicalUrl,
         robots: indexRobots,
         ogType: "website",
@@ -260,10 +260,12 @@ export function buildRouteSeo({
       };
     case "changelogs":
       return {
-        title: isId ? "Catatan Rilis & Changelog — MSync" : "Release Notes & Changelogs — MSync",
+        title: isId
+          ? "Catatan Rilis & Changelog — Komikumo"
+          : "Release Notes & Changelogs — Komikumo",
         description: isId
-          ? "Riwayat rilis terbaru MSync Android, Desktop, dan Web Reader PWA lengkap dengan perbaikan sinkronisasi, format terbuka, dan keamanan."
-          : "Latest release notes for MSync Android, Desktop, and Web Reader PWA covering multi-device sync, open formats, and security updates.",
+          ? "Riwayat rilis terbaru Komikumo Android, Desktop, dan Web Reader PWA lengkap dengan perbaikan sinkronisasi, format terbuka, dan keamanan."
+          : "Latest release notes for Komikumo Android, Desktop, and Web Reader PWA covering multi-device sync, open formats, and security updates.",
         canonicalUrl,
         robots: indexRobots,
         ogType: "website",
@@ -274,10 +276,10 @@ export function buildRouteSeo({
       };
     case "support":
       return {
-        title: isId ? "Dukung MSync & GLC Works" : "Support MSync & GLC Works",
+        title: isId ? "Dukung Komikumo & GLC Works" : "Support Komikumo & GLC Works",
         description: isId
-          ? "Dukung pengembangan open-source MSync dan infrastruktur katalog komunitas bebas iklan."
-          : "Support open-source development of MSync and ad-free community catalog infrastructure.",
+          ? "Dukung pengembangan open-source Komikumo dan infrastruktur katalog komunitas bebas iklan."
+          : "Support open-source development of Komikumo and ad-free community catalog infrastructure.",
         canonicalUrl,
         robots: indexRobots,
         ogType: "website",
@@ -288,7 +290,7 @@ export function buildRouteSeo({
       };
     case "library":
       return {
-        title: isId ? "Pustakaku — MSync" : "My Library — MSync",
+        title: isId ? "Pustakaku — Komikumo" : "My Library — Komikumo",
         description: isId
           ? "Lacak status baca dan progres chapter pribadi milikmu di MSync."
           : "Track your personal reading status and chapter progress in MSync.",
@@ -302,10 +304,10 @@ export function buildRouteSeo({
       };
     case "lists":
       return {
-        title: isId ? "List Bacaan Komunitas — MSync" : "Community Reading Lists — MSync",
+        title: isId ? "List Bacaan Komunitas — Komikumo" : "Community Reading Lists — Komikumo",
         description: isId
           ? "Jelajahi playlist dan kategori bacaan publik dari komunitas MSync. Buka langsung tanpa perlu pasang source, atau simpan ke Pustakaku dalam 1 klik."
-          : "Explore public reading playlists and shared categories from the MSync community. Preview titles instantly without installing sources, or clone them to your library in one click.",
+          : "Explore public reading playlists and shared categories from the Komikumo community. Preview titles instantly without installing sources, or clone them to your library in one click.",
         canonicalUrl,
         robots: indexRobots,
         ogType: "website",
@@ -318,11 +320,11 @@ export function buildRouteSeo({
     default:
       return {
         title: isId
-          ? "MSync — Baca & Sinkronkan Manga, Manhwa, Manhua Lintas Perangkat"
-          : "MSync — Read & Sync Manga, Manhwa & Manhua Across Devices",
+          ? "Komikumo — Baca & Sinkronkan Manga, Manhwa, Manhua Lintas Perangkat"
+          : "Komikumo — Read & Sync Manga, Manhwa & Manhua Across Devices",
         description: isId
-          ? "MSync (berakar dari Mihon + Sync untuk Manga, Manhwa & Manhua): katalog komunitas, rating dan diskusi per chapter, karya kreator orisinal, serta sinkronisasi baca zero-server di Android, Desktop, dan Web."
-          : "MSync (from Mihon + Sync, and M for Manga, Manhwa & Manhua): open-source community catalog, chapter discussions, original creators, and zero-server reading sync across Android, Desktop, and Web.",
+          ? "Komikumo (sebelumnya MSync): katalog komunitas Manga, Manhwa & Manhua, rating dan diskusi per chapter, karya kreator orisinal, serta sinkronisasi baca zero-server di Android, Desktop, dan Web."
+          : "Komikumo (formerly MSync): open-source community catalog for Manga, Manhwa & Manhua, chapter discussions, original creators, and zero-server reading sync across Android, Desktop, and Web.",
         canonicalUrl,
         robots: indexRobots,
         ogType: "website",

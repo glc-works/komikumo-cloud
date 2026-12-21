@@ -560,7 +560,7 @@ export function ListsPage({
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                {isId ? "Buka di MSync Reader ↗" : "Open in MSync Reader ↗"}
+                {isId ? "Buka di Komikumo Reader ↗" : "Open in Komikumo Reader ↗"}
               </a>
               <button
                 type="button"
@@ -618,8 +618,8 @@ export function ListsPage({
 
             <p className="list-zero-source-note">
               {isId
-                ? "Semua judul & sampul dimuat langsung dari Katalog MSync tanpa perlu memasang source. Klik Ikuti List agar aplikasi MSync otomatis menambah judul baru setiap pembuat memperbarui list ini."
-                : "Every title and cover loads straight from the MSync Catalog with zero source setup. Follow this list so MSync automatically pulls new titles whenever the curator updates it."}
+                ? "Semua judul & sampul dimuat langsung dari Katalog Komikumo tanpa perlu memasang source. Klik Ikuti List agar aplikasi Komikumo otomatis menambah judul baru setiap pembuat memperbarui list ini."
+                : "Every title and cover loads straight from the Komikumo Catalog with zero source setup. Follow this list so Komikumo automatically pulls new titles whenever the curator updates it."}
             </p>
             {actionMsg && <p className="list-action-toast">{actionMsg}</p>}
           </div>
@@ -973,8 +973,8 @@ export function ListsPage({
         <div className="empty-state">
           <p>
             {isId
-              ? "Belum ada list atau kategori tersinkron. Sinkronkan dari aplikasi MSync dengan Akun GLC atau buat list baru di atas."
-              : "No synced categories or lists yet. Sync from MSync with your GLC Account or create a new list above."}
+              ? "Belum ada list atau kategori tersinkron. Sinkronkan dari aplikasi Komikumo dengan Akun GLC atau buat list baru di atas."
+              : "No synced categories or lists yet. Sync from Komikumo with your GLC Account or create a new list above."}
           </p>
         </div>
       ) : (

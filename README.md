@@ -1,12 +1,12 @@
-# MSync Cloud
+# Komikumo Cloud (formerly MSync Cloud)
 
-Open-source Public Hub & backend monorepo for **[MSync](https://github.com/glc-works/mihon-sync)** — an independent fork of Mihon — unifying the **Community & Canonical Catalog Hub** (`https://msync.glcode.id/`), **Download / Docs / FAQ**, **Android App Links & Obtainium preset**, and **Rust API** (`https://msync-api.glcode.id`).
+Open-source Public Hub & backend monorepo for **[Komikumo](https://github.com/glc-works/mihon-sync)** — unifying the **Community & Canonical Catalog Hub** (`https://msync.glcode.id/`), **Download / Docs / FAQ**, **Android App Links & Obtainium preset**, and **Rust API** (`https://msync-api.glcode.id`).
 
-> **Why MSync?** The name **MSync** comes from its origin as an independent fork of [Mihon](https://github.com/mihonapp/mihon) built around zero-server multi-device **Sync**, while **M** also stands for **Manga, Manhwa, Manhua**, and comics unified across every screen.
+> **About Komikumo (コミクモ):** Formerly known as **MSync**, **Komikumo** combines *Komik* (comics) and *Kumo* (cloud) — an open-source ecosystem for reading and syncing Manga, Manhwa, Manhua, and comics across Android, Desktop, and Web with zero central sync servers.
 
 - **Public Hub & Community:** <https://msync.glcode.id/>
-- **MSync Web Reader (PWA):** <https://msync-app.glcode.id/> ([`glc-works/msync`](https://github.com/glc-works/msync))
-- **Android App (MSync):** [`glc-works/mihon-sync`](https://github.com/glc-works/mihon-sync)
+- **Komikumo Web Reader (PWA):** <https://msync-app.glcode.id/> ([`glc-works/msync`](https://github.com/glc-works/msync))
+- **Android App (Komikumo):** [`glc-works/mihon-sync`](https://github.com/glc-works/mihon-sync)
 
 ## Monorepo Structure
 
@@ -35,6 +35,6 @@ Copyright © 2026 **GLC Works**.
 
 This repository is dual-licensed:
 
-- **Open Source (`AGPL-3.0-only`):** Licensed under the [GNU Affero General Public License v3.0](./LICENSE). You are free to use, study, modify, and self-host MSync Cloud, provided that any distributed or network-hosted modifications are also made available under the AGPL-3.0 license.
-- **Commercial License:** If you wish to use or host MSync Cloud in a proprietary/closed-source commercial service without the obligations of AGPL-3.0, please contact **GLC Works** (<https://glcode.id>) to obtain a separate commercial license.
+- **Open Source (`AGPL-3.0-only`):** Licensed under the [GNU Affero General Public License v3.0](./LICENSE). You are free to use, study, modify, and self-host Komikumo Cloud, provided that any distributed or network-hosted modifications are also made available under the AGPL-3.0 license.
+- **Commercial License:** If you wish to use or host Komikumo Cloud in a proprietary/closed-source commercial service without the obligations of AGPL-3.0, please contact **GLC Works** (<https://glcode.id>) to obtain a separate commercial license.
 

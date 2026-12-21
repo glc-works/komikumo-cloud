@@ -327,7 +327,7 @@ export function CommunityDetail({
   useEffect(() => {
     if (!selected) return;
     const prevTitle = document.title;
-    document.title = `${selected.canonicalTitle} — MSync`;
+    document.title = `${selected.canonicalTitle} — Komikumo`;
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") onClose();
     };

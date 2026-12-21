@@ -6,23 +6,23 @@ test("buildRouteSeo generates localized titles, canonicals, and OG images per ro
   const homeId = buildRouteSeo({ page: "community", lang: "id" });
   assert.equal(homeId.canonicalUrl, `${SITE_ORIGIN}/`);
   assert.equal(homeId.ogImage, `${SITE_ORIGIN}/assets/og-card.png`);
-  assert.match(homeId.title, /MSync.*Manga.*Manhwa.*Manhua/i);
-  assert.match(homeId.description, /Mihon/i);
+  assert.match(homeId.title, /Komikumo.*Manga.*Manhwa.*Manhua/i);
+  assert.match(homeId.description, /Komikumo/i);
 
   const homeEn = buildRouteSeo({ page: "community", lang: "en" });
   assert.equal(homeEn.ogImage, `${SITE_ORIGIN}/assets/og-card-en.png`);
   assert.equal(homeEn.ogLocale, "en_US");
-  assert.match(homeEn.description, /Mihon \+ Sync/i);
+  assert.match(homeEn.description, /Komikumo/i);
 
   const downloadEn = buildRouteSeo({ page: "download", lang: "en" });
   assert.equal(downloadEn.canonicalUrl, `${SITE_ORIGIN}/download`);
-  assert.match(downloadEn.title, /Download MSync/);
+  assert.match(downloadEn.title, /Download Komikumo/);
 
   const library = buildRouteSeo({ page: "library", lang: "en" });
   assert.equal(library.robots, "noindex, nofollow");
 });
 
-test("buildRouteSeo emits FAQPage JSON-LD with MSync name origin on /faq", () => {
+test("buildRouteSeo emits FAQPage JSON-LD with Komikumo name origin on /faq", () => {
   const faqEn = buildRouteSeo({ page: "faq", lang: "en" });
   assert.equal(faqEn.canonicalUrl, `${SITE_ORIGIN}/faq`);
   assert.ok(faqEn.jsonLd);
@@ -30,12 +30,12 @@ test("buildRouteSeo emits FAQPage JSON-LD with MSync name origin on /faq", () =>
 
   const entities = faqEn.jsonLd.mainEntity;
   assert.ok(Array.isArray(entities) && entities.length >= 7);
-  assert.match(entities[0].name, /MSync/i);
-  assert.match(entities[0].acceptedAnswer.text, /Mihon/i);
+  assert.match(entities[0].name, /Komikumo/i);
+  assert.match(entities[0].acceptedAnswer.text, /Komikumo/i);
   assert.match(entities[0].acceptedAnswer.text, /Manga, Manhwa, Manhua/i);
 
   const faqId = buildFaqJsonLd("id");
-  assert.match(faqId.mainEntity[0].acceptedAnswer.text, /Mihon/i);
+  assert.match(faqId.mainEntity[0].acceptedAnswer.text, /Komikumo/i);
   assert.match(faqId.mainEntity[0].acceptedAnswer.text, /Manga, Manhwa, Manhua/i);
 });
 

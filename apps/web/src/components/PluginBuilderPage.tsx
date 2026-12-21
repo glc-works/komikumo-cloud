@@ -643,7 +643,7 @@ export function PluginBuilderPage({ lang }: Props) {
                         target="_blank"
                         rel="noopener noreferrer"
                       >
-                        {isId ? "Tes di MSync ↗" : "Test in MSync ↗"}
+                        {isId ? "Tes di Komikumo ↗" : "Test in Komikumo ↗"}
                       </a>
                     </div>
 
@@ -785,7 +785,7 @@ export function PluginBuilderPage({ lang }: Props) {
                             target="_blank"
                             rel="noopener noreferrer"
                           >
-                            {isId ? "Pasang Repo di MSync ↗" : "Add Repo to MSync ↗"}
+                            {isId ? "Pasang Repo di Komikumo ↗" : "Add Repo to Komikumo ↗"}
                           </a>
                           <button
                             type="button"
@@ -884,8 +884,8 @@ export function PluginBuilderPage({ lang }: Props) {
           <h3>{isId ? "Impor Langsung untuk Uji Coba" : "Import Locally to Test"}</h3>
           <p className="muted">
             {isId
-              ? "Unduh file .msync-src.json, buka MSync (Web / Desktop / Android) → Sources → Import .msync-src.json. Langsung bisa dicoba tanpa upload ke server mana pun."
-              : "Download .msync-src.json, open MSync (Web / Desktop / Android) → Sources → Import .msync-src.json. Test instantly with zero hosting required."}
+              ? "Unduh file .msync-src.json, buka Komikumo (Web / Desktop / Android) → Sources → Import .msync-src.json. Langsung bisa dicoba tanpa upload ke server mana pun."
+              : "Download .msync-src.json, open Komikumo (Web / Desktop / Android) → Sources → Import .msync-src.json. Test instantly with zero hosting required."}
           </p>
         </article>
 

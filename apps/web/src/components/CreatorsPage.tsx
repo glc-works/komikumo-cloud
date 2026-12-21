@@ -437,8 +437,8 @@ export function CreatorsPage({ lang, apiBase, token, creatorSlug, onSelectSlug, 
       setChapterNum(String((Number.isFinite(num) ? num : 1) + 1));
       setStatusMsg(
         isId
-          ? "Chapter berhasil diterbitkan! Pembaca kini langsung bisa membacanya di Web & MSync App."
-          : "Chapter published! Readers can now read it immediately on Web & MSync App.",
+          ? "Chapter berhasil diterbitkan! Pembaca kini langsung bisa membacanya di Web & Komikumo App."
+          : "Chapter published! Readers can now read it immediately on Web & Komikumo App.",
       );
       await Promise.all([fetchMySeries(), fetchPublicSeries()]);
       const targetSeries = mySeries.find((s) => s.seriesId === chapterSeriesId);
@@ -498,8 +498,8 @@ export function CreatorsPage({ lang, apiBase, token, creatorSlug, onSelectSlug, 
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setStatusMsg(
         isId
-          ? "Laporan diterima. Terima kasih sudah menjaga kebersihan MSync Creators."
-          : "Report received. Thank you for keeping MSync Creators clean.",
+          ? "Laporan diterima. Terima kasih sudah menjaga kebersihan Komikumo Creators."
+          : "Report received. Thank you for keeping Komikumo Creators clean.",
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to report series");
@@ -696,7 +696,7 @@ export function CreatorsPage({ lang, apiBase, token, creatorSlug, onSelectSlug, 
           }}
         >
           <button type="button" className="btn-ghost btn-sm" onClick={() => onSelectSlug(null)}>
-            ← {isId ? "Kembali ke MSync Creators" : "Back to MSync Creators"}
+            ← {isId ? "Kembali ke Komikumo Creators" : "Back to Komikumo Creators"}
           </button>
           {detail?.series && (
             <button
@@ -842,7 +842,7 @@ export function CreatorsPage({ lang, apiBase, token, creatorSlug, onSelectSlug, 
                       target="_blank"
                       rel="noopener noreferrer"
                     >
-                      {isId ? "Buka & Sync di MSync App ↗" : "Open & Sync in MSync App ↗"}
+                      {isId ? "Buka & Sync di Komikumo App ↗" : "Open & Sync in Komikumo App ↗"}
                     </a>
                     <button
                       type="button"
@@ -948,8 +948,8 @@ export function CreatorsPage({ lang, apiBase, token, creatorSlug, onSelectSlug, 
             </h1>
             <p className="muted">
               {isId
-                ? "Masuk pakai akun GLC ID gratis, unggah cover & halaman chapter gambarmu, cantumkan link Trakteer/Saweria/Ko-fi, dan otomatis bisa dibaca di MSync Web, Desktop, dan Android lengkap dengan rating & komentar per chapter."
-                : "Sign in with your free GLC ID, upload your cover & chapter pages, add your Trakteer/Ko-fi/Patreon tip link, and reach readers directly inside MSync Web, Desktop, and Android with ratings & chapter comments."}
+                ? "Masuk pakai akun GLC ID gratis, unggah cover & halaman chapter gambarmu, cantumkan link Trakteer/Saweria/Ko-fi, dan otomatis bisa dibaca di Komikumo Web, Desktop, dan Android lengkap dengan rating & komentar per chapter."
+                : "Sign in with your free GLC ID, upload your cover & chapter pages, add your Trakteer/Ko-fi/Patreon tip link, and reach readers directly inside Komikumo Web, Desktop, and Android with ratings & chapter comments."}
             </p>
           </div>
           <div className="tabs">
@@ -1068,8 +1068,8 @@ export function CreatorsPage({ lang, apiBase, token, creatorSlug, onSelectSlug, 
                     ? "Buka profil komik kreator favoritmu lalu klik '+ Ikuti Kreator' untuk melihat update mereka di sini."
                     : "Open any creator series and click '+ Follow Creator' to track their updates here."
                   : isId
-                    ? "Jadilah komikus pertama yang menerbitkan karya orisinalmu di MSync Creators!"
-                    : "Be the first creator to publish your original manga on MSync Creators!"}
+                    ? "Jadilah komikus pertama yang menerbitkan karya orisinalmu di Komikumo Creators!"
+                    : "Be the first creator to publish your original manga on Komikumo Creators!"}
               </p>
               {followingOnly ? (
                 <button
@@ -1159,7 +1159,7 @@ export function CreatorsPage({ lang, apiBase, token, creatorSlug, onSelectSlug, 
                       target="_blank"
                       rel="noopener noreferrer"
                     >
-                      MSync App ↗
+                      Komikumo App ↗
                     </a>
                   </div>
                 </article>

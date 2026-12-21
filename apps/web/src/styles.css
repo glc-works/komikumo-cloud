@@ -1,55 +1,65 @@
-/* MSync — Official GLC Design System (Dark Slate & Light Paper + Laut Teal) */
+/* Komikumo — Official Brand Kit v2.2 Design System (Ink #202124 · Gold #FFC83D · Cream #FFF8E8 · Navy #24283C) */
 
 :root,
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --laut-400: #2dd4bf;
-  --laut-500: #14b8a6;
-  --laut-700: #0f766e;
+  --kumo-ink: #202124;
+  --kumo-white: #ffffff;
+  --kumo-cream: #fff8e8;
+  --kumo-gold: #ffc83d;
+  --kumo-gold-light: #ffe08a;
+  --kumo-amber: #f59a23;
+  --kumo-navy: #24283c;
 
-  --bg: #0f1116;
-  --bg-elevated: #161922;
-  --bg-surface: #1d212c;
-  --bg-subtle: rgba(255, 255, 255, 0.045);
-  --bg-hover: #252b38;
-  --bg-glass: rgba(15, 17, 22, 0.82);
-  --surface-2: #1a1e28;
+  --laut-400: #ffc83d;
+  --laut-500: #f59a23;
+  --laut-700: #b4690e;
 
-  --ink: #e8eaef;
-  --ink-secondary: #b4bdcc;
-  --ink-muted: #8b95a8;
-  --ink-faint: #646f84;
+  --bg: #17181c;
+  --bg-elevated: #202124;
+  --bg-surface: #24283c;
+  --bg-subtle: rgba(255, 248, 232, 0.05);
+  --bg-hover: #2d3249;
+  --bg-glass: rgba(32, 33, 36, 0.88);
+  --surface-2: #222533;
 
-  --border: rgba(255, 255, 255, 0.08);
-  --border-hover: rgba(255, 255, 255, 0.16);
-  --border-strong: #2d3444;
+  --ink: #f5f2ea;
+  --ink-secondary: #c9c7c0;
+  --ink-muted: #9899a3;
+  --ink-faint: #6c6f7c;
 
-  --accent: #2dd4bf;
-  --accent-hover: #5eead4;
-  --accent-ink: #081214;
-  --accent-soft: rgba(45, 212, 191, 0.13);
+  --border: rgba(255, 248, 232, 0.09);
+  --border-hover: rgba(255, 200, 61, 0.32);
+  --border-strong: #32374f;
 
-  --signal: #5e9eff;
-  --teal: #2dd4bf;
-  --teal-soft: rgba(45, 212, 191, 0.13);
-  --gold: #fbbf24;
-  --gold-ink: #0f1116;
+  --accent: #ffc83d;
+  --accent-hover: #f59a23;
+  --accent-ink: #202124;
+  --accent-text: #ffc83d;
+  --accent-soft: rgba(255, 200, 61, 0.14);
+
+  --signal: #ffd77a;
+  --teal: #ffc83d;
+  --teal-soft: rgba(255, 200, 61, 0.14);
+  --gold: #ffc83d;
+  --gold-ink: #202124;
   --ok-bg: rgba(52, 211, 153, 0.12);
   --ok-ink: #6ee7b7;
-  --warn-bg: rgba(251, 191, 36, 0.13);
-  --warn-ink: #fcd34d;
+  --warn-bg: rgba(255, 200, 61, 0.15);
+  --warn-ink: #ffe08a;
   --danger: #fda29b;
   --danger-soft: rgba(240, 68, 56, 0.12);
 
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 14px 36px -18px rgba(0, 0, 0, 0.65);
   --shadow-stage:
-    0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 0 0 1px rgba(255, 248, 232, 0.08), inset 0 1px 0 rgba(255, 248, 232, 0.08),
     0 36px 84px -24px rgba(0, 0, 0, 0.85);
   --shadow-btn: 0 1px 2px rgba(0, 0, 0, 0.35);
 
   --font-serif: "Newsreader", Georgia, "Times New Roman", serif;
   --font-display: "Newsreader", Georgia, "Times New Roman", serif;
-  --font-sans: "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans:
+    "Noto Sans", "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
@@ -58,43 +68,45 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #f5f6f8;
+  --bg: #fff8e8;
   --bg-elevated: #ffffff;
-  --bg-surface: #edf0f4;
-  --bg-subtle: rgba(15, 23, 42, 0.04);
-  --bg-hover: #e4e8f0;
-  --bg-glass: rgba(245, 246, 248, 0.86);
-  --surface-2: #edf0f4;
+  --bg-surface: #f7eedb;
+  --bg-subtle: rgba(32, 33, 36, 0.045);
+  --bg-hover: #efe3ca;
+  --bg-glass: rgba(255, 248, 232, 0.9);
+  --surface-2: #f7eedb;
 
-  --ink: #171a22;
-  --ink-secondary: #475569;
-  --ink-muted: #64748b;
-  --ink-faint: #94a3b8;
+  --ink: #202124;
+  --ink-secondary: #43464f;
+  --ink-muted: #5d616d;
+  --ink-faint: #848894;
 
-  --border: #e3e7ef;
-  --border-hover: #c5cedd;
-  --border-strong: #d3d9e4;
+  --border: #e9dec4;
+  --border-hover: #d7c398;
+  --border-strong: #d8caa9;
 
-  --accent: #0f766e;
-  --accent-hover: #115e59;
-  --accent-ink: #ffffff;
-  --accent-soft: rgba(15, 118, 110, 0.1);
+  /* Solid primary buttons use Ink #202124 on Gold #FFC83D (10.41:1); text links use high-contrast deep amber/navy (never raw gold on cream). */
+  --accent: #ffc83d;
+  --accent-hover: #f59a23;
+  --accent-ink: #202124;
+  --accent-text: #9a5b00;
+  --accent-soft: rgba(255, 200, 61, 0.22);
 
-  --signal: #2563eb;
-  --teal: #0f766e;
-  --teal-soft: rgba(15, 118, 110, 0.1);
-  --gold: #d97706;
-  --gold-ink: #ffffff;
+  --signal: #24283c;
+  --teal: #9a5b00;
+  --teal-soft: rgba(245, 154, 35, 0.14);
+  --gold: #f59a23;
+  --gold-ink: #202124;
   --ok-bg: rgba(15, 118, 110, 0.1);
   --ok-ink: #0f766e;
-  --warn-bg: rgba(217, 119, 6, 0.11);
-  --warn-ink: #92400e;
+  --warn-bg: rgba(245, 154, 35, 0.15);
+  --warn-ink: #8a4b00;
   --danger: #b42318;
   --danger-soft: #fef3f2;
 
-  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 10px 28px -14px rgba(15, 23, 42, 0.12);
-  --shadow-stage: 0 0 0 1px rgba(15, 23, 42, 0.07), 0 28px 64px -22px rgba(15, 23, 42, 0.2);
-  --shadow-btn: 0 1px 2px rgba(15, 23, 42, 0.12);
+  --shadow-card: 0 1px 2px rgba(32, 33, 36, 0.05), 0 10px 28px -14px rgba(32, 33, 36, 0.12);
+  --shadow-stage: 0 0 0 1px rgba(32, 33, 36, 0.08), 0 28px 64px -22px rgba(32, 33, 36, 0.2);
+  --shadow-btn: 0 1px 2px rgba(32, 33, 36, 0.12);
 }
 
 *,
@@ -112,7 +124,7 @@ body {
   margin: 0;
   font-family: var(--font-sans);
   background:
-    radial-gradient(ellipse 75% 38% at 50% -10%, rgba(45, 212, 191, 0.065), transparent 72%),
+    radial-gradient(ellipse 75% 38% at 50% -10%, rgba(255, 200, 61, 0.075), transparent 72%),
     var(--bg);
   color: var(--ink);
   line-height: 1.55;
@@ -241,6 +253,20 @@ textarea::placeholder {
   height: 26px;
   border-radius: 7px;
   border: 1px solid var(--border-strong);
+  display: block;
+  flex-shrink: 0;
+}
+
+.brand-wordmark {
+  height: 24px;
+  width: auto;
+  display: block;
+  flex-shrink: 0;
+}
+
+.kumo-intro-mascot {
+  height: 44px;
+  width: auto;
   display: block;
   flex-shrink: 0;
 }
@@ -1198,7 +1224,7 @@ select.filter-select:focus {
 .shelf-more-btn {
   background: transparent;
   border: none;
-  color: var(--accent);
+  color: var(--accent-text);
   font: inherit;
   font-size: 0.82rem;
   font-weight: 500;
@@ -1350,7 +1376,7 @@ select.filter-select:focus {
   padding: 2px 8px;
   border-radius: 999px;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* Score Distribution Bars (Detail Sheet) */
@@ -1473,7 +1499,7 @@ select.filter-select:focus {
 }
 
 .similar-card:hover .similar-title {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* Inline Spoilers (~!text!~) & Comment Upvotes */
@@ -1539,7 +1565,7 @@ select.filter-select:focus {
 .upvote-btn.active {
   background: var(--accent-soft);
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 
@@ -1673,7 +1699,7 @@ select.filter-select:focus {
 .chip.active {
   background: var(--accent-soft);
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 
@@ -1842,7 +1868,7 @@ select.filter-select:focus {
 }
 
 .catalog-card:hover .catalog-card-title {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .catalog-card-sub {
@@ -2266,7 +2292,7 @@ select.filter-select:focus {
 }
 
 .sheet-tab.active {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 
@@ -2292,7 +2318,7 @@ select.filter-select:focus {
 
 .sheet-tab.active .sheet-tab-count {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .detail-sheet-body {
@@ -2489,7 +2515,7 @@ select.filter-select:focus {
 
 .tracker-badge-name {
   font-weight: 600;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .tracker-badge-title {
@@ -2910,7 +2936,7 @@ select.filter-select:focus {
 }
 
 .docs-nav-btn.active .docs-nav-kicker {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .docs-nav-title {
@@ -3621,7 +3647,7 @@ select.filter-select:focus {
   margin-left: 5px;
   border-radius: 999px;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
   font-family: var(--font-mono);
   font-size: 0.68rem;
   font-weight: 600;
@@ -3686,7 +3712,7 @@ select.filter-select:focus {
   height: 48px;
   border-radius: 12px;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3831,7 +3857,7 @@ select.filter-select:focus {
 
 .library-quick-btn:hover:not(:disabled) {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-soft);
 }
 
@@ -4067,7 +4093,7 @@ select.filter-select:focus {
 
 .ui-select-trigger.is-open .ui-select-chevron {
   transform: rotate(180deg);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .ui-select-dot {
@@ -4178,7 +4204,7 @@ select.filter-select:focus {
 .ui-select-check {
   display: inline-flex;
   align-items: center;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .ui-select-sep {
@@ -4398,7 +4424,7 @@ select.filter-select:focus {
 .rankings-status {
   font-size: 0.69rem;
   font-weight: 500;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .rankings-ch {
@@ -4519,7 +4545,7 @@ select.filter-select:focus {
 
 .ui-select-item-label mark {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
   border-radius: 3px;
   padding: 0 1px;
 }
@@ -4584,7 +4610,7 @@ select.filter-select:focus {
 .subchip.active {
   border-color: rgba(45, 212, 191, 0.55);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* Smoothness: Skeletons, Refetching Transitions & Detail Polish */
@@ -4599,7 +4625,7 @@ select.filter-select:focus {
 .hub-count-pill.is-filtered {
   border-color: rgba(45, 212, 191, 0.45);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .catalog-skeleton-card,
@@ -4657,7 +4683,7 @@ select.filter-select:focus {
   cursor: pointer;
   background: var(--accent-soft);
   border-color: rgba(45, 212, 191, 0.4);
-  color: var(--accent);
+  color: var(--accent-text);
   font-family: var(--font-mono);
   transition:
     background 0.14s ease,
@@ -4865,7 +4891,7 @@ select.filter-select:focus {
 }
 
 .list-card-title:hover {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .list-card-desc {
@@ -4911,7 +4937,7 @@ select.filter-select:focus {
   background: none;
   border: 0;
   padding: 0;
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
   font-size: 0.8rem;
   cursor: pointer;
@@ -5109,7 +5135,7 @@ select.filter-select:focus {
 }
 
 .list-item-title-btn:hover {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .list-item-sub {

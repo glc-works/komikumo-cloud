@@ -28,7 +28,7 @@ const LABELS = {
   chaptersSortOldest: "Terlama",
   chaptersEmpty: "Belum ada chapter",
   chaptersNotice: "Hanya metadata chapter",
-  openInMsyncBtn: "Buka di MSync",
+  openInMsyncBtn: "Buka di Komikumo",
   continueReadingBtn: "Lanjut Baca",
   saveToLibrary: "Simpan ke Pustaka",
   removeFromLibrary: "Hapus",
@@ -54,7 +54,7 @@ const LABELS = {
 describe("CommunityDetail", () => {
   test("cleans markdown synopsis, collapses >8 tags, updates document.title, and renders structured details", async () => {
     const user = userEvent.setup();
-    document.title = "MSync — Katalog";
+    document.title = "Komikumo — Katalog";
 
     const work: WorkSummary = {
       workId: "wrk_chiikawa",
@@ -134,7 +134,7 @@ describe("CommunityDetail", () => {
     );
 
     // Dynamic page title while sheet is open
-    expect(document.title).toBe("Chiikawa — MSync");
+    expect(document.title).toBe("Chiikawa — Komikumo");
 
     // Cleaned synopsis with zero raw markdown markers or scraped footer
     expect(screen.getByText("Chiikawa is a small and cute creature.")).toBeInTheDocument();
@@ -156,6 +156,6 @@ describe("CommunityDetail", () => {
 
     // Restores previous document.title on close/unmount
     unmount();
-    expect(document.title).toBe("MSync — Katalog");
+    expect(document.title).toBe("Komikumo — Katalog");
   });
 });

@@ -1065,16 +1065,21 @@ export function App() {
           <a
             href="/"
             className="brand"
+            aria-label="Komikumo"
             onClick={(e) => {
               e.preventDefault();
               navigate("community", null);
             }}
           >
-            <img src="/favicon.svg" alt="" className="brand-icon" />
-            <div>
-              <div className="brand-title">MSync</div>
-              <div className="brand-sub">{t.brandSub}</div>
-            </div>
+            <img
+              src={
+                theme === "light"
+                  ? "/brand/komikumo-latin-horizontal-primary.svg"
+                  : "/brand/komikumo-latin-horizontal-reverse.svg"
+              }
+              alt="Komikumo"
+              className="brand-wordmark"
+            />
           </a>
 
           <nav className="main-nav" aria-label="Primary Navigation">
@@ -1257,6 +1262,7 @@ export function App() {
           <>
             {!introDismissed && !token && !routeWorkId && (
               <div className="catalog-intro-strip">
+                <img src="/brand/kumo-wave.svg" alt="" className="kumo-intro-mascot" />
                 <span className="catalog-intro-copy">{t.introStripText}</span>
                 <div className="catalog-intro-actions">
                   <button

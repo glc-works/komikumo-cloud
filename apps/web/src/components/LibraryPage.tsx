@@ -283,8 +283,8 @@ export function LibraryPage({
               </strong>
               <p className="muted">
                 {lang === "id"
-                  ? "Sinkronkan aplikasi MSync dengan Akun GLC atau buat list baru di halaman List."
-                  : "Sync MSync with your GLC Account or create a new list from the Lists page."}
+                  ? "Sinkronkan aplikasi Komikumo dengan Akun GLC atau buat list baru di halaman List."
+                  : "Sync Komikumo with your GLC Account or create a new list from the Lists page."}
               </p>
               {onBrowseLists && (
                 <button type="button" className="btn-primary btn-sm" onClick={onBrowseLists}>

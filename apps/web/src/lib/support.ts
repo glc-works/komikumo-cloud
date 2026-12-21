@@ -15,10 +15,10 @@ function readEnvUrl(envValue: unknown, fallback = ""): string {
 }
 
 /**
- * Central support & donation configuration for MSync (`msync.glcode.id/support`).
+ * Central support & donation configuration for Komikumo (`msync.glcode.id/support`).
  *
  * Fill any URL here (or set `VITE_SUPPORT_*` in Cloudflare Pages) and it immediately appears
- * across the Web Hub, MSync apps, and the MSync Support screen with zero APK rebuilds.
+ * across the Web Hub, Komikumo apps, and the Komikumo Support screen with zero APK rebuilds.
  */
 export const SUPPORT_URLS = {
   saweria: readEnvUrl(import.meta.env.VITE_SUPPORT_SAWERIA_URL, ""),
@@ -92,7 +92,7 @@ export function getActiveDonationChannels(): SupportChannel[] {
       badge: "Monthly · Global",
       url: SUPPORT_URLS.patreon,
       descriptionId: "Langganan bulanan global untuk mendukung pengembangan jangka panjang MSync.",
-      descriptionEn: "Global monthly patronage supporting long-term MSync development.",
+      descriptionEn: "Global monthly patronage supporting long-term Komikumo development.",
     });
   }
   if (SUPPORT_URLS.kofi) {

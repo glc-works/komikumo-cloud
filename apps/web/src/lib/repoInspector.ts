@@ -69,7 +69,7 @@ export function inspectRepoOrBundleJson(rawJson: unknown, sourceUrl?: string): I
   }
   const obj = rawJson as Record<string, unknown>;
 
-  // Signed MSync repo envelope: { signingKeyHex, signatureHex, index: { name, plugins: [...] } }
+  // Signed Komikumo repo envelope: { signingKeyHex, signatureHex, index: { name, plugins: [...] } }
   const innerIndex =
     obj.index && typeof obj.index === "object" ? (obj.index as Record<string, unknown>) : obj;
 
@@ -116,7 +116,7 @@ export function inspectRepoOrBundleJson(rawJson: unknown, sourceUrl?: string): I
   }
 
   throw new Error(
-    "Unrecognized JSON format. Paste a signed MSync repository index.json URL or upload a .msync-src.json file.",
+    "Unrecognized JSON format. Paste a signed Komikumo repository index.json URL or upload a .msync-src.json file.",
   );
 }
 
