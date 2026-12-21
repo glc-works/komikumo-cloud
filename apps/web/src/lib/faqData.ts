@@ -17,9 +17,9 @@ export const FAQ_ITEMS: FaqItem[] = [
   {
     id: "side-by-side",
     qId: "Apakah Komikumo (Android) bisa dipasang bersamaan dengan Mihon resmi?",
-    aId: "Bisa. Komikumo Android memakai package ID id.glcode.mihonsync sehingga tidak menimpa Mihon resmi (app.mihon). Kamu bisa mengekspor cadangan .tachibk dari Mihon resmi dan memulihkannya langsung di MSync.",
+    aId: "Bisa. Komikumo Android memakai package ID id.glcode.mihonsync sehingga tidak menimpa Mihon resmi (app.mihon). Kamu bisa mengekspor cadangan .tachibk dari Mihon resmi dan memulihkannya langsung di Komikumo.",
     qEn: "Can Komikumo (Android) be installed alongside official Mihon?",
-    aEn: "Yes. Komikumo for Android uses package ID id.glcode.mihonsync so it installs cleanly side-by-side with official Mihon (app.mihon). Export a .tachibk backup from official Mihon and restore it directly in MSync.",
+    aEn: "Yes. Komikumo for Android uses package ID id.glcode.mihonsync so it installs cleanly side-by-side with official Mihon (app.mihon). Export a .tachibk backup from official Mihon and restore it directly in Komikumo.",
   },
   {
     id: "copyright-hosting",

@@ -91,7 +91,8 @@ export function getActiveDonationChannels(): SupportChannel[] {
       name: "Patreon",
       badge: "Monthly · Global",
       url: SUPPORT_URLS.patreon,
-      descriptionId: "Langganan bulanan global untuk mendukung pengembangan jangka panjang MSync.",
+      descriptionId:
+        "Langganan bulanan global untuk mendukung pengembangan jangka panjang Komikumo.",
       descriptionEn: "Global monthly patronage supporting long-term Komikumo development.",
     });
   }

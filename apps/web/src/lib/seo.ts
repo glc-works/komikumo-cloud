@@ -129,11 +129,11 @@ export function buildRouteSeo({
         : "Reading List — Komikumo";
     const fallbackDesc = activeList?.ownerHandle
       ? isId
-        ? `List kurasi oleh @${activeList.ownerHandle} di MSync. Lihat daftar lengkapnya langsung tanpa perlu memasang source.`
-        : `Curated reading list by @${activeList.ownerHandle} on MSync. Browse every title immediately with zero source setup.`
+        ? `List kurasi oleh @${activeList.ownerHandle} di Komikumo. Lihat daftar lengkapnya langsung tanpa perlu memasang source.`
+        : `Curated reading list by @${activeList.ownerHandle} on Komikumo. Browse every title immediately with zero source setup.`
       : isId
-        ? "List bacaan terkurasi di MSync. Buka dan simpan ke Pustakaku dalam satu klik."
-        : "Curated reading list on MSync. Preview and save to My Library in one click.";
+        ? "List bacaan terkurasi di Komikumo. Buka dan simpan ke Pustakaku dalam satu klik."
+        : "Curated reading list on Komikumo. Preview and save to My Library in one click.";
     const ogImage =
       !activeList?.isNsfw && activeList?.coverUrl && /^https:\/\//i.test(activeList.coverUrl)
         ? activeList.coverUrl
@@ -154,7 +154,7 @@ export function buildRouteSeo({
   if (page === "community" && selectedWork) {
     const canonicalUrl = `${SITE_ORIGIN}${routeToPath("community", selectedWork.workId)}`;
     const fallbackDesc = isId
-      ? `Baca sinopsis, rating pembaca, dan diskusi per chapter untuk ${selectedWork.title} di katalog komunitas MSync.`
+      ? `Baca sinopsis, rating pembaca, dan diskusi per chapter untuk ${selectedWork.title} di katalog komunitas Komikumo.`
       : `Explore synopsis, reader ratings, and per-chapter discussions for ${selectedWork.title} on the Komikumo community catalog.`;
     const ogImage =
       selectedWork.coverUrl && /^https:\/\//i.test(selectedWork.coverUrl)
@@ -292,8 +292,8 @@ export function buildRouteSeo({
       return {
         title: isId ? "Pustakaku — Komikumo" : "My Library — Komikumo",
         description: isId
-          ? "Lacak status baca dan progres chapter pribadi milikmu di MSync."
-          : "Track your personal reading status and chapter progress in MSync.",
+          ? "Lacak status baca dan progres chapter pribadi milikmu di Komikumo."
+          : "Track your personal reading status and chapter progress in Komikumo.",
         canonicalUrl,
         robots: "noindex, nofollow",
         ogType: "website",
@@ -306,7 +306,7 @@ export function buildRouteSeo({
       return {
         title: isId ? "List Bacaan Komunitas — Komikumo" : "Community Reading Lists — Komikumo",
         description: isId
-          ? "Jelajahi playlist dan kategori bacaan publik dari komunitas MSync. Buka langsung tanpa perlu pasang source, atau simpan ke Pustakaku dalam 1 klik."
+          ? "Jelajahi playlist dan kategori bacaan publik dari komunitas Komikumo. Buka langsung tanpa perlu pasang source, atau simpan ke Pustakaku dalam 1 klik."
           : "Explore public reading playlists and shared categories from the Komikumo community. Preview titles instantly without installing sources, or clone them to your library in one click.",
         canonicalUrl,
         robots: indexRobots,
