@@ -120,7 +120,6 @@ export function DocsPage({
         {activeTopic === "getting-started" && (
           <>
             <section className="panel highlight-panel" id="guide">
-              <p className="kicker">{isId ? "MULAI CEPAT" : "GETTING STARTED"}</p>
               <h2>
                 {isId
                   ? "Install Aplikasi & Pilih Perangkat yang Tepat"
@@ -128,12 +127,11 @@ export function DocsPage({
               </h2>
               <p className="muted">
                 {isId
-                  ? "Komikumo berasal dari akarnya sebagai fork independen Mihon dengan sinkronisasi lintas perangkat (Sync) sebagai fitur utamanya — dengan huruf M yang juga melambangkan Manga, Manhwa, Manhua, dan komik. Package ID dan cadangan .tachibk tetap kompatibel untuk migrasi."
-                  : "Komikumo comes from its origin as an independent fork of Mihon built around multi-device Sync as its core feature — with M also standing for Manga, Manhwa, Manhua, and comics. Package IDs and .tachibk backups stay compatible for migration."}
+                  ? "Komikumo (dari kata Komik dan Kumo / awan) adalah pembaca manga, manhwa, dan manhua lintas perangkat yang dikembangkan sebagai fork independen dari Mihon. Package ID dan cadangan .tachibk tetap kompatibel untuk migrasi."
+                  : "Komikumo (from Komik and Kumo / cloud) is a cross-device manga, manhwa, and manhua reader built as an independent fork of Mihon. Package IDs and .tachibk backups stay compatible for migration."}
               </p>
               <div className="cards-3" style={{ marginTop: "14px" }}>
                 <div className="guide-tip-card">
-                  <span className="badge accent">ANDROID · UTAMA</span>
                   <strong>Komikumo Android</strong>
                   <p className="muted">
                     {isId
@@ -142,7 +140,6 @@ export function DocsPage({
                   </p>
                 </div>
                 <div className="guide-tip-card">
-                  <span className="badge teal">PC · MAC · LINUX · EXP</span>
                   <strong>Komikumo Desktop &amp; Komikumo Exp</strong>
                   <p className="muted">
                     {isId
@@ -151,7 +148,6 @@ export function DocsPage({
                   </p>
                 </div>
                 <div className="guide-tip-card">
-                  <span className="badge gold">IPHONE · IPAD · BROWSER</span>
                   <strong>Komikumo Web Reader (PWA)</strong>
                   <p className="muted">
                     {isId
@@ -163,9 +159,6 @@ export function DocsPage({
             </section>
 
             <section className="panel">
-              <p className="kicker">
-                {isId ? "LANGKAH INSTALASI ANDROID" : "ANDROID INSTALL STEPS"}
-              </p>
               <h3>
                 {isId ? "Cara Pasang APK di HP Android" : "How to Install the APK on Android"}
               </h3>

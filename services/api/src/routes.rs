@@ -332,11 +332,37 @@ pub fn build_router(state: AppState) -> Router {
             patch(update_my_list).delete(delete_my_list),
         )
         .route("/v1/me/lists/{list_id}/items", put(replace_my_list_items))
+        .route("/v1/plugins/inspect-site", post(inspect_plugin_site))
         .merge(media_upload_route)
         .merge(batch_contribute_route)
         .layer(TraceLayer::new_for_http())
         .layer(cors)
         .with_state(state)
+}
+
+async fn inspect_plugin_site(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<crate::site_inspect::InspectSiteRequest>,
+) -> axum::response::Response {
+    if !check_read_rate(&state, &headers, None) {
+        return rate_limited_response();
+    }
+    match crate::site_inspect::inspect_site_url(&req.url).await {
+        Ok(res) => ([(header::CACHE_CONTROL, "no-store")], Json(res)).into_response(),
+        Err(crate::site_inspect::InspectError::BadRequest(msg)) => (
+            StatusCode::BAD_REQUEST,
+            [(header::CACHE_CONTROL, "no-store")],
+            Json(serde_json::json!({ "error": msg })),
+        )
+            .into_response(),
+        Err(crate::site_inspect::InspectError::Upstream(msg)) => (
+            StatusCode::BAD_GATEWAY,
+            [(header::CACHE_CONTROL, "no-store")],
+            Json(serde_json::json!({ "error": msg })),
+        )
+            .into_response(),
+    }
 }
 
 async fn list_genres(
@@ -4910,5 +4936,37 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(del_res.status(), StatusCode::NO_CONTENT);
+    }
+
+    #[tokio::test]
+    async fn inspect_plugin_site_rejects_private_and_non_https_urls() {
+        let app = build_router(test_state(OidcConfig::dev_only()));
+
+        for bad_url in [
+            "http://example.org",
+            "https://localhost/manga",
+            "https://127.0.0.1/manga",
+            "https://169.254.169.254/latest/meta-data",
+        ] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/v1/plugins/inspect-site")
+                        .header("content-type", "application/json")
+                        .body(Body::from(
+                            serde_json::json!({ "url": bad_url }).to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                res.status(),
+                StatusCode::BAD_REQUEST,
+                "failed for {bad_url}"
+            );
+        }
     }
 }

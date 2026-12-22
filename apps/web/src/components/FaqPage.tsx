@@ -17,8 +17,7 @@ export function FaqPage({ lang }: FaqPageProps) {
   const isId = lang === "id";
   return (
     <section className="panel" id="faq">
-      <p className="kicker">FREQUENTLY ASKED QUESTIONS &amp; COPYRIGHT POLICY</p>
-      <h2>{isId ? "Pertanyaan yang Sering Diajukan" : "Frequently Asked Questions"}</h2>
+      <h1>{isId ? "Pertanyaan yang Sering Diajukan" : "Frequently Asked Questions"}</h1>
 
       <Accordion
         multiple

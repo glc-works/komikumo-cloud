@@ -121,7 +121,6 @@ export function DownloadPage({
       >
         <div className="section-head wrap-head">
           <div>
-            <p className="kicker">ANDROID · DESKTOP · WEB READER PWA</p>
             <h2>{isId ? "Tiga platform utama Komikumo" : "Three main Komikumo platforms"}</h2>
             <p className="muted" style={{ marginTop: "6px" }}>
               {isId
@@ -149,7 +148,7 @@ export function DownloadPage({
           </article>
 
           <article className="dl-card featured">
-            <span className="badge teal">LINUX · MACOS · WINDOWS</span>
+            <span className="pill">Windows · macOS · Linux</span>
             <h3>Komikumo Desktop (Tauri v2)</h3>
             <p className="muted">
               {isId
@@ -171,7 +170,7 @@ export function DownloadPage({
           </article>
 
           <article className="dl-card featured">
-            <span className="badge teal">IOS · IPADOS · BROWSER</span>
+            <span className="pill">iOS · iPadOS · Browser</span>
             <h3>Komikumo Web Reader (PWA)</h3>
             <p className="muted">
               {isId
@@ -195,15 +194,6 @@ export function DownloadPage({
       <section className="panel" aria-label={isId ? "Varian Android" : "Android variants"}>
         <div className="section-head wrap-head">
           <div>
-            <p className="kicker">
-              {isNightly
-                ? isId
-                  ? "ANDROID · CHANNEL NIGHTLY"
-                  : "ANDROID · NIGHTLY CHANNEL"
-                : isId
-                  ? "ANDROID · VARIAN LAIN"
-                  : "ANDROID · OTHER VARIANTS"}
-            </p>
             <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
               <h2 style={{ margin: 0 }}>{androidHeading}</h2>
               {isNightly && <span className="badge gold">NIGHTLY</span>}
@@ -243,7 +233,6 @@ export function DownloadPage({
         {isNightly ? (
           <div className="cards-2" style={{ marginTop: "14px" }}>
             <article className="dl-card secondary">
-              <span className="badge gold">{`NIGHTLY · ${feed.tag_name}`}</span>
               <h3>{`Android Nightly (${feed.tag_name} · arm64-v8a)`}</h3>
               <p className="muted">
                 {isId
@@ -267,9 +256,6 @@ export function DownloadPage({
             </article>
 
             <article className="dl-card secondary">
-              <span className="badge teal">
-                {isId ? "CLEAN & NO-GMS DI STABLE" : "CLEAN & NO-GMS ON STABLE"}
-              </span>
               <h3>{isId ? "Butuh Varian Clean / No-GMS?" : "Need Clean / No-GMS Builds?"}</h3>
               <p className="muted">
                 {isId
@@ -298,7 +284,6 @@ export function DownloadPage({
         ) : (
           <div className="download-grid">
             <article className="dl-card secondary">
-              <span className="badge teal">ZERO TELEMETRY · FOSS</span>
               <h3>Android Clean (arm64-v8a)</h3>
               <p className="muted">
                 {isId
@@ -316,7 +301,6 @@ export function DownloadPage({
             </article>
 
             <article className="dl-card secondary">
-              <span className="badge gold">DE-GOOGLED · HARMONYOS</span>
               <h3>Android No-GMS (arm64-v8a)</h3>
               <p className="muted">
                 {isId
@@ -334,7 +318,6 @@ export function DownloadPage({
             </article>
 
             <article className="dl-card secondary">
-              <span className="badge teal">{isId ? "ARSITEKTUR LAIN" : "OTHER ARCHITECTURES"}</span>
               <h3>{isId ? "Universal & 32-bit" : "Universal & 32-bit"}</h3>
               <p className="muted">
                 {isId
@@ -354,7 +337,6 @@ export function DownloadPage({
         )}
 
         <article className="dl-card secondary obtainium-card">
-          <p className="kicker">AUTO-UPDATE ANDROID</p>
           <h3>Obtainium 1-Click Preset</h3>
           <p className="muted">
             {isId
@@ -438,30 +420,17 @@ export function DownloadPage({
       <section className="panel" aria-label="Komikumo Exp">
         <div className="section-head wrap-head">
           <div>
-            <p className="kicker">
-              {isId
-                ? "EDISI ANDROID KEDUA · EKSPERIMENTAL"
-                : "SECOND ANDROID EDITION · EXPERIMENTAL"}
-            </p>
             <h2>{`Komikumo Exp (${msyncReleases.androidTag})`}</h2>
             <p className="muted">
               {isId
-                ? "Package ID id.glcode.msync — terpasang berdampingan aman dengan Komikumo di HP yang sama dan berbagi koleksi lewat GLC Cloud Sync."
-                : "Package ID id.glcode.msync — installs side-by-side safely alongside Komikumo on the same phone and shares your library via GLC Cloud Sync."}
+                ? "Edisi Android eksperimental (Package ID id.glcode.msync) — terpasang berdampingan aman dengan Komikumo di HP yang sama dan berbagi koleksi lewat Komikumo Sync."
+                : "Experimental Android edition (Package ID id.glcode.msync) — installs side-by-side safely alongside Komikumo on the same phone and shares your library via Komikumo Sync."}
             </p>
           </div>
-          <span className="badge gold">
-            {isId
-              ? "FULL (APK EXTENSIONS OPT-IN) · STORE (~2 MB)"
-              : "FULL (APK EXTENSIONS OPT-IN) · STORE (~2 MB)"}
-          </span>
         </div>
 
         <div className="cards-2" style={{ marginTop: "14px" }}>
           <article className="dl-card secondary">
-            <span className="badge gold">
-              {isId ? "FULL APK · EKSPERIMENTAL" : "FULL APK · EXPERIMENTAL"}
-            </span>
             <h3>
               {isId
                 ? "Komikumo Exp Full APK (Ekstensi APK Opt-in)"
@@ -496,9 +465,6 @@ export function DownloadPage({
           </article>
 
           <article className="dl-card secondary">
-            <span className="badge teal">
-              {isId ? "CLEAN EDITION · ZERO APK LOADER" : "CLEAN EDITION · ZERO APK LOADER"}
-            </span>
             <h3>
               {isId
                 ? "Komikumo Exp Store Clean APK (~2 MB)"

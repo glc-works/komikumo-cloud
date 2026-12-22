@@ -35,20 +35,16 @@ export interface CreatorSeriesSummary {
 function supportPlatformLabel(url: string, isId: boolean): string {
   try {
     const host = new URL(url).hostname.replace(/^www\./, "").toLowerCase();
-    if (host.includes("trakteer"))
-      return isId ? "☕ Dukung via Trakteer ↗" : "☕ Support on Trakteer ↗";
-    if (host.includes("saweria"))
-      return isId ? "☕ Dukung via Saweria ↗" : "☕ Support on Saweria ↗";
+    if (host.includes("trakteer")) return isId ? "Dukung via Trakteer ↗" : "Support on Trakteer ↗";
+    if (host.includes("saweria")) return isId ? "Dukung via Saweria ↗" : "Support on Saweria ↗";
     if (host.includes("karyakarsa"))
-      return isId ? "☕ Dukung via KaryaKarsa ↗" : "☕ Support on KaryaKarsa ↗";
-    if (host.includes("ko-fi")) return isId ? "☕ Dukung via Ko-fi ↗" : "☕ Support on Ko-fi ↗";
-    if (host.includes("patreon"))
-      return isId ? "☕ Dukung via Patreon ↗" : "☕ Support on Patreon ↗";
-    if (host.includes("buymeacoffee"))
-      return isId ? "☕ Buy Me a Coffee ↗" : "☕ Buy Me a Coffee ↗";
-    return isId ? `☕ Dukung Kreator (${host}) ↗` : `☕ Support Creator (${host}) ↗`;
+      return isId ? "Dukung via KaryaKarsa ↗" : "Support on KaryaKarsa ↗";
+    if (host.includes("ko-fi")) return isId ? "Dukung via Ko-fi ↗" : "Support on Ko-fi ↗";
+    if (host.includes("patreon")) return isId ? "Dukung via Patreon ↗" : "Support on Patreon ↗";
+    if (host.includes("buymeacoffee")) return isId ? "Buy Me a Coffee ↗" : "Buy Me a Coffee ↗";
+    return isId ? `Dukung Kreator (${host}) ↗` : `Support Creator (${host}) ↗`;
   } catch {
-    return isId ? "☕ Dukung Kreator ↗" : "☕ Support Creator ↗";
+    return isId ? "Dukung Kreator ↗" : "Support Creator ↗";
   }
 }
 
@@ -147,7 +143,7 @@ export function CreatorsPage({ lang, apiBase, token, creatorSlug, onSelectSlug, 
     } catch (err) {
       setErrorMsg(
         isId
-          ? `Belum bisa memuat katalog kreator (${err instanceof Error ? err.message : "offline"}). Pastikan server msync-api sudah aktif.`
+          ? `Belum bisa memuat katalog kreator (${err instanceof Error ? err.message : "offline"}). Pastikan server Komikumo API sudah aktif.`
           : `Could not load creator catalog (${err instanceof Error ? err.message : "offline"}).`,
       );
     } finally {
@@ -704,13 +700,13 @@ export function CreatorsPage({ lang, apiBase, token, creatorSlug, onSelectSlug, 
               className="btn-ghost btn-sm"
               onClick={() => void handleReportSeries(detail.series.seriesId)}
             >
-              ⚑ {isId ? "Laporkan Hak Cipta / DMCA" : "Report Copyright / DMCA"}
+              {isId ? "Laporkan Hak Cipta / DMCA" : "Report Copyright / DMCA"}
             </button>
           )}
         </div>
 
         {statusMsg && (
-          <div className="panel" style={{ borderColor: "var(--teal)" }}>
+          <div className="panel" style={{ borderColor: "var(--accent)" }}>
             {statusMsg}
           </div>
         )}
@@ -773,9 +769,9 @@ export function CreatorsPage({ lang, apiBase, token, creatorSlug, onSelectSlug, 
                   <div
                     style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}
                   >
-                    <span className="badge teal">MSYNC ORIGINAL</span>
-                    <span className="badge">{detail.series.lang.toUpperCase()}</span>
-                    <span className="badge">{detail.series.status.toUpperCase()}</span>
+                    <span className="pill">Komikumo Original</span>
+                    <span className="pill">{detail.series.lang.toUpperCase()}</span>
+                    <span className="pill">{detail.series.status.toUpperCase()}</span>
                     {detail.series.isNsfw && <span className="badge accent">18+</span>}
                   </div>
                   <h1 style={{ margin: 0 }}>{detail.series.title}</h1>
@@ -936,11 +932,6 @@ export function CreatorsPage({ lang, apiBase, token, creatorSlug, onSelectSlug, 
       <section className="panel">
         <div className="section-head wrap-head">
           <div>
-            <p className="kicker">
-              {isId
-                ? "MSYNC CREATORS · SELF-PUBLISHING INDIE"
-                : "MSYNC CREATORS · INDIE SELF-PUBLISHING"}
-            </p>
             <h1>
               {isId
                 ? "Terbitkan Komik Orisinalmu Tanpa Perlu Buat Website"
@@ -1132,9 +1123,11 @@ export function CreatorsPage({ lang, apiBase, token, creatorSlug, onSelectSlug, 
                     <div
                       style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "4px" }}
                     >
-                      <span className="badge teal">{s.lang.toUpperCase()}</span>
-                      <span className="badge">{s.chapterCount} ch</span>
-                      {s.supportUrl && <span className="badge">☕ Support</span>}
+                      <span className="pill">{s.lang.toUpperCase()}</span>
+                      <span className="pill">{s.chapterCount} ch</span>
+                      {s.supportUrl && (
+                        <span className="pill">{isId ? "Dukungan" : "Support"}</span>
+                      )}
                       {s.isNsfw && <span className="badge accent">18+</span>}
                     </div>
                     <h3 style={{ margin: "2px 0" }}>{s.title}</h3>

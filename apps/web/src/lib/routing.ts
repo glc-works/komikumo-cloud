@@ -57,7 +57,12 @@ export function parseRoute(pathname: string, hash = ""): ParsedRoute {
   if (normalized === "/download" || normalized === "/download.html") {
     return { page: "download", workId: null, hash: cleanHash };
   }
-  if (normalized === "/plugin-builder" || normalized === "/plugin-builder.html") {
+  if (
+    normalized === "/plugin-builder" ||
+    normalized === "/plugin-builder.html" ||
+    normalized === "/plugins" ||
+    normalized === "/plugins.html"
+  ) {
     return { page: "plugin-builder", workId: null, hash: cleanHash };
   }
   if (normalized === "/docs" || normalized === "/docs.html") {

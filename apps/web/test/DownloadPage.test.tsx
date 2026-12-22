@@ -91,7 +91,6 @@ describe("DownloadPage & Nightly release channel", () => {
     expect(
       within(platforms).getByRole("heading", { name: /Komikumo Web Reader \(PWA\)/i }),
     ).toBeTruthy();
-    expect(within(platforms).getByText("ANDROID · DESKTOP · WEB READER PWA")).toBeTruthy();
 
     const recommended = within(platforms).getAllByText("DIREKOMENDASIKAN");
     expect(recommended).toHaveLength(1);
@@ -112,7 +111,6 @@ describe("DownloadPage & Nightly release channel", () => {
 
     const secondary = screen.getByRole("region", { name: /varian android/i });
     expect(within(secondary).queryByText("DIREKOMENDASIKAN")).toBeNull();
-    expect(within(secondary).queryByText("ANDROID · DESKTOP · WEB READER PWA")).toBeNull();
     expect(within(secondary).getByRole("link", { name: /Unduh Clean APK/i }).className).toContain(
       "btn-secondary",
     );

@@ -27,8 +27,7 @@ export function ChangelogsPage({ lang, feed }: ChangelogsPageProps) {
     <section className="panel">
       <div className="section-head wrap-head">
         <div>
-          <p className="kicker">RELEASE HISTORY</p>
-          <h2>{isId ? "Catatan Rilis Komikumo" : "Komikumo Changelogs"}</h2>
+          <h1>{isId ? "Catatan Rilis Komikumo" : "Komikumo Changelogs"}</h1>
         </div>
         <a
           className="btn-ghost"

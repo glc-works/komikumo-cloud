@@ -13,12 +13,7 @@ export function SupportPage({ lang, onNavigateCreators }: SupportPageProps) {
   return (
     <div className="page-stack">
       <section className="panel">
-        <p className="kicker">{isId ? "DUKUNG MSYNC · GLC WORKS" : "SUPPORT MSYNC · GLC WORKS"}</p>
-        <h2>
-          {isId
-            ? "Bantu Jaga Komikumo Tetap Gratis, Cepat & Bebas Iklan"
-            : "Help Keep Komikumo Free, Fast & Ad-Free"}
-        </h2>
+        <h1>{isId ? "Dukung Komikumo" : "Support Komikumo"}</h1>
         <p className="muted">
           {isId
             ? "Komikumo dikembangkan secara independen oleh GLC Works di bawah lisensi AGPL-3.0. Dukunganmu membantu biaya server katalog komunitas, sinkronisasi lintas perangkat, dan build otomatis Android & Desktop."
@@ -26,14 +21,14 @@ export function SupportPage({ lang, onNavigateCreators }: SupportPageProps) {
         </p>
 
         <div style={{ marginTop: 18 }}>
-          <h3>{isId ? "Platform Dukungan & Donasi" : "Donation & Tip Platforms"}</h3>
+          <h2>{isId ? "Platform Dukungan & Donasi" : "Donation & Tip Platforms"}</h2>
           {channels.length > 0 ? (
             <div className="cards-2" style={{ marginTop: 12 }}>
               {channels.map((ch) => (
                 <article key={ch.id} className={ch.primary ? "dl-card featured" : "dl-card"}>
                   <div className="pb-card-head">
                     <h3>{ch.name}</h3>
-                    <span className="badge accent">{ch.badge}</span>
+                    <span className="pill">{ch.badge}</span>
                   </div>
                   <p className="muted" style={{ margin: 0 }}>
                     {isId ? ch.descriptionId : ch.descriptionEn}
@@ -62,18 +57,13 @@ export function SupportPage({ lang, onNavigateCreators }: SupportPageProps) {
       </section>
 
       <section className="panel" id="support-mihon" aria-labelledby="support-mihon-heading">
-        <p className="kicker">
-          {isId
-            ? "PROYEK UPSTREAM · YANG MEMBUAT SEMUA INI MUNGKIN"
-            : "UPSTREAM PROJECT · THAT MADE THIS POSSIBLE"}
-        </p>
         <h2 id="support-mihon-heading">
           {isId ? "Dukung Mihon Original" : "Support Original Mihon"}
         </h2>
         <p className="muted">
           {isId
-            ? "Komikumo dan ekosistem ini ada berkat fondasi open-source luar biasa dari The Mihon Open Source Project. Komikumo adalah fork independen dari Mihon. Jika kamu ingin mengapresiasi dan mendukung langsung tim pengembang Mihon original, seluruh donasi di bawah ini langsung masuk 100% ke tim resmi Mihon (terpisah dari GLC Works)."
-            : "Komikumo and this ecosystem exist thanks to the incredible open-source foundation built by The Mihon Open Source Project. Komikumo is an independent fork of Mihon. If you would like to support the original Mihon maintainers directly, every link below goes 100% to the official Mihon team (separate from GLC Works)."}
+            ? "Komikumo dan ekosistem ini ada berkat fondasi open-source luar biasa dari The Mihon Open Source Project yang membuat semua ini mungkin. Komikumo adalah fork independen dari Mihon. Jika kamu ingin mendukung langsung tim pengembang Mihon original, seluruh donasi di bawah ini langsung masuk 100% ke tim resmi Mihon (terpisah dari GLC Works)."
+            : "Komikumo and this ecosystem exist thanks to the open-source foundation built by The Mihon Open Source Project that made this possible. Komikumo is an independent fork of Mihon. If you would like to support the original Mihon maintainers directly, every link below goes 100% to the official Mihon team (separate from GLC Works)."}
         </p>
 
         <div className="cards-2" style={{ marginTop: 14 }}>
@@ -81,7 +71,7 @@ export function SupportPage({ lang, onNavigateCreators }: SupportPageProps) {
             <article key={ch.id} className={ch.primary ? "dl-card featured" : "dl-card"}>
               <div className="pb-card-head">
                 <h3>{ch.name}</h3>
-                <span className="badge teal">{ch.badge}</span>
+                <span className="pill">{ch.badge}</span>
               </div>
               <p className="muted" style={{ margin: 0 }}>
                 {isId ? ch.descriptionId : ch.descriptionEn}
@@ -107,7 +97,7 @@ export function SupportPage({ lang, onNavigateCreators }: SupportPageProps) {
             target="_blank"
             rel="noopener noreferrer"
           >
-            ★ mihonapp/mihon ↗
+            mihonapp/mihon ↗
           </a>
           <a
             className="btn-ghost btn-sm"
@@ -130,7 +120,7 @@ export function SupportPage({ lang, onNavigateCreators }: SupportPageProps) {
 
       <div className="cards-2">
         <article className="dl-card">
-          <h3>{isId ? "Kontribusi & Bintang GitHub" : "Open Source & GitHub Stars"}</h3>
+          <h3>{isId ? "Kontribusi & Bintang GitHub" : "Open Source & GitHub"}</h3>
           <p className="muted" style={{ margin: 0 }}>
             {isId
               ? "Bantu proyek makin dikenal dengan memberi bintang di GitHub, melaporkan bug, atau membantu normalisasi katalog & terjemahan."
@@ -143,7 +133,7 @@ export function SupportPage({ lang, onNavigateCreators }: SupportPageProps) {
               target="_blank"
               rel="noopener noreferrer"
             >
-              ★ glc-works/komikumo ↗
+              glc-works/komikumo ↗
             </a>
             <a
               className="btn-secondary btn-sm"
@@ -151,7 +141,7 @@ export function SupportPage({ lang, onNavigateCreators }: SupportPageProps) {
               target="_blank"
               rel="noopener noreferrer"
             >
-              ★ glc-works/komikumo-android ↗
+              glc-works/komikumo-android ↗
             </a>
             {SUPPORT_URLS.discord && (
               <a

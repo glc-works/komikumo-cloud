@@ -7,6 +7,7 @@ mod normalize;
 mod pg_store;
 mod routes;
 mod seeder;
+mod site_inspect;
 mod store;
 
 use std::net::SocketAddr;
