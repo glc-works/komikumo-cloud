@@ -1,6 +1,8 @@
+import { type PageRoute, routeToPath } from "./routing.ts";
+
 export const UMAMI_ORIGIN = "https://analytics.glcode.id";
 
-/** Hosts that count as real traffic; Pages previews and local builds are ignored by the tracker. */
+/** Hosts that count as real traffic; Pages previews and local builds send nothing. */
 export const TRACKED_HOSTS = ["komikumo.com", "www.komikumo.com", "msync.glcode.id"] as const;
 
 const WEBSITE_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -13,9 +15,22 @@ export interface DownloadEvent {
   file: string;
 }
 
-interface UmamiTracker {
-  track(name: string, data: Record<string, string>): unknown;
+export interface AnalyticsEnvironment {
+  hostname: string;
+  nav: {
+    language?: string;
+    doNotTrack?: string | null;
+    globalPrivacyControl?: boolean;
+  };
+  fetchFn: (url: string, init: RequestInit) => Promise<unknown>;
 }
+
+export interface Analytics {
+  countPage(path: string): void;
+  countDownload(href: string): void;
+}
+
+const DISABLED: Analytics = { countPage: () => {}, countDownload: () => {} };
 
 /** Describes a click on one of our GitHub release files, or null for any other link. */
 export function parseDownloadUrl(href: string): DownloadEvent | null {
@@ -31,34 +46,79 @@ export function parseDownloadUrl(href: string): DownloadEvent | null {
 }
 
 /**
- * Loads the cookie-free Umami tracker and counts release downloads.
- *
- * Does nothing without a valid website ID, so forks and local builds send no data. Query strings
- * and hashes are left out because the sign-in redirect carries an OAuth code in the URL.
+ * The fixed page name that is counted, or null for pages that are never counted. It leaves out
+ * which title, list or creator is open, so a count can't tell what someone reads.
  */
-export function initAnalytics(websiteId: string | undefined, doc: Document = document): boolean {
-  const id = websiteId?.trim() ?? "";
-  if (!WEBSITE_ID_PATTERN.test(id)) return false;
+export function countedPath(page: PageRoute, detail: { work: boolean; list: boolean }) {
+  if (page === "admin") return null;
+  if (page === "community" && detail.work) return "/work";
+  if (page === "lists" && detail.list) return "/l";
+  return routeToPath(page);
+}
 
-  const script = doc.createElement("script");
-  script.defer = true;
-  script.src = `${UMAMI_ORIGIN}/script.js`;
-  script.setAttribute("data-website-id", id);
-  script.setAttribute("data-domains", TRACKED_HOSTS.join(","));
-  script.setAttribute("data-exclude-search", "true");
-  script.setAttribute("data-exclude-hash", "true");
-  script.setAttribute("data-do-not-track", "true");
-  doc.head.appendChild(script);
+/**
+ * Cookie-free counting of page views and release downloads with our own Umami server.
+ *
+ * Umami's `script.js` is not used, because it reports the address and title of the page, and those
+ * name the work or list being viewed. Nothing is sent without a valid website ID, on other hosts, or
+ * when the browser asks not to be tracked.
+ */
+export function createAnalytics(
+  websiteId: string | undefined,
+  { hostname, nav, fetchFn }: AnalyticsEnvironment,
+): Analytics {
+  const website = websiteId?.trim() ?? "";
+  if (!WEBSITE_ID_PATTERN.test(website)) return DISABLED;
+  if (!(TRACKED_HOSTS as readonly string[]).includes(hostname)) return DISABLED;
 
-  // Umami's own data-umami-event links wait for the tracker before navigating, which would hold up
-  // a download whenever the analytics server is slow. This listener never blocks the click.
-  doc.addEventListener("click", (event) => {
-    const target = event.target as Element | null;
-    const link = target?.closest?.("a[href]") as HTMLAnchorElement | null | undefined;
-    const download = link ? parseDownloadUrl(link.href) : null;
-    if (!download) return;
-    const umami = (globalThis as { umami?: UmamiTracker }).umami;
-    umami?.track("download", download);
+  let currentPath = "/";
+
+  function send(event: Record<string, unknown>) {
+    if (nav.globalPrivacyControl === true || nav.doNotTrack === "1") return;
+    const language = (nav.language ?? "").slice(0, 16);
+    try {
+      fetchFn(`${UMAMI_ORIGIN}/api/send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "event",
+          payload: { website, hostname, language, url: currentPath, ...event },
+        }),
+        credentials: "omit",
+        referrerPolicy: "no-referrer",
+        keepalive: true,
+      }).catch(() => {});
+    } catch {
+      // Counting must never get in the way of the page or of a download.
+    }
+  }
+
+  return {
+    countPage(path) {
+      currentPath = path;
+      send({});
+    },
+    countDownload(href) {
+      const download = parseDownloadUrl(href);
+      if (download) send({ name: "download", data: download });
+    },
+  };
+}
+
+let analytics = DISABLED;
+
+export function initAnalytics(websiteId: string | undefined): void {
+  analytics = createAnalytics(websiteId, {
+    hostname: window.location.hostname,
+    nav: navigator,
+    fetchFn: (url, init) => fetch(url, init),
   });
-  return true;
+  document.addEventListener("click", (event) => {
+    const link = (event.target as Element | null)?.closest?.<HTMLAnchorElement>("a[href]");
+    if (link) analytics.countDownload(link.href);
+  });
+}
+
+export function countPage(path: string | null): void {
+  if (path) analytics.countPage(path);
 }

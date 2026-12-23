@@ -1,5 +1,6 @@
 import { FAQ_ITEMS } from "./faqData.ts";
 import { HELP_TOPICS } from "./helpTopics.ts";
+import { PRIVACY_INTRO, PRIVACY_SECTIONS } from "./privacyPolicy.ts";
 import { type PageRoute, routeToPath } from "./routing.ts";
 import { buildRouteSeo, type RouteSeoMetadata, SITE_ORIGIN } from "./seo.ts";
 
@@ -13,6 +14,7 @@ export const PRERENDERED_PAGES: ReadonlyArray<{ page: PageRoute; label: string }
   { page: "plugin-builder", label: "Plugin Builder" },
   { page: "changelogs", label: "Changelog" },
   { page: "support", label: "Dukung Komikumo" },
+  { page: "privacy", label: "Kebijakan Privasi" },
 ];
 
 const ROOT_MARKER = '<div id="root"></div>';
@@ -36,6 +38,19 @@ function staticBody(page: PageRoute, seo: RouteSeoMetadata): string {
     details = FAQ_ITEMS.map((item) => section(item.qId, item.aId)).join("");
   } else if (page === "docs") {
     details = HELP_TOPICS.map((topic) => section(topic.titleId, topic.summaryId)).join("");
+  } else if (page === "privacy") {
+    details =
+      `<p>${escapeHtml(PRIVACY_INTRO.id)}</p>` +
+      PRIVACY_SECTIONS.map(({ title, lead, paragraphs, points = [] }) =>
+        section(
+          title.id,
+          [
+            ...(lead ? [lead.id] : []),
+            ...paragraphs.map((paragraph) => paragraph.id),
+            ...points.map((point) => `${point.label.id}: ${point.text.id}`),
+          ].join(" "),
+        ),
+      ).join("");
   }
   const links = [
     `<li><a href="/">Katalog Komikumo</a></li>`,

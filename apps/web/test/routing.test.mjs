@@ -62,7 +62,14 @@ test("parseRoute maps root, subpages, legacy .html URLs, work deep links, and in
   });
   assert.deepEqual(parseRoute("/", "#faq"), { page: "faq", workId: null, hash: "faq" });
   assert.deepEqual(parseRoute("/", "#guide"), { page: "docs", workId: null, hash: "guide" });
-  assert.deepEqual(parseRoute("/", "#privacy"), { page: "docs", workId: null, hash: "privacy" });
+  for (const [path, hash] of [
+    ["/privacy", ""],
+    ["/privacy.html", ""],
+    ["/", "#privacy"],
+    ["/docs", "#privacy"],
+  ]) {
+    assert.equal(parseRoute(path, hash).page, "privacy", path + hash);
+  }
   assert.equal(routeToPath("community", "msw_abc"), "/work/msw_abc");
   assert.equal(routeToPath("library"), "/library");
   assert.equal(routeToPath("admin"), "/admin");

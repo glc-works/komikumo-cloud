@@ -512,8 +512,8 @@ export function DownloadPage({
                 </td>
                 <td>
                   {isId
-                    ? "Crashlytics opsional (dapat dimatikan di Pengaturan)"
-                    : "Optional Crashlytics (toggleable in Settings)"}
+                    ? "Laporan crash dan statistik penggunaan (dapat dimatikan di Pengaturan)"
+                    : "Crash reports and usage stats (can be turned off in Settings)"}
                 </td>
                 <td>
                   {isId
@@ -556,8 +556,8 @@ export function DownloadPage({
                 <td>
                   <strong>
                     {isId
-                      ? "Nol GMS & nol Firebase · hanya 2 izin"
-                      : "Zero GMS & zero Firebase · 2 permissions only"}
+                      ? "Edisi store: nol Firebase & hanya 2 izin. Edisi full: izin tambahan untuk ekstensi, lihat kebijakan privasinya"
+                      : "Store edition: zero Firebase and 2 permissions only. Full edition: extra permissions for extensions, see its privacy policy"}
                   </strong>
                 </td>
                 <td>

@@ -1,78 +1,111 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { initAnalytics, parseDownloadUrl, UMAMI_ORIGIN } from "../src/lib/analytics.ts";
+import {
+  countedPath,
+  createAnalytics,
+  parseDownloadUrl,
+  UMAMI_ORIGIN,
+} from "../src/lib/analytics.ts";
 
 const WEBSITE_ID = "0f6d2c1e-3b4a-4c5d-8e9f-102132435465";
 const APK_URL =
   "https://github.com/glc-works/komikumo-android/releases/download/v0.21.3-sync.62/mihon-sync-v0.21.3-sync.62-arm64-v8a.apk";
 
-function fakeDocument() {
-  const scripts = [];
-  const listeners = {};
-  return {
-    scripts,
-    listeners,
-    head: { appendChild: (node) => scripts.push(node) },
-    createElement: () => {
-      const attributes = {};
-      return { attributes, setAttribute: (name, value) => (attributes[name] = value) };
-    },
-    addEventListener: (name, listener) => (listeners[name] = listener),
-  };
+function setup({ id = WEBSITE_ID, hostname = "komikumo.com", nav = {}, fetchFn } = {}) {
+  const sent = [];
+  const analytics = createAnalytics(id, {
+    hostname,
+    nav: { language: "id-ID", ...nav },
+    fetchFn:
+      fetchFn ??
+      ((url, init) => {
+        sent.push({ url, init, body: JSON.parse(init.body) });
+        return Promise.resolve();
+      }),
+  });
+  return { analytics, sent };
 }
 
-function clickOn(href) {
-  return { target: { closest: () => (href ? { href } : null) } };
-}
+test("nothing is sent without a valid website ID", () => {
+  for (const id of ["", "  ", "not-a-uuid"]) {
+    const { analytics, sent } = setup({ id });
+    analytics.countPage("/");
+    analytics.countDownload(APK_URL);
+    assert.equal(sent.length, 0);
+  }
+  const { analytics, sent } = setup({ id: null });
+  analytics.countPage("/");
+  assert.equal(sent.length, 0);
+});
 
-test("initAnalytics loads nothing without a valid website ID", () => {
-  for (const id of [undefined, "", "  ", "not-a-uuid"]) {
-    const doc = fakeDocument();
-    assert.equal(initAnalytics(id, doc), false);
-    assert.equal(doc.scripts.length, 0);
-    assert.deepEqual(doc.listeners, {});
+test("nothing is sent from previews or local builds", () => {
+  for (const hostname of ["localhost", "abc.msync.pages.dev", "komikumo.com.example.org"]) {
+    const { analytics, sent } = setup({ hostname });
+    analytics.countPage("/");
+    assert.equal(sent.length, 0, hostname);
   }
 });
 
-test("initAnalytics loads the tracker without query strings or hashes", () => {
-  const doc = fakeDocument();
-  assert.equal(initAnalytics(` ${WEBSITE_ID} `, doc), true);
-  const [script] = doc.scripts;
-  assert.equal(script.src, `${UMAMI_ORIGIN}/script.js`);
-  assert.equal(script.attributes["data-website-id"], WEBSITE_ID);
-  assert.equal(script.attributes["data-exclude-search"], "true");
-  assert.equal(script.attributes["data-exclude-hash"], "true");
-  assert.match(script.attributes["data-domains"], /(^|,)komikumo\.com(,|$)/);
+test("nothing is sent when the browser asks not to be tracked", () => {
+  for (const nav of [{ doNotTrack: "1" }, { globalPrivacyControl: true }]) {
+    const { analytics, sent } = setup({ nav });
+    analytics.countPage("/");
+    analytics.countDownload(APK_URL);
+    assert.equal(sent.length, 0);
+  }
 });
 
-test("release downloads are counted, other links are not", (t) => {
-  const calls = [];
-  globalThis.umami = { track: (...args) => calls.push(args) };
-  t.after(() => delete globalThis.umami);
-  const doc = fakeDocument();
-  initAnalytics(WEBSITE_ID, doc);
-
-  doc.listeners.click(clickOn(APK_URL));
-  doc.listeners.click(clickOn("https://github.com/glc-works/komikumo-android/releases"));
-  doc.listeners.click(clickOn(null));
-
-  assert.deepEqual(calls, [
-    [
-      "download",
-      {
-        repo: "komikumo-android",
-        tag: "v0.21.3-sync.62",
-        file: "mihon-sync-v0.21.3-sync.62-arm64-v8a.apk",
-      },
-    ],
-  ]);
+test("a page view sends only the fixed page name, host and language", () => {
+  const { analytics, sent } = setup({ id: ` ${WEBSITE_ID} ` });
+  analytics.countPage("/work");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].url, `${UMAMI_ORIGIN}/api/send`);
+  assert.equal(sent[0].init.credentials, "omit");
+  assert.equal(sent[0].init.referrerPolicy, "no-referrer");
+  assert.deepEqual(sent[0].body, {
+    type: "event",
+    payload: { website: WEBSITE_ID, hostname: "komikumo.com", language: "id-ID", url: "/work" },
+  });
 });
 
-test("a download click is harmless when the tracker is blocked", () => {
-  const doc = fakeDocument();
-  initAnalytics(WEBSITE_ID, doc);
-  assert.doesNotThrow(() => doc.listeners.click(clickOn(APK_URL)));
+test("counted page names never say which title, list or creator is open", () => {
+  const none = { work: false, list: false };
+  assert.equal(countedPath("community", none), "/");
+  assert.equal(countedPath("community", { work: true, list: false }), "/work");
+  assert.equal(countedPath("lists", { work: false, list: true }), "/l");
+  assert.equal(countedPath("creators", none), "/creators");
+  assert.equal(countedPath("admin", none), null);
+});
+
+test("release downloads are counted, other links are not", () => {
+  const { analytics, sent } = setup();
+  analytics.countPage("/download");
+  analytics.countDownload(APK_URL);
+  analytics.countDownload("https://github.com/glc-works/komikumo-android/releases");
+
+  assert.equal(sent.length, 2);
+  const { payload } = sent[1].body;
+  assert.equal(payload.name, "download");
+  assert.equal(payload.url, "/download");
+  assert.deepEqual(payload.data, {
+    repo: "komikumo-android",
+    tag: "v0.21.3-sync.62",
+    file: "mihon-sync-v0.21.3-sync.62-arm64-v8a.apk",
+  });
+});
+
+test("a blocked or failing request never throws", () => {
+  const failing = [
+    () => Promise.reject(new Error("blocked")),
+    () => {
+      throw new Error("blocked");
+    },
+  ];
+  for (const fetchFn of failing) {
+    const { analytics } = setup({ fetchFn });
+    assert.doesNotThrow(() => analytics.countPage("/"));
+  }
 });
 
 test("parseDownloadUrl rejects other hosts, owners and malformed links", () => {
@@ -81,10 +114,10 @@ test("parseDownloadUrl rejects other hosts, owners and malformed links", () => {
   assert.equal(parseDownloadUrl("not a url"), null);
 });
 
-test("the Content-Security-Policy lets the tracker load and report", () => {
+test("the Content-Security-Policy lets counts through and loads no script from Umami", () => {
   const headers = readFileSync(new URL("../public/_headers", import.meta.url), "utf8");
-  for (const directive of ["script-src", "connect-src"]) {
-    const sources = new RegExp(`${directive} ([^;\\n]+)`).exec(headers)?.[1].split(" ") ?? [];
-    assert.ok(sources.includes(UMAMI_ORIGIN), `${directive} must allow ${UMAMI_ORIGIN}`);
-  }
+  const sources = (directive) =>
+    new RegExp(`${directive} ([^;\\n]+)`).exec(headers)?.[1].split(" ") ?? [];
+  assert.ok(sources("connect-src").includes(UMAMI_ORIGIN));
+  assert.ok(!sources("script-src").includes(UMAMI_ORIGIN));
 });

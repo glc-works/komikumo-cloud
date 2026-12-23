@@ -125,6 +125,7 @@ export const I18N = {
     showingPrefix: "Menampilkan",
     ofSeparator: "dari",
     footerSupport: "Dukung kami",
+    footerPrivacy: "Privasi",
   },
   en: {
     brandSub: "Manga, Manhwa & Manhua · Sync",
@@ -242,6 +243,7 @@ export const I18N = {
     showingPrefix: "Showing",
     ofSeparator: "of",
     footerSupport: "Support us",
+    footerPrivacy: "Privacy",
   },
   "zh-CN": {
     brandSub: "日漫 · 韩漫 · 国漫 · 多端同步",
@@ -355,6 +357,7 @@ export const I18N = {
     showingPrefix: "显示",
     ofSeparator: "/",
     footerSupport: "支持我们",
+    footerPrivacy: "隐私",
   },
   "zh-TW": {
     brandSub: "日漫 · 韓漫 · 華漫 · 跨裝置同步",
@@ -468,6 +471,7 @@ export const I18N = {
     showingPrefix: "顯示",
     ofSeparator: "/",
     footerSupport: "支持我們",
+    footerPrivacy: "隱私",
   },
   ja: {
     brandSub: "マンガ・マンファ・マンホワ · 同期",
@@ -583,6 +587,7 @@ export const I18N = {
     showingPrefix: "表示中",
     ofSeparator: "/",
     footerSupport: "支援する",
+    footerPrivacy: "プライバシー",
   },
   ko: {
     brandSub: "만화 · 웹툰 · 만화책 · 동기화",
@@ -698,6 +703,7 @@ export const I18N = {
     showingPrefix: "표시 중",
     ofSeparator: "/",
     footerSupport: "후원하기",
+    footerPrivacy: "개인정보",
   },
   ar: {
     brandSub: "مانجا ومانهوا ومانها · مزامنة",
@@ -814,6 +820,7 @@ export const I18N = {
     showingPrefix: "عرض",
     ofSeparator: "من",
     footerSupport: "ادعمنا",
+    footerPrivacy: "الخصوصية",
   },
 } as const;
 
