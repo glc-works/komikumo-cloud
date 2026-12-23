@@ -50,6 +50,7 @@ services:
       ALLOWED_DOMAINS: ${UMAMI_ALLOWED_DOMAINS:-glcode.id}
       UMAMI_INTERNAL_USER: ${UMAMI_INTERNAL_USER:-admin}
       UMAMI_INTERNAL_PASSWORD: ${UMAMI_INTERNAL_PASSWORD:?}
+      STATS_TOKEN: ${UMAMI_STATS_TOKEN:-}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s

@@ -15,6 +15,7 @@ use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 use uuid::Uuid;
 
+use crate::admin::AdminConfig;
 use crate::auth::AuthVerifier;
 use crate::creators::{
     media_url_for, CreateChapterRequest, CreateSeriesRequest, CreatorBackend,
@@ -24,14 +25,15 @@ use crate::creators::{
 };
 use crate::media::{detect_image_mime, MediaError, MediaStore, MAX_MEDIA_BYTES};
 use crate::models::{
-    BatchContributeRequest, BatchContributeResponse, CanonicalWorkFingerprint, CatalogCheckRequest,
-    CatalogCheckResponse, ChapterCountsResponse, ChapterMetadataInput, CloneListRequest,
-    CommentRecord, CommentSort, CommentVoteResponse, CommentsResponse, CreateUserListRequest,
-    EnrichWorkResponse, GenreListResponse, PostCommentRequest, RankingsResponse, RateRequest,
-    ReplaceUserListItemsRequest, ReportCommentRequest, ReportCommentResponse, ReviewsResponse,
-    SyncCategoriesRequest, SyncCategoriesResponse, SyncChaptersRequest, SyncChaptersResponse,
-    UpdateUserListRequest, UpdateWorkMetadataRequest, UpsertUserLibraryRequest,
-    UserLibraryResponse, WorkChaptersResponse, WorkListResponse, WorkResolveRequest, WorkSummary,
+    AdminChapterSort, AdminDeniedResponse, BatchContributeRequest, BatchContributeResponse,
+    CanonicalWorkFingerprint, CatalogCheckRequest, CatalogCheckResponse, ChapterCountsResponse,
+    ChapterMetadataInput, CloneListRequest, CommentRecord, CommentSort, CommentVoteResponse,
+    CommentsResponse, CreateUserListRequest, EnrichWorkResponse, GenreListResponse,
+    PostCommentRequest, RankingsResponse, RateRequest, ReplaceUserListItemsRequest,
+    ReportCommentRequest, ReportCommentResponse, ReviewsResponse, SyncCategoriesRequest,
+    SyncCategoriesResponse, SyncChaptersRequest, SyncChaptersResponse, UpdateUserListRequest,
+    UpdateWorkMetadataRequest, UpsertUserLibraryRequest, UserLibraryResponse, WorkChaptersResponse,
+    WorkListResponse, WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::normalize_text;
 use crate::store::{is_self_hosted_cover_url, CatalogBackend, DeleteCommentOutcome};
@@ -59,6 +61,9 @@ const LIST_WORKS_MAX_LIMIT: usize = 60;
 const LIST_WORKS_ANON_MAX_OFFSET: usize = 1_800;
 const LIST_WORKS_AUTH_MAX_OFFSET: usize = 10_000;
 const MAX_SEARCH_QUERY_CHARS: usize = 120;
+const ADMIN_CHAPTERS_MAX_LIMIT: usize = 100;
+const ADMIN_CHAPTERS_MAX_OFFSET: usize = 1_000_000;
+const ADMIN_TELEMETRY_MAX_DAYS: u16 = 365;
 
 fn client_ip_key(headers: &HeaderMap) -> String {
     if let Some(ip) = headers
@@ -160,6 +165,7 @@ pub struct AppState {
     pub auth: AuthVerifier,
     pub rate_limiter: WriteRateLimiter,
     pub enable_auto_enrich: bool,
+    pub admin: Arc<AdminConfig>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -188,6 +194,19 @@ pub struct ListCommentsQuery {
 #[derive(Debug, Deserialize)]
 pub struct ListUserLibraryQuery {
     pub status: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AdminOverviewQuery {
+    #[serde(default)]
+    pub sort: AdminChapterSort,
+    pub limit: Option<usize>,
+    pub offset: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AdminTelemetryQuery {
+    pub days: Option<u16>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -248,6 +267,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/health", get(health))
         .route("/robots.txt", get(api_robots_txt))
         .route("/v1/stats", get(get_stats))
+        .route("/v1/admin/overview", get(get_admin_overview))
+        .route("/v1/admin/telemetry", get(get_admin_telemetry))
         .route("/v1/works", get(list_works))
         .route("/v1/works/catalog-check", post(catalog_check))
         .route("/v1/works/resolve", post(resolve_work))
@@ -846,6 +867,70 @@ async fn get_stats(
         Json(stats),
     )
         .into_response())
+}
+
+/// Returns the refusal to send, or `None` when the caller is on the admin allowlist.
+async fn deny_non_admin(state: &AppState, headers: &HeaderMap) -> Option<axum::response::Response> {
+    let Some(actor) = state.auth.authenticate(headers).await else {
+        return Some(StatusCode::UNAUTHORIZED.into_response());
+    };
+    if !check_read_rate(state, headers, Some(&actor.sub)) {
+        return Some(rate_limited_response());
+    }
+    if state.admin.is_admin(&actor.sub) {
+        return None;
+    }
+    Some(
+        (
+            StatusCode::FORBIDDEN,
+            [(header::CACHE_CONTROL, "private, no-store")],
+            Json(AdminDeniedResponse {
+                account_id: actor.sub,
+            }),
+        )
+            .into_response(),
+    )
+}
+
+async fn get_admin_overview(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<AdminOverviewQuery>,
+) -> Result<axum::response::Response, StatusCode> {
+    if let Some(denied) = deny_non_admin(&state, &headers).await {
+        return Ok(denied);
+    }
+    let limit = q.limit.unwrap_or(25).clamp(1, ADMIN_CHAPTERS_MAX_LIMIT);
+    let offset = q.offset.unwrap_or(0).min(ADMIN_CHAPTERS_MAX_OFFSET);
+    let overview = state
+        .store
+        .admin_overview(q.sort, limit, offset)
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "get_admin_overview failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(overview),
+    )
+        .into_response())
+}
+
+async fn get_admin_telemetry(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<AdminTelemetryQuery>,
+) -> axum::response::Response {
+    if let Some(denied) = deny_non_admin(&state, &headers).await {
+        return denied;
+    }
+    let days = q.days.unwrap_or(30).clamp(1, ADMIN_TELEMETRY_MAX_DAYS);
+    (
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(state.admin.telemetry(days).await),
+    )
+        .into_response()
 }
 
 async fn list_works(
@@ -1921,7 +2006,10 @@ mod tests {
     use super::*;
     use crate::auth::OidcConfig;
     use crate::creators::{CreatorChapterPagesResponse, CreatorSeriesDetailResponse};
-    use crate::models::{CatalogStatsResponse, WorkMetadataDetailsResponse};
+    use crate::models::{
+        AdminOverviewResponse, AdminTelemetryResponse, CatalogStatsResponse,
+        WorkMetadataDetailsResponse,
+    };
     use axum::body::Body;
     use axum::http::Request;
     use http_body_util::BodyExt;
@@ -1935,6 +2023,7 @@ mod tests {
             auth: AuthVerifier::new(oidc),
             rate_limiter: WriteRateLimiter::default(),
             enable_auto_enrich: false,
+            admin: Arc::new(AdminConfig::default()),
         }
     }
 
@@ -4265,6 +4354,7 @@ mod tests {
             auth: AuthVerifier::new(OidcConfig::dev_only()),
             rate_limiter: WriteRateLimiter::default(),
             enable_auto_enrich: false,
+            admin: Arc::new(AdminConfig::new(&dev_sub("dev:admin").await, None)),
         };
         Some((build_router(state), store, guard))
     }
@@ -4617,6 +4707,172 @@ mod tests {
         assert_eq!(stats.work_count, 3);
         assert_eq!(stats.rating_count, 1);
         assert_eq!(stats.comment_count, 1);
+    }
+
+    async fn dev_sub(token: &str) -> String {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            format!("Bearer {token}").parse().unwrap(),
+        );
+        AuthVerifier::new(OidcConfig::dev_only())
+            .authenticate(&headers)
+            .await
+            .expect("dev actor")
+            .sub
+    }
+
+    async fn admin_get(app: &Router, uri: &str, token: Option<&str>) -> (StatusCode, Vec<u8>) {
+        let mut req = Request::builder().uri(uri);
+        if let Some(token) = token {
+            req = req.header("authorization", format!("Bearer {token}"));
+        }
+        let res = app
+            .clone()
+            .oneshot(req.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = res.status();
+        let body = res.into_body().collect().await.unwrap().to_bytes().to_vec();
+        (status, body)
+    }
+
+    async fn post_chapter_comment(app: &Router, work_id: &str, token: &str, chapter: Option<f64>) {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/works/{work_id}/comments"))
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({ "body": "Great arc", "chapterNumber": chapter })
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+    }
+
+    /// Runs the same admin contract against either backend.
+    async fn assert_admin_overview_contract(app: Router, first: &str, second: &str) {
+        post_chapter_comment(&app, first, "dev:reader-1", Some(1.0)).await;
+        post_chapter_comment(&app, first, "dev:reader-2", Some(1.0)).await;
+        post_chapter_comment(&app, first, "dev:reader-1", None).await;
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        post_chapter_comment(&app, second, "dev:reader-1", Some(10.5)).await;
+
+        for uri in ["/v1/admin/overview", "/v1/admin/telemetry"] {
+            assert_eq!(admin_get(&app, uri, None).await.0, StatusCode::UNAUTHORIZED);
+            let (status, body) = admin_get(&app, uri, Some("dev:reader-1")).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+            let denied: AdminDeniedResponse = serde_json::from_slice(&body).unwrap();
+            assert_eq!(denied.account_id, dev_sub("dev:reader-1").await);
+        }
+
+        let (status, body) = admin_get(&app, "/v1/admin/overview", Some("dev:admin")).await;
+        assert_eq!(status, StatusCode::OK);
+        let recent: AdminOverviewResponse = serde_json::from_slice(&body).unwrap();
+        assert_eq!(recent.visible_comments, 4);
+        assert_eq!(recent.hidden_comments, 0);
+        assert_eq!(recent.commenters, 2);
+        assert_eq!(recent.active_accounts, 2);
+        assert_eq!(recent.commented_works, 2);
+        assert_eq!(recent.commented_chapters, 2);
+        assert_eq!(recent.chapters.len(), 2);
+        assert_eq!(recent.chapters[0].work_id, second);
+        assert_eq!(recent.chapters[0].chapter_number, 10.5);
+
+        let (_, body) = admin_get(
+            &app,
+            "/v1/admin/overview?sort=most&limit=1",
+            Some("dev:admin"),
+        )
+        .await;
+        let most: AdminOverviewResponse = serde_json::from_slice(&body).unwrap();
+        assert_eq!(most.commented_chapters, 2);
+        assert_eq!(most.chapters.len(), 1);
+        assert_eq!(most.chapters[0].work_id, first);
+        assert_eq!(most.chapters[0].comment_count, 2);
+
+        let (_, body) = admin_get(
+            &app,
+            "/v1/admin/overview?sort=most&limit=1&offset=1",
+            Some("dev:admin"),
+        )
+        .await;
+        let next: AdminOverviewResponse = serde_json::from_slice(&body).unwrap();
+        assert_eq!(next.chapters[0].work_id, second);
+
+        let (status, body) = admin_get(&app, "/v1/admin/telemetry?days=7", Some("dev:admin")).await;
+        assert_eq!(status, StatusCode::OK);
+        let telemetry: AdminTelemetryResponse = serde_json::from_slice(&body).unwrap();
+        assert!(!telemetry.configured);
+        assert_eq!(telemetry.days, 7);
+    }
+
+    #[tokio::test]
+    async fn admin_overview_is_limited_to_allowlisted_accounts() {
+        let mut state = test_state(OidcConfig::dev_only());
+        state.admin = Arc::new(AdminConfig::new(&dev_sub("dev:admin").await, None));
+        let store = Arc::clone(&state.store);
+        let (first, second, _) = seed_pg_catalog_fixtures(&store).await;
+        assert_admin_overview_contract(build_router(state), &first, &second).await;
+    }
+
+    #[tokio::test]
+    async fn pg_api_admin_overview() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let (first, second, _) = seed_pg_catalog_fixtures(&store).await;
+        assert_admin_overview_contract(app.clone(), &first, &second).await;
+
+        // Moderation states: a deleted comment leaves the table, a hidden one stays listed as hidden.
+        let comments = store
+            .list_comments(&first, Some(1.0), CommentSort::New, None)
+            .await
+            .unwrap()
+            .unwrap();
+        let reader_1 = dev_sub("dev:reader-1").await;
+        let mut deleted = false;
+        for comment in &comments {
+            deleted |= matches!(
+                store
+                    .delete_comment(&first, &comment.id, &reader_1)
+                    .await
+                    .unwrap(),
+                DeleteCommentOutcome::Deleted
+            );
+        }
+        assert!(deleted);
+        let remaining = store
+            .list_comments(&first, Some(1.0), CommentSort::New, None)
+            .await
+            .unwrap()
+            .unwrap();
+        for reporter in ["r1", "r2", "r3"] {
+            store
+                .report_comment(&first, &remaining[0].id, reporter, "spam")
+                .await
+                .unwrap();
+        }
+
+        let (_, body) = admin_get(&app, "/v1/admin/overview?sort=most", Some("dev:admin")).await;
+        let overview: AdminOverviewResponse = serde_json::from_slice(&body).unwrap();
+        assert_eq!(overview.visible_comments, 2);
+        assert_eq!(overview.hidden_comments, 1);
+        assert_eq!(overview.deleted_comments, 1);
+        assert_eq!(overview.reported_comments, 1);
+        let row = overview
+            .chapters
+            .iter()
+            .find(|r| r.work_id == first)
+            .unwrap();
+        assert_eq!((row.comment_count, row.hidden_count), (0, 1));
     }
 
     #[tokio::test]

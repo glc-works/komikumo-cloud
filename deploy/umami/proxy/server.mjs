@@ -65,6 +65,21 @@ export function isPublicAnalyticsRoute(method, pathname) {
   return false;
 }
 
+/** Read-only reports the Komikumo admin page may fetch with the static stats token. */
+export function isStatsRoute(method, pathname) {
+  return (
+    method === "GET" &&
+    /^\/api\/websites\/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\/(stats|metrics)$/.test(pathname)
+  );
+}
+
+export function hasStatsToken(authorization, statsToken) {
+  if (!statsToken) return false;
+  // Compare digests so neither the content nor the length of the token leaks through timing.
+  const digest = (value) => crypto.createHash("sha256").update(value).digest();
+  return crypto.timingSafeEqual(digest(authorization || ""), digest(`Bearer ${statsToken}`));
+}
+
 export function isEmailAllowed(email, allowedEmails, allowedDomains) {
   const norm = (email || "").trim().toLowerCase();
   if (!norm || !norm.includes("@")) return false;
@@ -109,6 +124,7 @@ function loadConfig(env = process.env) {
     allowedDomains,
     umamiUser: (env.UMAMI_INTERNAL_USER || "admin").trim(),
     umamiPassword: env.UMAMI_INTERNAL_PASSWORD || "",
+    statsToken: (env.STATS_TOKEN || "").trim(),
   };
 }
 
@@ -150,8 +166,36 @@ async function proxyToUmami(req, res, upstreamBase) {
   res.end(buf);
 }
 
+function loginToUmami(cfg) {
+  return fetch(`${cfg.umamiUpstream}/api/auth/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({ username: cfg.umamiUser, password: cfg.umamiPassword }),
+  });
+}
+
+function createStatsReader(cfg) {
+  let umamiToken = null;
+  return async function readStats(path) {
+    for (let attempt = 0; ; attempt += 1) {
+      if (!umamiToken) {
+        const login = await loginToUmami(cfg);
+        if (!login.ok) throw new Error("umami_login_failed");
+        umamiToken = (await login.json()).token;
+      }
+      const resp = await fetch(`${cfg.umamiUpstream}${path}`, {
+        headers: { accept: "application/json", authorization: `Bearer ${umamiToken}` },
+      });
+      if (resp.status !== 401 || attempt > 0) return resp;
+      // The cached Umami session expired: sign in again once.
+      umamiToken = null;
+    }
+  };
+}
+
 export function createProxyServer(customConfig = loadConfig()) {
   const cfg = customConfig;
+  const readStats = createStatsReader(cfg);
 
   return http.createServer(async (req, res) => {
     try {
@@ -235,7 +279,10 @@ export function createProxyServer(customConfig = loadConfig()) {
 
         const tokenResp = await fetch(`${cfg.oidcIssuer}/oauth/token`, {
           method: "POST",
-          headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+          headers: {
+            "content-type": "application/x-www-form-urlencoded",
+            accept: "application/json",
+          },
           body: form.toString(),
         });
         if (!tokenResp.ok) {
@@ -266,14 +313,7 @@ export function createProxyServer(customConfig = loadConfig()) {
           return;
         }
 
-        const umamiLogin = await fetch(`${cfg.umamiUpstream}/api/auth/login`, {
-          method: "POST",
-          headers: { "content-type": "application/json", accept: "application/json" },
-          body: JSON.stringify({
-            username: cfg.umamiUser,
-            password: cfg.umamiPassword,
-          }),
-        });
+        const umamiLogin = await loginToUmami(cfg);
         if (!umamiLogin.ok) {
           res.writeHead(502, { "content-type": "text/plain" });
           res.end("Failed to establish internal Umami session.");
@@ -323,7 +363,21 @@ export function createProxyServer(customConfig = loadConfig()) {
         return;
       }
 
-      // 5. Require valid GLC ID gateway session for all dashboard & admin routes.
+      // 5. Read-only website reports for the Komikumo API, authorized by a static token.
+      if (
+        isStatsRoute(method, pathname) &&
+        hasStatsToken(req.headers.authorization, cfg.statsToken)
+      ) {
+        const stats = await readStats(`${pathname}${parsedUrl.search}`);
+        res.writeHead(stats.status, {
+          "content-type": "application/json",
+          "Cache-Control": "no-store",
+        });
+        res.end(await stats.text());
+        return;
+      }
+
+      // 6. Require valid GLC ID gateway session for all dashboard & admin routes.
       const cookies = parseCookies(req.headers.cookie);
       const session = verifyPayload(cookies[SESSION_COOKIE], cfg.sessionSecret);
       if (!session) {

@@ -630,3 +630,72 @@ pub struct CloneListResponse {
     pub list: UserListSummary,
     pub added_to_library: usize,
 }
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AdminChapterSort {
+    #[default]
+    Recent,
+    Most,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminChapterRow {
+    pub work_id: String,
+    pub title: String,
+    pub chapter_number: f64,
+    pub comment_count: usize,
+    pub hidden_count: usize,
+    pub last_comment_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminOverviewResponse {
+    pub visible_comments: usize,
+    pub hidden_comments: usize,
+    pub deleted_comments: usize,
+    pub reported_comments: usize,
+    pub commenters: usize,
+    /// Distinct GLC IDs that commented, voted, rated, or saved a title or list.
+    pub active_accounts: usize,
+    pub commented_works: usize,
+    /// Total chapters behind the paged `chapters` rows.
+    pub commented_chapters: usize,
+    pub chapters: Vec<AdminChapterRow>,
+}
+
+/// 403 body: lets a signed-in owner see which account ID to put in `ADMIN_SUBS`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminDeniedResponse {
+    pub account_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TelemetryEventCount {
+    pub name: String,
+    pub count: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminTelemetrySite {
+    pub label: String,
+    /// False when Umami could not be read; the counts are then meaningless, not zero.
+    pub available: bool,
+    pub visitors: u64,
+    pub visits: u64,
+    pub pageviews: u64,
+    pub events: Vec<TelemetryEventCount>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminTelemetryResponse {
+    pub configured: bool,
+    pub days: u16,
+    pub sites: Vec<AdminTelemetrySite>,
+}

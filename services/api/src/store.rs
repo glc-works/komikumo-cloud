@@ -6,15 +6,16 @@ use uuid::Uuid;
 
 use crate::anilist::AnilistEnrichment;
 use crate::models::{
-    CatalogCheckItem, CatalogCheckResult, CatalogStatsResponse, ChapterCommentCount,
-    ChapterMetadataInput, CloneListRequest, CloneListResponse, CommentRecord, CommentSort,
-    CommentVoteResponse, CreateUserListRequest, FollowListResponse, GenreCount, MyListsResponse,
-    OfficialLinkRecord, PostCommentRequest, PublicListsResponse, RankedWorkEntry, RateRequest,
-    ReportCommentResponse, ReviewRecord, SourceAvailabilityRecord, SourceAvailabilitySignal,
-    SyncCategoryListInput, SyncChaptersResponse, TrackerListingRecord, UpdateUserListRequest,
-    UpdateWorkMetadataRequest, UpsertUserLibraryRequest, UserLibraryEntry, UserListDetailResponse,
-    UserListItemInput, UserListItemRecord, UserListSummary, WireExternalIds, WorkAliasRecord,
-    WorkChapterMetadata, WorkMetadataDetailsResponse, WorkResolveRequest, WorkSummary,
+    AdminChapterRow, AdminChapterSort, AdminOverviewResponse, CatalogCheckItem, CatalogCheckResult,
+    CatalogStatsResponse, ChapterCommentCount, ChapterMetadataInput, CloneListRequest,
+    CloneListResponse, CommentRecord, CommentSort, CommentVoteResponse, CreateUserListRequest,
+    FollowListResponse, GenreCount, MyListsResponse, OfficialLinkRecord, PostCommentRequest,
+    PublicListsResponse, RankedWorkEntry, RateRequest, ReportCommentResponse, ReviewRecord,
+    SourceAvailabilityRecord, SourceAvailabilitySignal, SyncCategoryListInput,
+    SyncChaptersResponse, TrackerListingRecord, UpdateUserListRequest, UpdateWorkMetadataRequest,
+    UpsertUserLibraryRequest, UserLibraryEntry, UserListDetailResponse, UserListItemInput,
+    UserListItemRecord, UserListSummary, WireExternalIds, WorkAliasRecord, WorkChapterMetadata,
+    WorkMetadataDetailsResponse, WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::{normalize_text, trigram_similarity};
 use crate::pg_store::PgCatalogStore;
@@ -1700,6 +1701,88 @@ impl CatalogStore {
         }
     }
 
+    pub fn admin_overview(
+        &self,
+        sort: AdminChapterSort,
+        limit: usize,
+        offset: usize,
+    ) -> AdminOverviewResponse {
+        let works = self.works.read().expect("catalog lock");
+        let reading_lists = self.reading_lists.read().expect("reading list lock");
+        let user_lists = self.user_lists.read().expect("user lists lock");
+
+        let mut out = AdminOverviewResponse::default();
+        let mut commenters: HashSet<&str> = HashSet::new();
+        let mut accounts: HashSet<&str> = HashSet::new();
+        let mut rows: HashMap<(&str, i64), AdminChapterRow> = HashMap::new();
+
+        for work in works.values() {
+            accounts.extend(work.ratings.keys().map(String::as_str));
+            let mut has_comments = false;
+            for c in &work.comments {
+                accounts.insert(&c.user_sub);
+                accounts.extend(c.votes.iter().map(String::as_str));
+                if c.deleted_at_ms.is_some() {
+                    out.deleted_comments += 1;
+                    continue;
+                }
+                has_comments = true;
+                commenters.insert(&c.user_sub);
+                let hidden = c.hidden_at_ms.is_some();
+                if hidden {
+                    out.hidden_comments += 1;
+                } else {
+                    out.visible_comments += 1;
+                }
+                if !c.reports.is_empty() {
+                    out.reported_comments += 1;
+                }
+                let Some(ch) = c.chapter_number else {
+                    continue;
+                };
+                let row = rows
+                    .entry((work.work_id.as_str(), (ch * 1000.0).round() as i64))
+                    .or_insert_with(|| AdminChapterRow {
+                        work_id: work.work_id.clone(),
+                        title: work.canonical_title.clone(),
+                        chapter_number: ch,
+                        comment_count: 0,
+                        hidden_count: 0,
+                        last_comment_at_ms: 0,
+                    });
+                if hidden {
+                    row.hidden_count += 1;
+                } else {
+                    row.comment_count += 1;
+                }
+                row.last_comment_at_ms = row.last_comment_at_ms.max(c.created_at_ms);
+            }
+            out.commented_works += usize::from(has_comments);
+        }
+        accounts.extend(reading_lists.keys().map(|(sub, _)| sub.as_str()));
+        for list in user_lists.values() {
+            accounts.insert(&list.owner_sub);
+            accounts.extend(list.followers.iter().map(String::as_str));
+        }
+        out.commenters = commenters.len();
+        out.active_accounts = accounts.len();
+        out.commented_chapters = rows.len();
+
+        let mut chapters: Vec<AdminChapterRow> = rows.into_values().collect();
+        chapters.sort_by(|a, b| {
+            let by_count = match sort {
+                AdminChapterSort::Most => b.comment_count.cmp(&a.comment_count),
+                AdminChapterSort::Recent => std::cmp::Ordering::Equal,
+            };
+            by_count
+                .then(b.last_comment_at_ms.cmp(&a.last_comment_at_ms))
+                .then(a.work_id.cmp(&b.work_id))
+                .then(a.chapter_number.total_cmp(&b.chapter_number))
+        });
+        out.chapters = chapters.into_iter().skip(offset).take(limit).collect();
+        out
+    }
+
     pub fn list_user_library(
         &self,
         user_sub: &str,
@@ -2723,6 +2806,18 @@ impl CatalogBackend {
         match self {
             Self::Memory(s) => Ok(s.stats()),
             Self::Postgres(pg) => pg.stats().await,
+        }
+    }
+
+    pub async fn admin_overview(
+        &self,
+        sort: AdminChapterSort,
+        limit: usize,
+        offset: usize,
+    ) -> Result<AdminOverviewResponse, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.admin_overview(sort, limit, offset)),
+            Self::Postgres(pg) => pg.admin_overview(sort, limit, offset).await,
         }
     }
 

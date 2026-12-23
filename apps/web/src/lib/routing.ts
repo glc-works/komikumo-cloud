@@ -8,7 +8,8 @@ export type PageRoute =
   | "docs"
   | "faq"
   | "changelogs"
-  | "support";
+  | "support"
+  | "admin";
 
 export interface ParsedRoute {
   page: PageRoute;
@@ -29,6 +30,9 @@ export function parseRoute(pathname: string, hash = ""): ParsedRoute {
 
   if (normalized === "/library" || normalized === "/library.html") {
     return { page: "library", workId: null, hash: cleanHash };
+  }
+  if (normalized === "/admin") {
+    return { page: "admin", workId: null, hash: cleanHash };
   }
   if (normalized === "/lists" || normalized === "/lists.html") {
     return { page: "lists", workId: null, listSlug: null, hash: cleanHash };

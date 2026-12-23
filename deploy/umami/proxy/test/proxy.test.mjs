@@ -6,6 +6,7 @@ import {
   createProxyServer,
   isEmailAllowed,
   isPublicAnalyticsRoute,
+  isStatsRoute,
   pkceChallenge,
   signPayload,
   verifyPayload,
@@ -108,6 +109,71 @@ test("proxy passes /api/send publicly, blocks /api/auth/login, and redirects das
     assert.equal(loc.searchParams.get("client_id"), "umami-glc");
   } finally {
     proxy.close();
+    upstream.close();
+  }
+});
+
+test("stats token reads website reports only, and re-signs in when Umami's session expires", async () => {
+  const site = "/api/websites/11111111-1111-4111-8111-111111111111";
+  assert.equal(isStatsRoute("GET", `${site}/stats`), true);
+  assert.equal(isStatsRoute("GET", `${site}/metrics`), true);
+  assert.equal(isStatsRoute("DELETE", `${site}/stats`), false);
+  assert.equal(isStatsRoute("GET", site), false);
+  assert.equal(isStatsRoute("GET", "/api/websites/../users/stats"), false);
+
+  let logins = 0;
+  const upstream = http.createServer((req, res) => {
+    const json = (status, body) => {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+    };
+    if (req.url === "/api/auth/login") {
+      logins += 1;
+      return json(200, { token: `session-${logins}` });
+    }
+    // The first session is treated as expired.
+    if (req.headers.authorization !== "Bearer session-2") return json(401, {});
+    return json(200, { url: req.url });
+  });
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+
+  const start = async (statsToken) => {
+    const proxy = createProxyServer({
+      umamiUpstream: `http://127.0.0.1:${upstream.address().port}`,
+      publicBaseUrl: "https://analytics.glcode.id",
+      isHttps: true,
+      sessionSecret: "test-session-secret-1234567890",
+      umamiUser: "admin",
+      umamiPassword: "secret",
+      statsToken,
+    });
+    await new Promise((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    return proxy;
+  };
+  const get = async (proxy, path, token) =>
+    fetch(`http://127.0.0.1:${proxy.address().port}${path}`, {
+      headers: token === undefined ? {} : { authorization: `Bearer ${token}` },
+    });
+
+  const proxy = await start("stats-token");
+  const unconfigured = await start("");
+  try {
+    assert.equal((await get(proxy, `${site}/stats`)).status, 401);
+    assert.equal((await get(proxy, `${site}/stats`, "wrong")).status, 401);
+    assert.equal((await get(proxy, "/api/users", "stats-token")).status, 401);
+    assert.equal((await get(unconfigured, `${site}/stats`, "")).status, 401);
+    assert.equal(logins, 0);
+
+    const ok = await get(proxy, `${site}/stats?startAt=1&endAt=2`, "stats-token");
+    assert.equal(ok.status, 200);
+    assert.deepEqual(await ok.json(), { url: `${site}/stats?startAt=1&endAt=2` });
+    assert.equal(logins, 2);
+
+    assert.equal((await get(proxy, `${site}/metrics?type=event`, "stats-token")).status, 200);
+    assert.equal(logins, 2);
+  } finally {
+    proxy.close();
+    unconfigured.close();
     upstream.close();
   }
 });

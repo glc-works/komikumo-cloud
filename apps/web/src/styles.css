@@ -5369,3 +5369,56 @@ select.filter-select:focus {
     height: 220px;
   }
 }
+
+/* Admin overview (/admin) */
+.admin-page > h1 {
+  margin: 6px 0 0;
+  font-size: 1.55rem;
+  font-weight: 600;
+}
+
+.admin-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin: 12px 0 18px;
+}
+
+.admin-tile {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+}
+
+.admin-tile dt {
+  color: var(--ink-muted);
+  font-size: 0.78rem;
+}
+
+.admin-tile dd {
+  margin: 2px 0 0;
+  font-size: 1.4rem;
+  font-weight: 600;
+}
+
+.info-table .admin-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-link {
+  color: var(--accent-text);
+}
+
+.admin-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.admin-site + .admin-site {
+  margin-top: 18px;
+}

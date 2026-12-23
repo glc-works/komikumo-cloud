@@ -3,16 +3,16 @@ use uuid::Uuid;
 
 use crate::anilist::AnilistEnrichment;
 use crate::models::{
-    CanonicalWorkFingerprint, CatalogCheckItem, CatalogCheckResult, CatalogStatsResponse,
-    ChapterCommentCount, ChapterMetadataInput, CloneListRequest, CloneListResponse, CommentRecord,
-    CommentSort, CommentVoteResponse, CreateUserListRequest, FollowListResponse, GenreCount,
-    MyListsResponse, OfficialLinkRecord, PostCommentRequest, PublicListsResponse, RankedWorkEntry,
-    RateRequest, ReportCommentResponse, ReviewRecord, SourceAvailabilityRecord,
-    SourceAvailabilitySignal, SyncCategoryListInput, SyncChaptersResponse, TrackerListingRecord,
-    UpdateUserListRequest, UpdateWorkMetadataRequest, UpsertUserLibraryRequest, UserLibraryEntry,
-    UserListDetailResponse, UserListItemInput, UserListItemRecord, UserListSummary,
-    WireExternalIds, WorkAliasRecord, WorkChapterMetadata, WorkMetadataDetailsResponse,
-    WorkResolveRequest, WorkSummary,
+    AdminChapterRow, AdminChapterSort, AdminOverviewResponse, CanonicalWorkFingerprint,
+    CatalogCheckItem, CatalogCheckResult, CatalogStatsResponse, ChapterCommentCount,
+    ChapterMetadataInput, CloneListRequest, CloneListResponse, CommentRecord, CommentSort,
+    CommentVoteResponse, CreateUserListRequest, FollowListResponse, GenreCount, MyListsResponse,
+    OfficialLinkRecord, PostCommentRequest, PublicListsResponse, RankedWorkEntry, RateRequest,
+    ReportCommentResponse, ReviewRecord, SourceAvailabilityRecord, SourceAvailabilitySignal,
+    SyncCategoryListInput, SyncChaptersResponse, TrackerListingRecord, UpdateUserListRequest,
+    UpdateWorkMetadataRequest, UpsertUserLibraryRequest, UserLibraryEntry, UserListDetailResponse,
+    UserListItemInput, UserListItemRecord, UserListSummary, WireExternalIds, WorkAliasRecord,
+    WorkChapterMetadata, WorkMetadataDetailsResponse, WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::normalize_text;
 use crate::store::{
@@ -1893,6 +1893,106 @@ impl PgCatalogStore {
         .execute(&self.pool)
         .await?;
         Ok(res.rows_affected() > 0)
+    }
+
+    pub async fn admin_overview(
+        &self,
+        sort: AdminChapterSort,
+        limit: usize,
+        offset: usize,
+    ) -> Result<AdminOverviewResponse, sqlx::Error> {
+        let count = |n: i64| n.max(0) as usize;
+
+        let totals = sqlx::query(
+            r#"
+            SELECT
+                COUNT(*) FILTER (WHERE deleted_at_ms IS NULL AND hidden_at_ms IS NULL) AS visible,
+                COUNT(*) FILTER (WHERE deleted_at_ms IS NULL AND hidden_at_ms IS NOT NULL) AS hidden,
+                COUNT(*) FILTER (WHERE deleted_at_ms IS NOT NULL) AS deleted,
+                COUNT(DISTINCT user_sub) FILTER (WHERE deleted_at_ms IS NULL) AS commenters,
+                COUNT(DISTINCT work_id) FILTER (WHERE deleted_at_ms IS NULL) AS works,
+                COUNT(DISTINCT (work_id, ROUND(chapter_number::numeric, 3)))
+                    FILTER (WHERE deleted_at_ms IS NULL AND chapter_number IS NOT NULL) AS chapters
+            FROM work_comments
+            "#,
+        )
+        .fetch_one(&self.pool)
+        .await?;
+
+        let reported: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(DISTINCT r.comment_id)
+            FROM comment_reports r
+            JOIN work_comments c ON c.id = r.comment_id
+            WHERE c.deleted_at_ms IS NULL
+            "#,
+        )
+        .fetch_one(&self.pool)
+        .await?;
+
+        let active_accounts: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(*) FROM (
+                SELECT user_sub FROM work_comments
+                UNION SELECT user_sub FROM comment_votes
+                UNION SELECT user_sub FROM work_ratings
+                UNION SELECT user_sub FROM user_reading_list
+                UNION SELECT owner_sub FROM user_lists
+                UNION SELECT user_sub FROM user_list_follows
+            ) accounts
+            "#,
+        )
+        .fetch_one(&self.pool)
+        .await?;
+
+        let rows = sqlx::query(
+            r#"
+            SELECT
+                c.work_id,
+                w.canonical_title,
+                ROUND(c.chapter_number::numeric, 3)::float8 AS chapter,
+                COUNT(*) FILTER (WHERE c.hidden_at_ms IS NULL) AS visible,
+                COUNT(*) FILTER (WHERE c.hidden_at_ms IS NOT NULL) AS hidden,
+                MAX(c.created_at_ms) AS last_comment_at_ms
+            FROM work_comments c
+            JOIN canonical_works w ON w.work_id = c.work_id
+            WHERE c.chapter_number IS NOT NULL AND c.deleted_at_ms IS NULL
+            GROUP BY c.work_id, w.canonical_title, ROUND(c.chapter_number::numeric, 3)
+            ORDER BY
+                CASE WHEN $1::bool THEN COUNT(*) FILTER (WHERE c.hidden_at_ms IS NULL) END DESC,
+                last_comment_at_ms DESC,
+                c.work_id,
+                chapter
+            LIMIT $2 OFFSET $3
+            "#,
+        )
+        .bind(sort == AdminChapterSort::Most)
+        .bind(limit as i64)
+        .bind(offset as i64)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(AdminOverviewResponse {
+            visible_comments: count(totals.get("visible")),
+            hidden_comments: count(totals.get("hidden")),
+            deleted_comments: count(totals.get("deleted")),
+            reported_comments: count(reported),
+            commenters: count(totals.get("commenters")),
+            active_accounts: count(active_accounts),
+            commented_works: count(totals.get("works")),
+            commented_chapters: count(totals.get("chapters")),
+            chapters: rows
+                .into_iter()
+                .map(|r| AdminChapterRow {
+                    work_id: r.get("work_id"),
+                    title: r.get("canonical_title"),
+                    chapter_number: r.get("chapter"),
+                    comment_count: count(r.get("visible")),
+                    hidden_count: count(r.get("hidden")),
+                    last_comment_at_ms: r.get("last_comment_at_ms"),
+                })
+                .collect(),
+        })
     }
 
     pub async fn stats(&self) -> Result<CatalogStatsResponse, sqlx::Error> {

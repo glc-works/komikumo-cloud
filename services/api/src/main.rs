@@ -1,3 +1,4 @@
+mod admin;
 mod anilist;
 mod auth;
 mod creators;
@@ -15,6 +16,7 @@ use std::sync::Arc;
 
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
+use crate::admin::AdminConfig;
 use crate::auth::{AuthVerifier, OidcConfig};
 use crate::creators::CreatorBackend;
 use crate::media::MediaStore;
@@ -66,6 +68,13 @@ async fn main() {
         "Configured authentication verifier"
     );
 
+    let admin = AdminConfig::from_env();
+    tracing::info!(
+        admin_count = admin.admin_count(),
+        telemetry_configured = admin.telemetry_configured(),
+        "Configured admin access"
+    );
+
     let enable_auto_enrich = std::env::var("MSYNC_DISABLE_ANILIST_ENRICH")
         .ok()
         .as_deref()
@@ -86,6 +95,7 @@ async fn main() {
         auth: AuthVerifier::new(oidc_cfg),
         rate_limiter: WriteRateLimiter::default(),
         enable_auto_enrich,
+        admin: Arc::new(admin),
     };
     let app = build_router(state);
 
