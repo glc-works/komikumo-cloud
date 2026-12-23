@@ -30,6 +30,11 @@ services:
       GLC_OIDC_JWKS_URL: https://account.glcode.id/oauth/jwks
       GLC_OIDC_AUDIENCE: https://account.glcode.id/oauth/userinfo
       GLC_OIDC_USERINFO_URL: https://account.glcode.id/oauth/userinfo
+      # Admin page (komikumo.com/admin). Unset ADMIN_SUBS means nobody has access.
+      ADMIN_SUBS: ${ADMIN_SUBS:-}
+      UMAMI_BASE_URL: ${UMAMI_BASE_URL:-https://analytics.glcode.id}
+      UMAMI_STATS_TOKEN: ${UMAMI_STATS_TOKEN:-}
+      UMAMI_WEBSITES: ${UMAMI_WEBSITES:-}
     volumes:
       - creator_media:/data/media
     healthcheck:

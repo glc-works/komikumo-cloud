@@ -302,6 +302,20 @@ export function buildRouteSeo({
         ogImageAlt: defaultOgAlt,
         jsonLd: null,
       };
+    case "admin":
+      return {
+        title: "Admin — Komikumo",
+        description: isId
+          ? "Ringkasan komentar, unduhan, dan telemetri untuk admin Komikumo."
+          : "Comment, download, and telemetry overview for Komikumo admins.",
+        canonicalUrl,
+        robots: "noindex, nofollow",
+        ogType: "website",
+        ogLocale,
+        ogImage: defaultOgImage,
+        ogImageAlt: defaultOgAlt,
+        jsonLd: null,
+      };
     case "lists":
       return {
         title: isId ? "List Bacaan Komunitas — Komikumo" : "Community Reading Lists — Komikumo",

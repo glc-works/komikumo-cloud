@@ -20,6 +20,9 @@ test("buildRouteSeo generates localized titles, canonicals, and OG images per ro
 
   const library = buildRouteSeo({ page: "library", lang: "en" });
   assert.equal(library.robots, "noindex, nofollow");
+
+  const admin = buildRouteSeo({ page: "admin", lang: "id" });
+  assert.equal(admin.robots, "noindex, nofollow");
 });
 
 test("buildRouteSeo emits FAQPage JSON-LD with Komikumo name origin on /faq", () => {

@@ -192,6 +192,7 @@ interface GitHubReleaseApiItem {
     name?: string;
     size?: number;
     browser_download_url?: string;
+    download_count?: number;
   }>;
 }
 
@@ -289,5 +290,82 @@ export async function fetchMsyncReleases(signal?: AbortSignal): Promise<MsyncRel
     desktopTag,
     desktopReleaseUrl:
       desktopRel?.html_url || `https://github.com/${MSYNC_REPO}/releases/tag/${desktopTag}`,
+  };
+}
+
+export type DownloadChannel = "stable" | "nightly" | "experimental" | "desktop";
+
+export interface ReleaseDownloads {
+  channel: DownloadChannel;
+  tag: string;
+  publishedAt: string;
+  downloads: number;
+}
+
+export interface DownloadSummary {
+  channels: Array<{ channel: DownloadChannel; downloads: number }>;
+  recent: ReleaseDownloads[];
+  /** True when a repository could not be read, so the totals are too low. */
+  incomplete: boolean;
+}
+
+// Only files people install; skips update manifests, checksums, and signatures.
+const INSTALLER_RE = /\.(apk|exe|msi|dmg|appimage|deb|rpm)$/i;
+const GITHUB_RELEASES_PER_PAGE = 100;
+const GITHUB_RELEASES_MAX_PAGES = 10;
+
+function downloadChannelOf(repo: string, item: GitHubReleaseApiItem): DownloadChannel | null {
+  const tag = item.tag_name || "";
+  if (repo === MSYNC_REPO) {
+    if (tag.startsWith("android-v")) return "experimental";
+    return tag.startsWith("desktop-v") ? "desktop" : null;
+  }
+  if (tag === "update-feed") return null;
+  return item.prerelease ? "nightly" : "stable";
+}
+
+export function toReleaseDownloads(
+  repo: string,
+  items: GitHubReleaseApiItem[],
+): ReleaseDownloads[] {
+  return items.flatMap((item) => {
+    const channel = item.draft ? null : downloadChannelOf(repo, item);
+    if (!channel) return [];
+    const downloads = (item.assets ?? [])
+      .filter((a) => INSTALLER_RE.test(a.name ?? ""))
+      .reduce((sum, a) => sum + (a.download_count ?? 0), 0);
+    return [{ channel, tag: item.tag_name || "", publishedAt: item.published_at || "", downloads }];
+  });
+}
+
+async function fetchRepoDownloads(repo: string, signal?: AbortSignal): Promise<ReleaseDownloads[]> {
+  const all: GitHubReleaseApiItem[] = [];
+  for (let page = 1; page <= GITHUB_RELEASES_MAX_PAGES; page += 1) {
+    const res = await fetch(
+      `https://api.github.com/repos/${repo}/releases?per_page=${GITHUB_RELEASES_PER_PAGE}&page=${page}`,
+      { signal, headers: { Accept: "application/vnd.github+json" } },
+    );
+    if (!res.ok) throw new Error(`GitHub API HTTP ${res.status}`);
+    const items = (await res.json()) as GitHubReleaseApiItem[];
+    all.push(...items);
+    if (items.length < GITHUB_RELEASES_PER_PAGE) break;
+  }
+  return toReleaseDownloads(repo, all);
+}
+
+export async function fetchDownloadSummary(signal?: AbortSignal): Promise<DownloadSummary> {
+  const results = await Promise.allSettled(
+    [MIHON_SYNC_REPO, MSYNC_REPO].map((repo) => fetchRepoDownloads(repo, signal)),
+  );
+  const loaded = results.filter((r) => r.status === "fulfilled").map((r) => r.value);
+  if (loaded.length === 0) throw new Error("GitHub releases unavailable");
+  const releases = loaded.flat();
+
+  const totals = new Map<DownloadChannel, number>();
+  for (const r of releases) totals.set(r.channel, (totals.get(r.channel) ?? 0) + r.downloads);
+  return {
+    channels: [...totals].map(([channel, downloads]) => ({ channel, downloads })),
+    recent: releases.sort((a, b) => b.publishedAt.localeCompare(a.publishedAt)).slice(0, 12),
+    incomplete: loaded.length < results.length,
   };
 }
