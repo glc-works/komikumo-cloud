@@ -1,11 +1,11 @@
 # Komikumo Cloud (formerly MSync Cloud)
 
-Open-source Public Hub & backend monorepo for **[Komikumo](https://github.com/glc-works/komikumo-android)** — unifying the **Community & Canonical Catalog Hub** (`https://msync.glcode.id/`), **Download / Docs / FAQ**, **Android App Links & Obtainium preset**, and **Rust API** (`https://msync-api.glcode.id`).
+Open-source Public Hub & backend monorepo for **[Komikumo](https://github.com/glc-works/komikumo-android)** — unifying the **Community & Canonical Catalog Hub** (`https://komikumo.com/`), **Download / Docs / FAQ**, **Android App Links & Obtainium preset**, and **Rust API** (`https://msync-api.glcode.id`).
 
 > **About Komikumo (コミクモ):** Formerly known as **MSync**, **Komikumo** combines *Komik* (comics) and *Kumo* (cloud) — an open-source ecosystem for reading and syncing Manga, Manhwa, Manhua, and comics across Android, Desktop, and Web with zero central sync servers.
 
-- **Public Hub & Community:** <https://msync.glcode.id/>
-- **Komikumo Web Reader (PWA):** <https://msync-app.glcode.id/> ([`glc-works/komikumo`](https://github.com/glc-works/komikumo))
+- **Public Hub & Community:** <https://komikumo.com/>
+- **Komikumo Web Reader (PWA):** <https://app.komikumo.com/> ([`glc-works/komikumo`](https://github.com/glc-works/komikumo))
 - **Android App (Komikumo):** [`glc-works/komikumo-android`](https://github.com/glc-works/komikumo-android)
 
 ## Monorepo Structure
@@ -13,7 +13,7 @@ Open-source Public Hub & backend monorepo for **[Komikumo](https://github.com/gl
 - **`services/api`** — Rust (`Axum`) API + PostgreSQL (`pg_trgm`) migrations.
   - Resolves & deduplicates works automatically using `CanonicalWorkFingerprint` (matching `mihon-sync` + `msync-core`): external tracker IDs first, then exact normalized title/aliases, then trigram similarity.
   - Endpoints: `GET /health`, `GET /v1/stats`, `GET /v1/works`, `POST /v1/works/resolve`, `GET /v1/works/:work_id`, `PUT /v1/works/:work_id/rating`, `GET/POST /v1/works/:work_id/comments`.
-- **`apps/web`** — Unified React + TypeScript + Vite **Community Hub & Landing Page** deployed to `https://msync.glcode.id/` (root Community + Download CTA, `/download`, `/docs`, `/faq`, `/changelogs`, `/.well-known/assetlinks.json`, `/obtainium.json`, `/oauth/callback/`).
+- **`apps/web`** — Unified React + TypeScript + Vite **Community Hub & Landing Page** deployed to `https://komikumo.com/` (root Community + Download CTA, `/download`, `/docs`, `/faq`, `/changelogs`, `/.well-known/assetlinks.json`, `/obtainium.json`, `/oauth/callback/`).
 
 ## Quick Start
 
