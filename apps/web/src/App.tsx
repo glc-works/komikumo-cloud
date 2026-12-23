@@ -22,6 +22,7 @@ import {
   type WorkMetadataDetails,
   type WorkSummary,
 } from "./components/CommunityDetail";
+import { AdminPage } from "./components/AdminPage";
 import { DownloadPage } from "./components/DownloadPage";
 import {
   formatReadingStatus,
@@ -2108,6 +2109,18 @@ export function App() {
             onBrowseLists={() => navigate("lists", null, null, null)}
             onUpdateList={handleUpdateMyList}
             labels={t}
+          />
+        )}
+
+        {page === "admin" && (
+          <AdminPage
+            key={token}
+            lang={lang}
+            apiBase={API_BASE}
+            token={token}
+            canSignIn={isOidcConfigured()}
+            onSignIn={() => void startOidcLogin()}
+            onOpenWork={(workId) => navigate("community", workId)}
           />
         )}
 

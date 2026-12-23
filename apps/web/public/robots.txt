@@ -34,5 +34,6 @@ User-agent: *
 Allow: /
 Disallow: /oauth/
 Disallow: /library
+Disallow: /admin
 
 Sitemap: https://komikumo.com/sitemap.xml

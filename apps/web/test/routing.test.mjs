@@ -4,7 +4,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseRoute, routeToPath } from "../src/lib/routing.ts";
-import { FALLBACK_STABLE_FEED, pickApkVariants } from "../src/lib/releases.ts";
+import {
+  FALLBACK_STABLE_FEED,
+  MIHON_SYNC_REPO,
+  MSYNC_REPO,
+  pickApkVariants,
+  toReleaseDownloads,
+} from "../src/lib/releases.ts";
 import {
   buildPluginBundle,
   buildRepoCliCommand,
@@ -34,6 +40,7 @@ test("parseRoute maps root, subpages, legacy .html URLs, work deep links, and in
     creatorSlug: "pendekar-langit-12ab",
     hash: "",
   });
+  assert.deepEqual(parseRoute("/admin"), { page: "admin", workId: null, hash: "" });
   assert.deepEqual(parseRoute("/library"), { page: "library", workId: null, hash: "" });
   assert.deepEqual(parseRoute("/library.html"), { page: "library", workId: null, hash: "" });
   assert.deepEqual(parseRoute("/download"), { page: "download", workId: null, hash: "" });
@@ -58,6 +65,7 @@ test("parseRoute maps root, subpages, legacy .html URLs, work deep links, and in
   assert.deepEqual(parseRoute("/", "#privacy"), { page: "docs", workId: null, hash: "privacy" });
   assert.equal(routeToPath("community", "msw_abc"), "/work/msw_abc");
   assert.equal(routeToPath("library"), "/library");
+  assert.equal(routeToPath("admin"), "/admin");
   assert.equal(routeToPath("download"), "/download");
   assert.equal(routeToPath("plugin-builder"), "/plugin-builder");
   assert.equal(routeToPath("creators"), "/creators");
@@ -123,6 +131,53 @@ test("pickApkVariants separates standard, clean, and nogms APKs cleanly", () => 
   assert.ok(!variants.arm64.name.includes("nogms_"));
   assert.match(variants.cleanArm64.name, /clean_arm64-v8a\.apk$/);
   assert.match(variants.nogmsArm64.name, /nogms_arm64-v8a\.apk$/);
+});
+
+test("toReleaseDownloads counts installers per channel and skips feeds, drafts, and metadata", () => {
+  const android = toReleaseDownloads(MIHON_SYNC_REPO, [
+    {
+      tag_name: "v1",
+      published_at: "2026-12-21T00:00:00Z",
+      assets: [
+        { name: "a-arm64-v8a.apk", download_count: 6 },
+        { name: "a-universal.apk", download_count: 2 },
+        { name: "a.apk.sha256", download_count: 50 },
+      ],
+    },
+    { tag_name: "r8454", prerelease: true, assets: [{ name: "n.apk", download_count: 3 }] },
+    {
+      tag_name: "update-feed",
+      prerelease: true,
+      assets: [{ name: "stable.json", download_count: 7 }],
+    },
+    { tag_name: "v2", draft: true, assets: [{ name: "d.apk", download_count: 9 }] },
+  ]);
+  assert.deepEqual(
+    android.map((r) => [r.channel, r.tag, r.downloads]),
+    [
+      ["stable", "v1", 8],
+      ["nightly", "r8454", 3],
+    ],
+  );
+
+  const msync = toReleaseDownloads(MSYNC_REPO, [
+    { tag_name: "android-v0.9.15", assets: [{ name: "x-full.apk", download_count: 4 }] },
+    {
+      tag_name: "desktop-v0.9.15",
+      assets: [
+        { name: "Komikumo.dmg", download_count: 2 },
+        { name: "latest.json", download_count: 40 },
+      ],
+    },
+    { tag_name: "web-v1", assets: [{ name: "web.apk", download_count: 1 }] },
+  ]);
+  assert.deepEqual(
+    msync.map((r) => [r.channel, r.downloads]),
+    [
+      ["experimental", 4],
+      ["desktop", 2],
+    ],
+  );
 });
 
 test("public contract files exist and contain valid JSON for App Links & Obtainium", () => {
