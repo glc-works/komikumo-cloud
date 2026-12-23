@@ -146,8 +146,8 @@ export const PRIVACY_SECTIONS: PrivacySection[] = [
       {
         label: { id: "Kapan fitur ini aktif", en: "When it is on" },
         text: {
-          id: "versi terbaru bertanya saat aplikasi pertama kali dibuka. Fitur ini tidak mengirim apa pun sebelum Anda menjawab atau jika Anda menolak. Jika Anda memasang versi yang belum punya pertanyaan ini, fitur ini aktif kecuali Anda sudah mematikannya, dan tetap begitu setelah pembaruan.",
-          en: "newer versions ask the first time you open the app. The feature sends nothing before you answer, and nothing if you say no. If you installed a version that did not have this question, the feature is on unless you turned it off, and stays that way after an update.",
+          id: "versi terbaru bertanya ke semua orang, termasuk yang sudah memakai aplikasi sebelum pertanyaan ini ada. Fitur ini tidak mengirim apa pun sebelum Anda menjawab atau jika Anda menolak. Jika Anda sudah pernah mematikannya, fitur ini tetap mati dan Anda tidak ditanya. Di versi yang belum punya pertanyaan ini, fitur ini aktif kecuali Anda mematikannya, jadi mungkin sudah ada judul yang terkirim dari versi itu.",
+          en: "newer versions ask everyone, including people who already used the app before this question existed. The feature sends nothing before you answer, and nothing if you say no. If you had already turned it off, it stays off and you are not asked. In versions without this question the feature is on unless you turn it off, so titles may already have been sent from them.",
         },
       },
       {
