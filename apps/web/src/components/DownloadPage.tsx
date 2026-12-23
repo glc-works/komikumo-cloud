@@ -556,8 +556,8 @@ export function DownloadPage({
                 <td>
                   <strong>
                     {isId
-                      ? "Edisi store: nol Firebase & hanya 2 izin. Edisi full: izin tambahan untuk ekstensi, lihat kebijakan privasinya"
-                      : "Store edition: zero Firebase and 2 permissions only. Full edition: extra permissions for extensions, see its privacy policy"}
+                      ? "Edisi store: nol Firebase. Edisi full: izin tambahan untuk ekstensi. Daftar izinnya ada di kebijakan privasi"
+                      : "Store edition: zero Firebase. Full edition: extra permissions for extensions. Its privacy policy lists them all"}
                   </strong>
                 </td>
                 <td>

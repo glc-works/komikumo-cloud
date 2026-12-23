@@ -102,8 +102,8 @@ export const PRIVACY_SECTIONS: PrivacySection[] = [
       {
         label: { id: "Google Firebase", en: "Google Firebase" },
         text: {
-          id: "Analytics memberi tahu kami berapa orang yang membuka aplikasi, dan Crashlytics mengirim laporan saat ada error. Google menerima ID acak untuk pemasangan ini, kapan aplikasi dibuka, layar aplikasi yang ditampilkan, versi aplikasi, model perangkat, versi Android, bahasa, dan perkiraan lokasi, dan memprosesnya untuk kami.",
-          en: "Analytics tells us how many people open the app, and Crashlytics sends a report when something goes wrong. Google receives a random ID for this installation, when the app is opened, the app screens shown, app version, device model, Android version, language and approximate location, and processes them for us.",
+          id: "Analytics memberi tahu kami berapa orang yang membuka aplikasi, dan Crashlytics mengirim laporan saat ada error. Google menerima ID acak untuk pemasangan ini, kapan aplikasi dibuka, bagian aplikasi yang terbuka (misalnya pembaca), versi aplikasi, model perangkat, versi Android, bahasa, dan perkiraan lokasi, dan memprosesnya untuk kami.",
+          en: "Analytics tells us how many people open the app, and Crashlytics sends a report when something goes wrong. Google receives a random ID for this installation, when the app is opened, which part of the app was open (such as the reader), app version, device model, Android version, language and approximate location, and processes them for us.",
         },
       },
       {
@@ -174,15 +174,15 @@ export const PRIVACY_SECTIONS: PrivacySection[] = [
       {
         label: { id: "Yang tidak ikut dikirim", en: "What is left out" },
         text: {
-          id: "judul bertanda dewasa dan semua isi Private Vault. Versi terbaru juga tidak mengirim isi profil yang disembunyikan atau dikunci.",
-          en: "titles tagged as adult and everything in a Private Vault. Newer versions also leave out every profile that is hidden or locked.",
+          id: "judul bertanda dewasa dan semua isi Private Vault. Versi terbaru juga tidak mengirim isi profil yang disembunyikan atau dikunci. Pengecualiannya, jika Anda sendiri membagikan sebuah kategori sebagai daftar, semua judul di dalamnya dikirim.",
+          en: "titles tagged as adult and everything in a Private Vault. Newer versions also leave out every profile that is hidden or locked. The exception is a category you share as a list yourself: every title in it is sent.",
         },
       },
       {
         label: { id: "Rating dan komentar", en: "Ratings and comments" },
         text: {
-          id: "selama fitur ini aktif, membuka sebuah judul di aplikasi juga mencari rating dan komentarnya, sehingga detail judul itu dikirim ke server kami.",
-          en: "while the feature is on, opening a title in the app also looks up its ratings and comments, which sends that title's details to our server.",
+          id: "selama fitur ini aktif, membuka tab Komunitas sebuah judul atau komentar chapter akan mencari judul itu, sehingga detailnya dikirim ke server kami. Ini juga berlaku di mode penyamaran.",
+          en: "while the feature is on, opening a title's Community tab or the chapter comments looks that title up, which sends its details to our server. This also happens in incognito mode.",
         },
       },
       {
@@ -195,8 +195,37 @@ export const PRIVACY_SECTIONS: PrivacySection[] = [
     ],
   },
   {
+    id: "other-services",
+    title: {
+      id: "5. Layanan lain yang dihubungi aplikasi Android",
+      en: "5. Other services the Android apps contact",
+    },
+    paragraphs: [
+      {
+        id: "Layanan berikut bukan milik kami. Mereka melihat alamat IP Anda dan mengikuti kebijakan mereka sendiri.",
+        en: "These services are not ours. They see your IP address and follow their own policies.",
+      },
+    ],
+    points: [
+      {
+        label: { id: "Rekomendasi", en: "Recommendations" },
+        text: {
+          id: "halaman Untukmu mengirim beberapa genre dan paling banyak tiga judul dari pustaka Anda ke AniList untuk mencari seri serupa. Tab judul serupa mengirim judul yang sedang Anda lihat. Untukmu tidak mengirimnya dari Private Vault.",
+          en: "the For You page sends a few genres and up to three titles from your library to AniList to find similar series. The Similar tab sends the title you are looking at. For You does not do this in a Private Vault.",
+        },
+      },
+      {
+        label: { id: "Sumber dan tracker", en: "Sources and trackers" },
+        text: {
+          id: "sumber yang Anda pasang menerima pencarian Anda dan halaman yang Anda buka. Tracker yang Anda hubungkan menerima progres baca Anda.",
+          en: "the sources you install receive your searches and the pages you open. The trackers you connect receive your reading progress.",
+        },
+      },
+    ],
+  },
+  {
     id: "contact",
-    title: { id: "5. Penghapusan data dan kontak", en: "5. Deleting data and contact" },
+    title: { id: "6. Penghapusan data dan kontak", en: "6. Deleting data and contact" },
     paragraphs: [
       {
         id: "Menghapus data aplikasi atau mencopotnya akan menghapus catatan di perangkat Anda. Yang tersimpan di akun, di penyimpanan sinkronisasi, atau di katalog pada bagian 4 tidak ikut terhapus. Untuk pertanyaan privasi, buka issue di github.com/glc-works/komikumo-android.",

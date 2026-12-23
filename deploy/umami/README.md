@@ -4,7 +4,7 @@ Privacy-first, cookie-free analytics for **MSync** and GLC web properties using 
 
 - **Zero fork / zero rebase**: Upgrade Umami by updating the Docker image tag.
 - **1-click GLC ID / Server Hub SSO**: Dashboard & `/login` automatically authenticate via `https://account.glcode.id` (PKCE S256 + `/oauth/userinfo` + email/domain allowlist), while direct password login (`POST /api/auth/login`) is blocked (`403`).
-- **Public zero-PII collection**: Only `GET /script.js`, `POST /api/send`, and `GET /api/heartbeat` pass through publicly so landing pages and opt-in Android/Desktop clients can report anonymous aggregate counts without login.
+- **Public zero-PII collection**: Only `GET /script.js`, `POST /api/send`, and `GET /api/heartbeat` pass through publicly so landing pages and Android/Desktop clients with usage statistics turned on can report anonymous aggregate counts without login.
 
 ## 1. Register OIDC Client in GLC Account (`Hf-mail` panel)
 
