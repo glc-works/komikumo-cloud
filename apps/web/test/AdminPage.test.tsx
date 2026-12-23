@@ -141,13 +141,11 @@ describe("AdminPage", () => {
   });
 
   test("offers a retry when the overview fails", async () => {
-    const fetchMock = mockApi({ overview: json({}, 500) });
+    mockApi({ overview: json({}, 500) });
     renderPage();
 
     const retry = await screen.findByRole("button", { name: "Coba lagi" });
-    fetchMock.mockImplementation(async (input) =>
-      String(input).includes("/overview") ? json(OVERVIEW) : json([]),
-    );
+    mockApi();
     await userEvent.click(retry);
     expect(await screen.findByRole("link", { name: "Blue Lock" })).toBeTruthy();
   });
