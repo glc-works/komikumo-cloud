@@ -37,7 +37,9 @@ export interface AdminTelemetry {
 }
 
 export type AdminResult<T> =
-  { kind: "ok"; data: T } | { kind: "signed-out" } | { kind: "denied"; accountId: string };
+  | { kind: "ok"; data: T }
+  | { kind: "signed-out" }
+  | { kind: "denied"; accountId: string };
 
 export async function fetchAdmin<T>(
   apiBase: string,

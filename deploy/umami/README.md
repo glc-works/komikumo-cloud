@@ -30,13 +30,7 @@ Set these secrets on the Server Hub stack pointing to `deploy/umami/compose.yaml
 - `UMAMI_STATS_TOKEN` (optional): random 64-char hex secret that lets the Komikumo admin page read website stats
 - `UMAMI_TUNNEL_TOKEN`: Cloudflare Tunnel token routing `analytics.glcode.id -> http://oidc-proxy:8080`
 
-## 3. Connect MSync & Landing Pages
-
-1. Create a website in Umami (e.g. `mihon-sync-app` and `mihon-sync-web`) and copy the **Website ID** UUID.
-2. **Android (`mihon-sync`)**: Pass `-Pumami.endpoint=https://analytics.glcode.id -Pumami.website.id=<UUID>` (or env `UMAMI_ENDPOINT` / `UMAMI_WEBSITE_ID`) at build time. Events strictly respect the user's Analytics toggle, are disabled in Private Vault, and never include user identity, manga titles, or extensions.
-3. **Landing pages**: Add `<script defer src="https://analytics.glcode.id/script.js" data-website-id="<UUID>"></script>`.
-
-## 4. Show the Numbers on the Komikumo Admin Page
+### Komikumo admin page
 
 `https://komikumo.com/admin` reads visitors, visits, pageviews and event counts through this proxy. The stats token only opens `GET /api/websites/<UUID>/stats` and `/metrics`; every other dashboard route still needs a GLC ID session.
 
@@ -46,3 +40,9 @@ Set these secrets on the **Komikumo API** stack (`deploy/compose.yaml`):
 - `UMAMI_WEBSITES`: comma-separated `label=<UUID>` pairs, e.g. `Android=<UUID>,Web=<UUID>`
 
 `ADMIN_SUBS` on the same stack decides who may open the page: a comma-separated list of GLC ID account IDs, where empty means nobody. Sign in at `/admin` once to see your own account ID, add it to `ADMIN_SUBS`, and redeploy. Keep account IDs out of this repository.
+
+## 3. Connect MSync & Landing Pages
+
+1. Create a website in Umami (e.g. `mihon-sync-app` and `mihon-sync-web`) and copy the **Website ID** UUID.
+2. **Android (`mihon-sync`)**: Pass `-Pumami.endpoint=https://analytics.glcode.id -Pumami.website.id=<UUID>` (or env `UMAMI_ENDPOINT` / `UMAMI_WEBSITE_ID`) at build time. Events strictly respect the user's Analytics toggle, are disabled in Private Vault, and never include user identity, manga titles, or extensions.
+3. **Landing pages**: Add `<script defer src="https://analytics.glcode.id/script.js" data-website-id="<UUID>"></script>`.
