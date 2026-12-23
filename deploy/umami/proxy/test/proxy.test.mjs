@@ -131,6 +131,12 @@ test("stats token reads website reports only, and re-signs in when Umami's sessi
       logins += 1;
       return json(200, { token: `session-${logins}` });
     }
+    if (req.url.includes("cut=1")) {
+      res.writeHead(200, { "content-type": "application/json", "content-length": "100" });
+      res.write("{");
+      setTimeout(() => res.destroy(), 20);
+      return undefined;
+    }
     // The first session is treated as expired.
     if (req.headers.authorization !== "Bearer session-2") return json(401, {});
     return json(200, { url: req.url });
@@ -171,6 +177,11 @@ test("stats token reads website reports only, and re-signs in when Umami's sessi
 
     assert.equal((await get(proxy, `${site}/metrics?type=event`, "stats-token")).status, 200);
     assert.equal(logins, 2);
+
+    // A reply that Umami cuts off midway is a 502 and leaves the proxy running.
+    assert.equal((await get(proxy, `${site}/stats?cut=1`, "stats-token")).status, 502);
+    assert.equal((await get(proxy, "/script.js?cut=1")).status, 502);
+    assert.equal((await get(proxy, `${site}/stats`, "stats-token")).status, 200);
   } finally {
     proxy.close();
     unconfigured.close();

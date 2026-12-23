@@ -85,11 +85,16 @@ impl UmamiStats {
         let token = token.trim();
         let sites: Vec<UmamiSite> = split_list(websites)
             .filter_map(|entry| {
-                let (label, id) = entry.split_once('=')?;
-                Some(UmamiSite {
-                    label: label.trim().to_string(),
-                    website_id: Uuid::parse_str(id.trim()).ok()?,
-                })
+                let site = entry.split_once('=').and_then(|(label, id)| {
+                    Some(UmamiSite {
+                        label: label.trim().to_string(),
+                        website_id: Uuid::parse_str(id.trim()).ok()?,
+                    })
+                });
+                if site.is_none() {
+                    tracing::warn!(entry, "Skipping UMAMI_WEBSITES entry, expected label=uuid");
+                }
+                site
             })
             .collect();
         if base_url.is_empty() || token.is_empty() || sites.is_empty() {
@@ -124,7 +129,13 @@ impl UmamiStats {
             self.get(site.website_id, "metrics", &event_query),
         );
         let summary = match (stats, events) {
-            (Ok(stats), Ok(events)) => parse_summary(&site.label, &stats, &events),
+            (Ok(stats), Ok(events)) => {
+                let summary = parse_summary(&site.label, &stats, &events);
+                if summary.is_none() {
+                    tracing::warn!(site = %site.label, "Unexpected Umami stats response");
+                }
+                summary
+            }
             (Err(err), _) | (_, Err(err)) => {
                 tracing::warn!(error = %err, site = %site.label, "Umami stats request failed");
                 None

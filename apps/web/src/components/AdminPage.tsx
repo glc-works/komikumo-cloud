@@ -263,11 +263,14 @@ export function AdminPage({
   const [sort, setSort] = useState<AdminChapterSort>("recent");
   const [offset, setOffset] = useState(0);
   const [reloadTick, setReloadTick] = useState(0);
-  const [state, setState] = useState<Loadable<AdminResult<AdminOverview>>>({ status: "loading" });
+  // The last result stays on screen while another page loads or fails to load.
+  const [result, setResult] = useState<AdminResult<AdminOverview> | null>(null);
+  const [status, setStatus] = useState<"loading" | "error" | "ready">("loading");
 
   useEffect(() => {
     if (!token) return;
     const controller = new AbortController();
+    setStatus("loading");
     fetchAdmin<AdminOverview>(
       apiBase,
       "overview",
@@ -275,14 +278,25 @@ export function AdminPage({
       token,
       controller.signal,
     )
-      .then((data) => setState({ status: "ready", data }))
+      .then((next) => {
+        setResult(next);
+        setStatus("ready");
+      })
       .catch(() => {
-        if (!controller.signal.aborted) setState({ status: "error" });
+        if (!controller.signal.aborted) setStatus("error");
       });
     return () => controller.abort();
   }, [apiBase, token, sort, offset, reloadTick]);
 
-  const result = state.status === "ready" ? state.data : null;
+  const retryButton = (
+    <button
+      type="button"
+      className="btn-secondary btn-sm"
+      onClick={() => setReloadTick((n) => n + 1)}
+    >
+      {isId ? "Coba lagi" : "Try again"}
+    </button>
+  );
 
   if (!token || result?.kind === "signed-out") {
     return (
@@ -317,25 +331,12 @@ export function AdminPage({
     );
   }
 
-  if (state.status === "error") {
-    return (
-      <Gate title={isId ? "Data admin belum bisa dimuat" : "Admin data could not be loaded"}>
-        <button
-          type="button"
-          className="btn-secondary"
-          onClick={() => {
-            setState({ status: "loading" });
-            setReloadTick((n) => n + 1);
-          }}
-        >
-          {isId ? "Coba lagi" : "Try again"}
-        </button>
-      </Gate>
-    );
-  }
-
   if (!result) {
-    return (
+    return status === "error" ? (
+      <Gate title={isId ? "Data admin belum bisa dimuat" : "Admin data could not be loaded"}>
+        {retryButton}
+      </Gate>
+    ) : (
       <main className="library-page">
         <p className="muted">{isId ? "Memuat…" : "Loading…"}</p>
       </main>
@@ -393,12 +394,18 @@ export function AdminPage({
             ))}
           </div>
         </div>
+        {status === "error" && (
+          <p className="notice" role="alert">
+            {isId ? "Daftar ini gagal diperbarui. " : "This list could not be updated. "}
+            {retryButton}
+          </p>
+        )}
         {overview.commentedChapters === 0 ? (
           <p className="muted">
             {isId ? "Belum ada chapter yang dikomentari." : "No chapter has comments yet."}
           </p>
         ) : (
-          <>
+          <div className="admin-chapters" aria-busy={status !== "ready"}>
             <div className="table-wrap">
               <table className="info-table">
                 <thead>
@@ -443,7 +450,7 @@ export function AdminPage({
                 </tbody>
               </table>
             </div>
-            {overview.commentedChapters > PAGE_SIZE && (
+            {(overview.commentedChapters > PAGE_SIZE || offset > 0) && (
               <div className="admin-pager">
                 <button
                   type="button"
@@ -468,7 +475,7 @@ export function AdminPage({
                 </button>
               </div>
             )}
-          </>
+          </div>
         )}
       </section>
 

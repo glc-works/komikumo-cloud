@@ -161,8 +161,9 @@ async function proxyToUmami(req, res, upstreamBase) {
     if (["transfer-encoding", "connection", "content-encoding"].includes(lk)) return;
     outHeaders[key] = val;
   });
-  res.writeHead(upstreamResp.status, outHeaders);
+  // Read the body first: a reply cut off midway must still become a 502, not a half-sent response.
   const buf = Buffer.from(await upstreamResp.arrayBuffer());
+  res.writeHead(upstreamResp.status, outHeaders);
   res.end(buf);
 }
 
@@ -369,11 +370,12 @@ export function createProxyServer(customConfig = loadConfig()) {
         hasStatsToken(req.headers.authorization, cfg.statsToken)
       ) {
         const stats = await readStats(`${pathname}${parsedUrl.search}`);
+        const report = await stats.text();
         res.writeHead(stats.status, {
           "content-type": "application/json",
           "Cache-Control": "no-store",
         });
-        res.end(await stats.text());
+        res.end(report);
         return;
       }
 

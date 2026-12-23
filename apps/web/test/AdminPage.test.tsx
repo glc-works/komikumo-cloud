@@ -140,6 +140,23 @@ describe("AdminPage", () => {
     expect(await screen.findByText(/angka ini belum lengkap/i)).toBeTruthy();
   });
 
+  test("keeps the page and offers a retry when another chapter page fails", async () => {
+    mockApi();
+    renderPage();
+    const next = await screen.findByRole("button", { name: "Berikutnya" });
+    await screen.findByText("app_open");
+
+    mockApi({ overview: json({}, 500) });
+    await userEvent.click(next);
+    expect(await screen.findByText(/gagal diperbarui/i)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Blue Lock" })).toBeTruthy();
+    expect(screen.getByText("app_open")).toBeTruthy();
+
+    mockApi();
+    await userEvent.click(screen.getByRole("button", { name: "Coba lagi" }));
+    await waitFor(() => expect(screen.queryByText(/gagal diperbarui/i)).toBeNull());
+  });
+
   test("offers a retry when the overview fails", async () => {
     mockApi({ overview: json({}, 500) });
     renderPage();

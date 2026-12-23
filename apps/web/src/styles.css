@@ -5411,6 +5411,10 @@ select.filter-select:focus {
   color: var(--accent-text);
 }
 
+.admin-chapters[aria-busy="true"] {
+  opacity: 0.5;
+}
+
 .admin-pager {
   display: flex;
   align-items: center;
