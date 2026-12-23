@@ -5094,6 +5094,38 @@ mod tests {
         assert_eq!(body["chapters"].as_array().unwrap().len(), 1);
         assert_eq!(body["chapters"][0]["chapterTitle"], "Romance Dawn");
 
+        // Accounts can name an unnamed chapter, but not rename one.
+        let (_, second) = send(
+            &app,
+            "POST",
+            batch,
+            USER,
+            json!({ "items": [{
+                "title": "Berserk",
+                "fingerprint": { "normalizedTitle": "berserk" },
+                "chapters": [{ "chapterNumber": 1 }]
+            }] }),
+        )
+        .await;
+        let berserk = second["workIds"][0].as_str().unwrap();
+        for title in [
+            "The Black Swordsman",
+            "A much longer vandalised chapter title",
+        ] {
+            let (status, _) = send(
+                &app,
+                "POST",
+                &format!("/v1/works/{berserk}/chapters/sync"),
+                USER,
+                json!({ "chapters": [{ "chapterNumber": 1, "chapterTitle": title }] }),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            let uri = format!("/v1/works/{berserk}/chapters");
+            let (_, body) = send(&app, "GET", &uri, None, json!({})).await;
+            assert_eq!(body["chapters"][0]["chapterTitle"], "The Black Swordsman");
+        }
+
         // Only admins edit metadata or see and decide proposals.
         let metadata = format!("/v1/works/{op_id}/metadata");
         let edit = json!({ "author": "Vandal", "synopsis": "Nope." });
@@ -5124,7 +5156,7 @@ mod tests {
         }
         assert_eq!(proposals(&app).await.total, 0);
         let (_, works) = send(&app, "GET", "/v1/works", None, json!({})).await;
-        assert_eq!(works["works"].as_array().unwrap().len(), 2);
+        assert_eq!(works["works"].as_array().unwrap().len(), 3);
         let (_, body) = send(&app, "GET", &chapters_uri, None, json!({})).await;
         let titles: Vec<_> = body["chapters"]
             .as_array()

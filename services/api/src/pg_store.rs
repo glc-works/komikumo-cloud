@@ -1235,8 +1235,7 @@ impl PgCatalogStore {
                 DO UPDATE SET
                     volume_number = COALESCE(work_chapters.volume_number, EXCLUDED.volume_number),
                     chapter_title = CASE
-                        WHEN EXCLUDED.chapter_title <> '' AND (work_chapters.chapter_title = '' OR length(EXCLUDED.chapter_title) > length(work_chapters.chapter_title))
-                            THEN EXCLUDED.chapter_title
+                        WHEN work_chapters.chapter_title = '' THEN EXCLUDED.chapter_title
                         ELSE work_chapters.chapter_title
                     END,
                     published_at_ms = COALESCE(work_chapters.published_at_ms, EXCLUDED.published_at_ms),

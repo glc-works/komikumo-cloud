@@ -1212,10 +1212,7 @@ impl CatalogStore {
                 .chapters
                 .entry(key)
                 .and_modify(|existing| {
-                    if !title.is_empty()
-                        && (existing.chapter_title.is_empty()
-                            || title.len() > existing.chapter_title.len())
-                    {
+                    if existing.chapter_title.is_empty() {
                         existing.chapter_title = title.clone();
                     }
                     if existing.volume_number.is_none() {
