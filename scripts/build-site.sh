@@ -7,6 +7,9 @@ rm -rf dist-site
 cp -R apps/web/dist dist-site
 for required in \
   dist-site/index.html \
+  dist-site/download.html \
+  dist-site/docs.html \
+  dist-site/faq.html \
   dist-site/_headers \
   dist-site/_redirects \
   dist-site/.well-known/assetlinks.json \
