@@ -25,17 +25,18 @@ use crate::creators::{
 };
 use crate::media::{detect_image_mime, MediaError, MediaStore, MAX_MEDIA_BYTES};
 use crate::models::{
-    AdminChapterSort, AdminDeniedResponse, BatchContributeRequest, BatchContributeResponse,
-    CanonicalWorkFingerprint, CatalogCheckRequest, CatalogCheckResponse, ChapterCountsResponse,
-    ChapterMetadataInput, CloneListRequest, CommentRecord, CommentSort, CommentVoteResponse,
-    CommentsResponse, CreateUserListRequest, EnrichWorkResponse, GenreListResponse,
-    PostCommentRequest, RankingsResponse, RateRequest, ReplaceUserListItemsRequest,
-    ReportCommentRequest, ReportCommentResponse, ReviewsResponse, SyncCategoriesRequest,
-    SyncCategoriesResponse, SyncChaptersRequest, SyncChaptersResponse, UpdateUserListRequest,
-    UpdateWorkMetadataRequest, UpsertUserLibraryRequest, UserLibraryResponse, WorkChaptersResponse,
-    WorkListResponse, WorkResolveRequest, WorkSummary,
+    AdminChapterSort, AdminDeniedResponse, BatchContributeItem, BatchContributeRequest,
+    BatchContributeResponse, CanonicalWorkFingerprint, CatalogCheckRequest, CatalogCheckResponse,
+    ChapterCountsResponse, ChapterMetadataInput, CloneListRequest, CommentRecord, CommentSort,
+    CommentVoteResponse, CommentsResponse, CreateUserListRequest, EnrichWorkResponse,
+    GenreListResponse, PostCommentRequest, RankingsResponse, RateRequest,
+    ReplaceUserListItemsRequest, ReportCommentRequest, ReportCommentResponse, ReviewsResponse,
+    SyncCategoriesRequest, SyncCategoriesResponse, SyncChaptersRequest, SyncChaptersResponse,
+    UpdateUserListRequest, UpdateWorkMetadataRequest, UpsertUserLibraryRequest,
+    UserLibraryResponse, WorkChaptersResponse, WorkListResponse, WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::normalize_text;
+use crate::proposals::{WorkMatch, WorkQuery};
 use crate::store::{is_self_hosted_cover_url, CatalogBackend, DeleteCommentOutcome};
 
 const COMMENT_RATE_WINDOW: Duration = Duration::from_secs(60);
@@ -63,6 +64,7 @@ const LIST_WORKS_AUTH_MAX_OFFSET: usize = 10_000;
 const MAX_SEARCH_QUERY_CHARS: usize = 120;
 const ADMIN_CHAPTERS_MAX_LIMIT: usize = 100;
 const ADMIN_CHAPTERS_MAX_OFFSET: usize = 1_000_000;
+const ADMIN_PROPOSALS_LIMIT: usize = 25;
 const ADMIN_TELEMETRY_MAX_DAYS: u16 = 365;
 
 fn client_ip_key(headers: &HeaderMap) -> String {
@@ -269,6 +271,15 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/stats", get(get_stats))
         .route("/v1/admin/overview", get(get_admin_overview))
         .route("/v1/admin/telemetry", get(get_admin_telemetry))
+        .route("/v1/admin/proposals", get(list_admin_proposals))
+        .route(
+            "/v1/admin/proposals/{proposal_id}/approve",
+            post(approve_proposal),
+        )
+        .route(
+            "/v1/admin/proposals/{proposal_id}/reject",
+            post(reject_proposal),
+        )
         .route("/v1/works", get(list_works))
         .route("/v1/works/catalog-check", post(catalog_check))
         .route("/v1/works/resolve", post(resolve_work))
@@ -933,6 +944,109 @@ async fn get_admin_telemetry(
         .into_response()
 }
 
+fn internal_error(context: &'static str) -> impl Fn(sqlx::Error) -> StatusCode {
+    move |err| {
+        tracing::error!(error = %err, "{context} failed");
+        StatusCode::INTERNAL_SERVER_ERROR
+    }
+}
+
+async fn list_admin_proposals(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<axum::response::Response, StatusCode> {
+    if let Some(denied) = deny_non_admin(&state, &headers).await {
+        return Ok(denied);
+    }
+    let proposals = state
+        .store
+        .list_proposals(ADMIN_PROPOSALS_LIMIT)
+        .await
+        .map_err(internal_error("list_proposals"))?;
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(proposals),
+    )
+        .into_response())
+}
+
+async fn approve_proposal(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(proposal_id): Path<String>,
+) -> Result<axum::response::Response, StatusCode> {
+    if let Some(denied) = deny_non_admin(&state, &headers).await {
+        return Ok(denied);
+    }
+    let proposal = state
+        .store
+        .get_proposal(&proposal_id)
+        .await
+        .map_err(internal_error("get_proposal"))?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let changes = proposal.changes;
+
+    let work_id = match proposal.work_id {
+        Some(work_id) => work_id,
+        None => {
+            let title = changes.titles.first().cloned().unwrap_or_default();
+            let req = WorkResolveRequest {
+                fingerprint: CanonicalWorkFingerprint {
+                    external_ids: changes.external_ids.clone(),
+                    ..Default::default()
+                },
+                title,
+                author: changes.author.clone(),
+                synopsis: None,
+                status: None,
+                release_year: None,
+                cover_url: None,
+            };
+            let found = state
+                .store
+                .find_work(&WorkQuery::from_request(&req))
+                .await
+                .map_err(internal_error("find_work"))?;
+            if found.is_some_and(|m| !m.agrees) {
+                return Err(StatusCode::CONFLICT);
+            }
+            state
+                .store
+                .resolve_or_create(req, None)
+                .await
+                .map_err(internal_error("approve_proposal resolve"))?
+                .work_id
+        }
+    };
+    state
+        .store
+        .apply_proposal(&proposal_id, &work_id, &changes)
+        .await
+        .map_err(internal_error("apply_proposal"))?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+async fn reject_proposal(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(proposal_id): Path<String>,
+) -> Result<axum::response::Response, StatusCode> {
+    if let Some(denied) = deny_non_admin(&state, &headers).await {
+        return Ok(denied);
+    }
+    let rejected = state
+        .store
+        .reject_proposal(&proposal_id)
+        .await
+        .map_err(internal_error("reject_proposal"))?;
+    Ok(if rejected {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::NOT_FOUND
+    }
+    .into_response())
+}
+
 async fn list_works(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1010,6 +1124,84 @@ fn spawn_enrich_and_mirror(
     });
 }
 
+struct Submission {
+    /// The work the submission refers to, or `None` while its title waits for review.
+    work: Option<WorkSummary>,
+    chapters_synced: usize,
+}
+
+/// Applies a signed-in submission whose title and IDs agree. Everything else only becomes a
+/// proposal, and the caller still gets the matching work to read.
+async fn submit_work(
+    state: &AppState,
+    item: BatchContributeItem,
+    viewer_sub: Option<&str>,
+) -> Result<Submission, sqlx::Error> {
+    let req = WorkResolveRequest {
+        title: item.title.clone(),
+        author: item.author.clone(),
+        fingerprint: item.fingerprint.clone(),
+        synopsis: item.synopsis.clone(),
+        status: item.status.clone(),
+        release_year: item.release_year,
+        cover_url: item.cover_url.clone(),
+    };
+    let found = state
+        .store
+        .find_work(&WorkQuery::from_request(&req))
+        .await?;
+
+    if viewer_sub.is_none() || found.as_ref().is_some_and(|m| !m.agrees) {
+        if !has_private_index_tag(item.fingerprint.canonical_tags.as_deref()) {
+            state.store.propose(found.as_ref(), &item).await?;
+        }
+        let work = match found {
+            Some(m) => state.store.get_work(&m.work_id, viewer_sub).await?,
+            None => None,
+        };
+        return Ok(Submission {
+            work,
+            chapters_synced: 0,
+        });
+    }
+
+    let mut summary = state.store.resolve_or_create(req, viewer_sub).await?;
+    let mut chapters_synced = 0;
+    if !item.chapters.is_empty() {
+        if let Ok(Some(synced)) = state
+            .store
+            .sync_work_chapters(&summary.work_id, item.chapters.clone())
+            .await
+        {
+            chapters_synced = synced.synced_count;
+            summary.chapter_count = synced.total_chapters;
+        }
+    }
+    if !item.tracker_listings.is_empty() || !item.source_signals.is_empty() {
+        let _ = state
+            .store
+            .record_tracker_and_source_signals(
+                &summary.work_id,
+                &item.tracker_listings,
+                &item.source_signals,
+            )
+            .await;
+    }
+    // Tracker titles that do not resemble the work are not added as aliases without review.
+    if !item.tracker_listings.is_empty() {
+        let applied = WorkMatch {
+            work_id: summary.work_id.clone(),
+            agrees: true,
+            ids_owned_elsewhere: false,
+        };
+        state.store.propose(Some(&applied), &item).await?;
+    }
+    Ok(Submission {
+        work: Some(summary),
+        chapters_synced,
+    })
+}
+
 async fn resolve_work(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1030,14 +1222,21 @@ async fn resolve_work(
     ) {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
-    let summary = state
-        .store
-        .resolve_or_create(req, viewer.as_ref().map(|v| v.sub.as_str()))
+    let item = BatchContributeItem {
+        title: req.title,
+        author: req.author,
+        fingerprint: req.fingerprint,
+        synopsis: req.synopsis,
+        status: req.status,
+        release_year: req.release_year,
+        cover_url: req.cover_url,
+        ..Default::default()
+    };
+    let summary = submit_work(&state, item, viewer.as_ref().map(|v| v.sub.as_str()))
         .await
-        .map_err(|err| {
-            tracing::error!(error = %err, "resolve_work failed");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?;
+        .map_err(internal_error("resolve_work"))?
+        .work
+        .ok_or(StatusCode::NOT_FOUND)?;
 
     let needs_cover = summary
         .cover_url
@@ -1166,46 +1365,14 @@ async fn contribute_works_batch(
             continue;
         }
 
-        let resolve_req = WorkResolveRequest {
-            title: item.title,
-            author: item.author,
-            fingerprint: item.fingerprint,
-            synopsis: item.synopsis,
-            status: item.status,
-            release_year: item.release_year,
-            cover_url: item.cover_url,
-        };
-
-        let mut summary = state
-            .store
-            .resolve_or_create(resolve_req, viewer_sub)
+        let submission = submit_work(&state, item, viewer_sub)
             .await
-            .map_err(|err| {
-                tracing::error!(error = %err, "contribute_works_batch resolve_or_create failed");
-                StatusCode::INTERNAL_SERVER_ERROR
-            })?;
-
-        if !item.chapters.is_empty() {
-            if let Ok(Some(ch_res)) = state
-                .store
-                .sync_work_chapters(&summary.work_id, item.chapters)
-                .await
-            {
-                chapters_synced += ch_res.synced_count;
-                summary.chapter_count = ch_res.total_chapters;
-            }
-        }
-
-        if !item.tracker_listings.is_empty() || !item.source_signals.is_empty() {
-            let _ = state
-                .store
-                .record_tracker_and_source_signals(
-                    &summary.work_id,
-                    &item.tracker_listings,
-                    &item.source_signals,
-                )
-                .await;
-        }
+            .map_err(internal_error("contribute_works_batch"))?;
+        processed += 1;
+        chapters_synced += submission.chapters_synced;
+        let Some(summary) = submission.work else {
+            continue;
+        };
 
         let needs_cover = summary
             .cover_url
@@ -1224,7 +1391,6 @@ async fn contribute_works_batch(
             );
         }
 
-        processed += 1;
         work_ids.push(summary.work_id.clone());
         works.push(summary);
     }
@@ -1354,22 +1520,17 @@ async fn update_work_metadata(
     headers: HeaderMap,
     Path(work_id): Path<String>,
     Json(req): Json<UpdateWorkMetadataRequest>,
-) -> Result<Json<WorkSummary>, StatusCode> {
-    let actor = state
-        .auth
-        .authenticate(&headers)
-        .await
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    state
+) -> Result<axum::response::Response, StatusCode> {
+    if let Some(denied) = deny_non_admin(&state, &headers).await {
+        return Ok(denied);
+    }
+    let work = state
         .store
-        .update_work_metadata(&work_id, req, Some(&actor.sub))
+        .update_work_metadata(&work_id, req, None)
         .await
-        .map_err(|err| {
-            tracing::error!(error = %err, "update_work_metadata failed");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?
-        .map(Json)
-        .ok_or(StatusCode::NOT_FOUND)
+        .map_err(internal_error("update_work_metadata"))?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    Ok(Json(work).into_response())
 }
 
 async fn enrich_work(
@@ -1468,6 +1629,33 @@ async fn sync_work_chapters(
         CHAPTER_SYNC_RATE_WINDOW,
     ) {
         return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    if actor.is_none() {
+        let work = state
+            .store
+            .get_work(&work_id, None)
+            .await
+            .map_err(internal_error("sync_work_chapters"))?
+            .ok_or(StatusCode::NOT_FOUND)?;
+        let target = WorkMatch {
+            work_id: work.work_id.clone(),
+            agrees: true,
+            ids_owned_elsewhere: false,
+        };
+        let item = BatchContributeItem {
+            chapters: req.chapters,
+            ..Default::default()
+        };
+        state
+            .store
+            .propose(Some(&target), &item)
+            .await
+            .map_err(internal_error("sync_work_chapters propose"))?;
+        return Ok(Json(SyncChaptersResponse {
+            work_id: work.work_id,
+            synced_count: 0,
+            total_chapters: work.chapter_count,
+        }));
     }
     state
         .store
@@ -2059,6 +2247,7 @@ mod tests {
             .method("POST")
             .uri("/v1/works/resolve")
             .header("content-type", "application/json")
+            .header("authorization", "Bearer dev:contributor")
             .body(Body::from(
                 serde_json::json!({
                     "title": "Solo Leveling",
@@ -2081,6 +2270,7 @@ mod tests {
             .method("POST")
             .uri("/v1/works/resolve")
             .header("content-type", "application/json")
+            .header("authorization", "Bearer dev:contributor")
             .body(Body::from(
                 serde_json::json!({
                     "title": "Only I Level Up (Solo Leveling)",
@@ -2219,6 +2409,7 @@ mod tests {
             .method("POST")
             .uri("/v1/works/resolve")
             .header("content-type", "application/json")
+            .header("authorization", "Bearer dev:contributor")
             .body(Body::from(
                 serde_json::json!({
                     "title": "Omniscient Reader",
@@ -2729,7 +2920,9 @@ mod tests {
 
     #[tokio::test]
     async fn chapter_index_and_work_metadata_flow() {
-        let app = build_router(test_state(OidcConfig::dev_only()));
+        let mut state = test_state(OidcConfig::dev_only());
+        state.admin = Arc::new(AdminConfig::new(&dev_sub("dev:admin").await, None));
+        let app = build_router(state);
 
         // Resolve work with metadata
         let res = app
@@ -2739,6 +2932,7 @@ mod tests {
                     .method("POST")
                     .uri("/v1/works/resolve")
                     .header("content-type", "application/json")
+                    .header("authorization", "Bearer dev:contributor")
                     .body(Body::from(
                         serde_json::json!({
                             "title": "Sakamoto Days",
@@ -2774,6 +2968,7 @@ mod tests {
                     .method("POST")
                     .uri(format!("/v1/works/{}/chapters/sync", work.work_id))
                     .header("content-type", "application/json")
+.header("authorization", "Bearer dev:contributor")
                     .body(Body::from(
                         serde_json::json!({
                             "chapters": [
@@ -2850,7 +3045,7 @@ mod tests {
             .unwrap();
         assert_eq!(unauth_meta.status(), StatusCode::UNAUTHORIZED);
 
-        // Authenticated metadata update succeeds and returns updated summary with chapter stats
+        // An admin's metadata update succeeds and returns updated summary with chapter stats
         let auth_meta = app
             .clone()
             .oneshot(
@@ -2858,7 +3053,7 @@ mod tests {
                     .method("PUT")
                     .uri(format!("/v1/works/{}/metadata", work.work_id))
                     .header("content-type", "application/json")
-                    .header("authorization", "Bearer chapter_tester_12345")
+                    .header("authorization", "Bearer dev:admin")
                     .body(Body::from(
                         r#"{"status":"hiatus","synopsis":"Updated synopsis."}"#,
                     ))
@@ -3076,6 +3271,7 @@ mod tests {
                     .method("POST")
                     .uri("/v1/works/contribute-batch")
                     .header("content-type", "application/json")
+                    .header("authorization", "Bearer dev:contributor")
                     .body(Body::from(body.to_string()))
                     .unwrap(),
             )
@@ -3146,6 +3342,7 @@ mod tests {
                     .method("POST")
                     .uri("/v1/works/contribute-batch")
                     .header("content-type", "application/json")
+                    .header("authorization", "Bearer dev:contributor")
                     .body(Body::from(
                         serde_json::json!({ "items": oversized_items }).to_string(),
                     ))
@@ -3175,6 +3372,7 @@ mod tests {
                     .method("POST")
                     .uri("/v1/works/resolve")
                     .header("content-type", "application/json")
+                    .header("authorization", "Bearer dev:contributor")
                     .body(Body::from(blocked_body.to_string()))
                     .unwrap(),
             )
@@ -3198,6 +3396,7 @@ mod tests {
                     .method("POST")
                     .uri("/v1/works/resolve")
                     .header("content-type", "application/json")
+                    .header("authorization", "Bearer dev:contributor")
                     .body(Body::from(untrusted_body.to_string()))
                     .unwrap(),
             )
@@ -3405,7 +3604,8 @@ mod tests {
 
     #[tokio::test]
     async fn catalog_check_and_work_details_trackers_aliases_and_non_url_sources() {
-        let state = test_state(OidcConfig::dev_only());
+        let mut state = test_state(OidcConfig::dev_only());
+        state.admin = Arc::new(AdminConfig::new(&dev_sub("dev:admin").await, None));
         let app = build_router(state);
 
         // Contribute 1 work with chapters, tracker listing, and opaque + invalid URL source signals
@@ -3447,6 +3647,7 @@ mod tests {
                     .method("POST")
                     .uri("/v1/works/contribute-batch")
                     .header("content-type", "application/json")
+                    .header("authorization", "Bearer dev:contributor")
                     .body(Body::from(contrib.to_string()))
                     .unwrap(),
             )
@@ -3457,6 +3658,15 @@ mod tests {
             serde_json::from_slice(&c_resp.into_body().collect().await.unwrap().to_bytes())
                 .unwrap();
         let work_id = c_body.work_ids[0].clone();
+
+        // The unfamiliar tracker title becomes an alias once an admin approves it
+        let waiting = proposals(&app).await;
+        assert_eq!(waiting.total, 1);
+        assert_eq!(
+            waiting.proposals[0].changes.titles,
+            vec!["Na Honjaman Level Up"]
+        );
+        decide(&app, &waiting.proposals[0].id, "approve").await;
 
         // Check both existing (matched by tracker alias!) and missing work
         let check_req = serde_json::json!({
@@ -3577,6 +3787,7 @@ mod tests {
                     .method("POST")
                     .uri("/v1/works/contribute-batch")
                     .header("content-type", "application/json")
+.header("authorization", "Bearer dev:contributor")
                     .body(Body::from(
                         serde_json::json!({
                             "items": [
@@ -4735,6 +4946,229 @@ mod tests {
         let status = res.status();
         let body = res.into_body().collect().await.unwrap().to_bytes().to_vec();
         (status, body)
+    }
+
+    async fn send(
+        app: &Router,
+        method: &str,
+        uri: &str,
+        token: Option<&str>,
+        body: serde_json::Value,
+    ) -> (StatusCode, serde_json::Value) {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json");
+        if let Some(token) = token {
+            req = req.header("authorization", format!("Bearer {token}"));
+        }
+        let res = app
+            .clone()
+            .oneshot(req.body(Body::from(body.to_string())).unwrap())
+            .await
+            .unwrap();
+        let status = res.status();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+        )
+    }
+
+    async fn proposals(app: &Router) -> crate::models::CatalogProposalsResponse {
+        let (status, body) = admin_get(app, "/v1/admin/proposals", Some("dev:admin")).await;
+        assert_eq!(status, StatusCode::OK);
+        serde_json::from_slice(&body).unwrap()
+    }
+
+    async fn decide(app: &Router, id: &str, decision: &str) {
+        let uri = format!("/v1/admin/proposals/{id}/{decision}");
+        let (status, _) = send(app, "POST", &uri, Some("dev:admin"), serde_json::json!({})).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+
+    /// Runs the same catalog protection contract against either backend. `/v1/works` must be empty.
+    async fn assert_catalog_protection_contract(app: Router) {
+        use serde_json::json;
+        const USER: Option<&str> = Some("dev:reader-1");
+        let resolve = "/v1/works/resolve";
+        let batch = "/v1/works/contribute-batch";
+
+        let (status, one_piece) = send(
+            &app,
+            "POST",
+            batch,
+            USER,
+            json!({ "items": [{
+                "title": "One Piece",
+                "author": "Eiichiro Oda",
+                "synopsis": "Pirates.",
+                "fingerprint": { "normalizedTitle": "one piece", "externalIds": { "anilist": 30013 } },
+                "chapters": [{ "chapterNumber": 1, "chapterTitle": "Romance Dawn" }]
+            }] }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let op_id = one_piece["workIds"][0].as_str().unwrap().to_string();
+        assert_eq!(proposals(&app).await.total, 0);
+
+        // One Piece's ID under another title still reads One Piece, for guests and accounts, but
+        // must not turn "Naruto" into an alias of it.
+        let hijack = json!({
+            "title": "Naruto",
+            "fingerprint": { "normalizedTitle": "naruto", "externalIds": { "anilist": 30013 } }
+        });
+        for token in [None, USER] {
+            let (status, body) = send(&app, "POST", resolve, token, hijack.clone()).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(body["workId"], op_id.as_str());
+        }
+        let naruto = json!({ "title": "Naruto", "fingerprint": { "normalizedTitle": "naruto" } });
+        let (_, checked) = send(
+            &app,
+            "POST",
+            "/v1/works/catalog-check",
+            None,
+            json!({ "items": [{ "key": "n", "normalizedTitle": "naruto" }] }),
+        )
+        .await;
+        assert_eq!(checked["results"][0]["exists"], false);
+
+        // A tracker listing cannot smuggle the alias in either.
+        send(
+            &app,
+            "POST",
+            batch,
+            USER,
+            json!({ "items": [{
+                "title": "One Piece",
+                "fingerprint": { "normalizedTitle": "one piece" },
+                "trackerListings": [{ "tracker": "anilist", "remoteId": "30013", "listedTitle": "Naruto" }]
+            }] }),
+        )
+        .await;
+        let waiting = proposals(&app).await;
+        assert_eq!(waiting.total, 1);
+        assert_eq!(waiting.proposals[0].submit_count, 3);
+        assert_eq!(
+            waiting.proposals[0].work_title.as_deref(),
+            Some("One Piece")
+        );
+        assert_eq!(waiting.proposals[0].changes.titles, vec!["Naruto"]);
+        decide(&app, &waiting.proposals[0].id, "reject").await;
+        send(&app, "POST", resolve, None, hijack).await;
+        assert_eq!(proposals(&app).await.total, 0);
+
+        // Guests cannot create works; the title waits for review and is counted once.
+        for _ in 0..2 {
+            let (status, _) = send(&app, "POST", resolve, None, naruto.clone()).await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+        }
+        let (status, body) = send(&app, "POST", batch, None, json!({ "items": [naruto] })).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["processed"], 1);
+        assert_eq!(body["works"], json!([]));
+        let (_, works) = send(&app, "GET", "/v1/works", None, json!({})).await;
+        assert_eq!(works["works"].as_array().unwrap().len(), 1);
+
+        // Guests cannot rename chapters or add them directly.
+        let sync = format!("/v1/works/{op_id}/chapters/sync");
+        let (status, body) = send(
+            &app,
+            "POST",
+            &sync,
+            None,
+            json!({ "chapters": [
+                { "chapterNumber": 1, "chapterTitle": "A much longer vandalised title" },
+                { "chapterNumber": 2, "chapterTitle": "They Call Him Luffy" }
+            ] }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            (&body["syncedCount"], &body["totalChapters"]),
+            (&json!(0), &json!(1))
+        );
+        let chapters_uri = format!("/v1/works/{op_id}/chapters");
+        let (_, body) = send(&app, "GET", &chapters_uri, None, json!({})).await;
+        assert_eq!(body["chapters"].as_array().unwrap().len(), 1);
+        assert_eq!(body["chapters"][0]["chapterTitle"], "Romance Dawn");
+
+        // Only admins edit metadata or see and decide proposals.
+        let metadata = format!("/v1/works/{op_id}/metadata");
+        let edit = json!({ "author": "Vandal", "synopsis": "Nope." });
+        let (status, _) = send(&app, "PUT", &metadata, None, edit.clone()).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        let (status, _) = send(&app, "PUT", &metadata, USER, edit).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (_, work) = send(&app, "GET", &format!("/v1/works/{op_id}"), None, json!({})).await;
+        assert_eq!(
+            (&work["author"], &work["synopsis"]),
+            (&json!("Eiichiro Oda"), &json!("Pirates."))
+        );
+        let waiting = proposals(&app).await;
+        assert_eq!(waiting.total, 2);
+        let (status, _) = admin_get(&app, "/v1/admin/proposals", USER).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        for decision in ["approve", "reject"] {
+            let uri = format!("/v1/admin/proposals/{}/{decision}", waiting.proposals[0].id);
+            let (status, _) = send(&app, "POST", &uri, USER, json!({})).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+            let (status, _) = send(&app, "POST", &uri, None, json!({})).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+        }
+
+        // Approving applies exactly what was proposed.
+        for p in &waiting.proposals {
+            decide(&app, &p.id, "approve").await;
+        }
+        assert_eq!(proposals(&app).await.total, 0);
+        let (_, works) = send(&app, "GET", "/v1/works", None, json!({})).await;
+        assert_eq!(works["works"].as_array().unwrap().len(), 2);
+        let (_, body) = send(&app, "GET", &chapters_uri, None, json!({})).await;
+        let titles: Vec<_> = body["chapters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["chapterTitle"].as_str().unwrap())
+            .collect();
+        assert_eq!(titles, vec!["They Call Him Luffy", "Romance Dawn"]);
+
+        // A pending title whose ID was taken meanwhile cannot be approved into the wrong work.
+        let bleach = |token| {
+            send(
+                &app,
+                "POST",
+                resolve,
+                token,
+                json!({
+                    "title": if token.is_some() { "Vagabond" } else { "Bleach" },
+                    "fingerprint": { "normalizedTitle": "", "externalIds": { "anilist": 30012 } }
+                }),
+            )
+        };
+        assert_eq!(bleach(None).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(bleach(USER).await.0, StatusCode::OK);
+        let id = proposals(&app).await.proposals[0].id.clone();
+        let uri = format!("/v1/admin/proposals/{id}/approve");
+        let (status, _) = send(&app, "POST", &uri, Some("dev:admin"), json!({})).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(proposals(&app).await.total, 1);
+    }
+
+    #[tokio::test]
+    async fn catalog_is_protected_from_guests_and_mismatched_ids() {
+        let mut state = test_state(OidcConfig::dev_only());
+        state.admin = Arc::new(AdminConfig::new(&dev_sub("dev:admin").await, None));
+        assert_catalog_protection_contract(build_router(state)).await;
+    }
+
+    #[tokio::test]
+    async fn pg_api_catalog_is_protected_from_guests_and_mismatched_ids() {
+        let Some((app, _store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        assert_catalog_protection_contract(app).await;
     }
 
     async fn post_chapter_comment(app: &Router, work_id: &str, token: &str, chapter: Option<f64>) {

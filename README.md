@@ -11,7 +11,8 @@ Open-source Public Hub & backend monorepo for **[Komikumo](https://github.com/gl
 ## Monorepo Structure
 
 - **`services/api`** — Rust (`Axum`) API + PostgreSQL (`pg_trgm`) migrations.
-  - Resolves & deduplicates works automatically using `CanonicalWorkFingerprint` (matching `mihon-sync` + `msync-core`): external tracker IDs first, then exact normalized title/aliases, then trigram similarity.
+  - Resolves & deduplicates works automatically using `CanonicalWorkFingerprint` (matching `mihon-sync` + `msync-core`): exact normalized title/aliases, then external tracker IDs, then trigram similarity. A submission is merged only when its title and IDs point at the same work.
+  - Submissions sent without sign-in, or whose title and IDs disagree, become proposals that an admin approves or rejects at `/admin`. Editing work metadata directly is limited to admins (`ADMIN_SUBS`).
   - Endpoints: `GET /health`, `GET /v1/stats`, `GET /v1/works`, `POST /v1/works/resolve`, `GET /v1/works/:work_id`, `PUT /v1/works/:work_id/rating`, `GET/POST /v1/works/:work_id/comments`.
 - **`apps/web`** — Unified React + TypeScript + Vite **Community Hub & Landing Page** deployed to `https://komikumo.com/` (root Community + Download CTA, `/download`, `/docs`, `/faq`, `/changelogs`, `/.well-known/assetlinks.json`, `/obtainium.json`, `/oauth/callback/`).
 

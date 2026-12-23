@@ -6,12 +6,13 @@ use uuid::Uuid;
 
 use crate::anilist::AnilistEnrichment;
 use crate::models::{
-    AdminChapterRow, AdminChapterSort, AdminOverviewResponse, CatalogCheckItem, CatalogCheckResult,
-    CatalogStatsResponse, ChapterCommentCount, ChapterMetadataInput, CloneListRequest,
-    CloneListResponse, CommentRecord, CommentSort, CommentVoteResponse, CreateUserListRequest,
-    FollowListResponse, GenreCount, MyListsResponse, OfficialLinkRecord, PostCommentRequest,
-    PublicListsResponse, RankedWorkEntry, RateRequest, ReportCommentResponse, ReviewRecord,
-    SourceAvailabilityRecord, SourceAvailabilitySignal, SyncCategoryListInput,
+    AdminChapterRow, AdminChapterSort, AdminOverviewResponse, BatchContributeItem,
+    CatalogCheckItem, CatalogCheckResult, CatalogProposal, CatalogProposalPayload,
+    CatalogProposalsResponse, CatalogStatsResponse, ChapterCommentCount, ChapterMetadataInput,
+    CloneListRequest, CloneListResponse, CommentRecord, CommentSort, CommentVoteResponse,
+    CreateUserListRequest, FollowListResponse, GenreCount, MyListsResponse, OfficialLinkRecord,
+    PostCommentRequest, PublicListsResponse, RankedWorkEntry, RateRequest, ReportCommentResponse,
+    ReviewRecord, SourceAvailabilityRecord, SourceAvailabilitySignal, SyncCategoryListInput,
     SyncChaptersResponse, TrackerListingRecord, UpdateUserListRequest, UpdateWorkMetadataRequest,
     UpsertUserLibraryRequest, UserLibraryEntry, UserListDetailResponse, UserListItemInput,
     UserListItemRecord, UserListSummary, WireExternalIds, WorkAliasRecord, WorkChapterMetadata,
@@ -19,6 +20,11 @@ use crate::models::{
 };
 use crate::normalize::{normalize_text, trigram_similarity};
 use crate::pg_store::PgCatalogStore;
+use crate::proposals::{
+    dedupe_key, ids_overlap, new_title_key, pick_match, proposal_payload, similar_match,
+    title_fits, KnownWork, WorkCandidate, WorkMatch, WorkQuery, MAX_PENDING_PROPOSALS,
+    MAX_PENDING_PROPOSALS_PER_WORK, TITLE_SIMILARITY, TITLE_SIMILARITY_SAME_AUTHOR,
+};
 
 pub const AUTO_HIDE_REPORT_THRESHOLD: usize = 3;
 pub const MAX_COMMENT_CHARS: usize = 1000;
@@ -538,6 +544,14 @@ pub struct CatalogStore {
     reading_lists: RwLock<HashMap<(String, String), StoredLibraryEntry>>,
     user_lists: RwLock<HashMap<String, StoredUserList>>,
     seed_state: RwLock<HashMap<String, (i32, Option<i64>)>>,
+    proposals: RwLock<Vec<StoredProposal>>,
+}
+
+#[derive(Debug, Clone)]
+struct StoredProposal {
+    key: String,
+    rejected: bool,
+    record: CatalogProposal,
 }
 
 impl Default for CatalogStore {
@@ -553,6 +567,7 @@ impl CatalogStore {
             reading_lists: RwLock::new(HashMap::new()),
             user_lists: RwLock::new(HashMap::new()),
             seed_state: RwLock::new(HashMap::new()),
+            proposals: RwLock::new(Vec::new()),
         }
     }
 
@@ -561,19 +576,17 @@ impl CatalogStore {
         req: WorkResolveRequest,
         viewer_sub: Option<&str>,
     ) -> WorkSummary {
-        let norm_title = if req.fingerprint.normalized_title.trim().is_empty() {
-            normalize_text(&req.title)
-        } else {
-            normalize_text(&req.fingerprint.normalized_title)
-        };
-        let norm_author = req
-            .fingerprint
-            .normalized_author
-            .as_deref()
-            .or(req.author.as_deref())
-            .map(normalize_text)
-            .filter(|s| !s.is_empty());
-        let incoming_ids = req.fingerprint.external_ids.clone().unwrap_or_default();
+        self.resolve_inner(req, viewer_sub, false)
+    }
+
+    /// See `PgCatalogStore::resolve_or_create_tx` for `verified`.
+    fn resolve_inner(
+        &self,
+        req: WorkResolveRequest,
+        viewer_sub: Option<&str>,
+        verified: bool,
+    ) -> WorkSummary {
+        let query = WorkQuery::from_request(&req);
         let clean_author = sanitize_author(req.author.as_deref());
         let clean_synopsis = sanitize_synopsis(req.synopsis.as_deref());
         let clean_status = sanitize_status(req.status.as_deref());
@@ -583,31 +596,25 @@ impl CatalogStore {
 
         let mut guard = self.works.write().expect("catalog lock");
 
-        let matched_id = guard
+        let verified_owner = guard
             .values()
-            .find(|w| external_ids_match(&w.external_ids, &incoming_ids))
-            .map(|w| w.work_id.clone())
-            .or_else(|| {
-                guard
-                    .values()
-                    .find(|w| {
-                        w.normalized_title == norm_title
-                            || w.aliases.iter().any(|a| a == &norm_title)
-                    })
-                    .map(|w| w.work_id.clone())
-            })
-            .or_else(|| {
-                let mut best: Option<(String, f64)> = None;
-                for w in guard.values() {
-                    let sim = trigram_similarity(&w.normalized_title, &norm_title);
-                    let same_author = norm_author.is_some() && w.normalized_author == norm_author;
-                    let threshold = if same_author { 0.72 } else { 0.84 };
-                    if sim >= threshold && best.as_ref().is_none_or(|b| sim > b.1) {
-                        best = Some((w.work_id.clone(), sim));
-                    }
+            .find(|w| verified && ids_overlap(&w.external_ids, &query.ids))
+            .map(|w| w.work_id.clone());
+        let matched_id = if verified_owner.is_some() {
+            verified_owner
+        } else {
+            match find_in(&guard, &query) {
+                Some(found) if !found.agrees && !verified => {
+                    return summarize(&guard[&found.work_id], viewer_sub);
                 }
-                best.map(|b| b.0)
-            });
+                found => found.map(|m| m.work_id),
+            }
+        };
+        let WorkQuery {
+            title: norm_title,
+            author: norm_author,
+            ids: incoming_ids,
+        } = query;
 
         if let Some(work_id) = matched_id {
             let record = guard.get_mut(&work_id).expect("matched work exists");
@@ -645,6 +652,10 @@ impl CatalogStore {
             return summarize(record, viewer_sub);
         }
 
+        self.proposals
+            .write()
+            .expect("proposals lock")
+            .retain(|p| p.key != new_title_key(&norm_title));
         let work_id = format!("wrk_{}", Uuid::new_v4().simple());
         let record = WorkRecord {
             work_id: work_id.clone(),
@@ -1277,7 +1288,7 @@ impl CatalogStore {
             .iter()
             .find(|(other_id, w)| {
                 other_id.as_str() != work_id
-                    && external_ids_match(&w.external_ids, &enrichment.external_ids)
+                    && ids_overlap(&w.external_ids, &enrichment.external_ids)
             })
             .map(|(id, _)| id.clone());
 
@@ -1414,6 +1425,7 @@ impl CatalogStore {
             return;
         };
         let now = now_ms();
+        let known_titles = to_candidate(record).titles;
         for raw_listing in tracker_listings.iter().take(8) {
             if let Some(listing) = sanitize_tracker_listing(raw_listing) {
                 if !listing.listed_title.is_empty() {
@@ -1421,7 +1433,9 @@ impl CatalogStore {
                         title: listing.listed_title.clone(),
                         kind: listing.tracker.clone(),
                     };
-                    if let Some((norm, title, kind)) = sanitize_alias_record(&alias_in) {
+                    if let Some((norm, title, kind)) = sanitize_alias_record(&alias_in)
+                        .filter(|(norm, ..)| title_fits(norm, &known_titles, false))
+                    {
                         if !record.aliases.contains(&norm) {
                             record.aliases.push(norm.clone());
                         }
@@ -1480,41 +1494,8 @@ impl CatalogStore {
         let guard = self.works.read().expect("catalog lock");
         let mut results = Vec::with_capacity(items.len());
         for item in items {
-            let norm_title = normalize_text(&item.normalized_title);
-            let norm_author = item
-                .normalized_author
-                .as_deref()
-                .map(normalize_text)
-                .filter(|s| !s.is_empty());
-            let incoming_ids = item.external_ids.clone().unwrap_or_default();
-
-            let matched = guard
-                .values()
-                .find(|w| external_ids_match(&w.external_ids, &incoming_ids))
-                .or_else(|| {
-                    if norm_title.is_empty() {
-                        return None;
-                    }
-                    guard.values().find(|w| {
-                        w.normalized_title == norm_title || w.aliases.contains(&norm_title)
-                    })
-                })
-                .or_else(|| {
-                    if norm_title.is_empty() {
-                        return None;
-                    }
-                    let mut best: Option<(&WorkRecord, f64)> = None;
-                    for w in guard.values() {
-                        let sim = trigram_similarity(&w.normalized_title, &norm_title);
-                        let same_author =
-                            norm_author.is_some() && w.normalized_author == norm_author;
-                        let threshold = if same_author { 0.72 } else { 0.84 };
-                        if sim >= threshold && best.as_ref().is_none_or(|b| sim > b.1) {
-                            best = Some((w, sim));
-                        }
-                    }
-                    best.map(|b| b.0)
-                });
+            let matched =
+                find_in(&guard, &WorkQuery::from_check(item)).and_then(|m| guard.get(&m.work_id));
 
             if let Some(record) = matched {
                 let summary = summarize(record, viewer_sub);
@@ -2515,7 +2496,7 @@ impl CatalogStore {
         if norm_title.is_empty() {
             return None;
         }
-        let summary = self.resolve_or_create(
+        let summary = self.resolve_inner(
             WorkResolveRequest {
                 title,
                 author: enrichment.author.clone(),
@@ -2531,6 +2512,7 @@ impl CatalogStore {
                 cover_url: enrichment.cover_url.clone(),
             },
             None,
+            true,
         );
         self.enrich_work_metadata(&summary.work_id, enrichment, None)
             .map(|w| w.work_id)
@@ -2545,6 +2527,165 @@ impl CatalogStore {
         let mut guard = self.seed_state.write().expect("seed state lock");
         let completed_at = if completed { Some(now_ms()) } else { None };
         guard.insert(slice_key.to_string(), (last_page, completed_at));
+    }
+}
+
+impl CatalogStore {
+    pub fn find_work(&self, query: &WorkQuery) -> Option<WorkMatch> {
+        find_in(&self.works.read().expect("catalog lock"), query)
+    }
+
+    pub fn known_work(
+        &self,
+        work_id: &str,
+        viewer_sub: Option<&str>,
+        ids_owned_elsewhere: bool,
+    ) -> Option<KnownWork> {
+        let guard = self.works.read().expect("catalog lock");
+        let work = guard.get(work_id)?;
+        let mut titles: HashSet<String> = to_candidate(work).titles.into_iter().collect();
+        titles.insert(normalize_text(&work.canonical_title));
+        Some(KnownWork {
+            summary: summarize(work, viewer_sub),
+            titles,
+            chapters: work
+                .chapters
+                .iter()
+                .map(|(key, c)| (*key, !c.chapter_title.is_empty()))
+                .collect(),
+            ids_owned_elsewhere,
+        })
+    }
+
+    pub fn add_proposal(&self, work_id: Option<&str>, payload: &CatalogProposalPayload) {
+        let key = dedupe_key(work_id, payload);
+        let work_title = work_id
+            .and_then(|id| self.get_work(id, None))
+            .map(|w| w.canonical_title);
+        let mut guard = self.proposals.write().expect("proposals lock");
+        if let Some(existing) = guard.iter_mut().find(|p| p.key == key) {
+            existing.record.submit_count += 1;
+            return;
+        }
+        let pending = guard.iter().filter(|p| !p.rejected);
+        let for_work = pending
+            .clone()
+            .filter(|p| work_id.is_some() && p.record.work_id.as_deref() == work_id)
+            .count() as i64;
+        if pending.count() as i64 >= MAX_PENDING_PROPOSALS
+            || for_work >= MAX_PENDING_PROPOSALS_PER_WORK
+        {
+            return;
+        }
+        guard.push(StoredProposal {
+            key,
+            rejected: false,
+            record: CatalogProposal {
+                id: format!("prop_{}", Uuid::new_v4().simple()),
+                work_id: work_id.map(str::to_string),
+                work_title,
+                submit_count: 1,
+                created_at_ms: now_ms(),
+                changes: payload.clone(),
+            },
+        });
+    }
+
+    pub fn list_proposals(&self, limit: usize) -> CatalogProposalsResponse {
+        let guard = self.proposals.read().expect("proposals lock");
+        let mut proposals: Vec<CatalogProposal> = guard
+            .iter()
+            .filter(|p| !p.rejected)
+            .map(|p| p.record.clone())
+            .collect();
+        proposals.sort_by_key(|p| std::cmp::Reverse((p.submit_count, p.created_at_ms)));
+        let total = proposals.len() as i64;
+        proposals.truncate(limit);
+        CatalogProposalsResponse { total, proposals }
+    }
+
+    pub fn get_proposal(&self, id: &str) -> Option<CatalogProposal> {
+        let guard = self.proposals.read().expect("proposals lock");
+        guard
+            .iter()
+            .find(|p| p.record.id == id && !p.rejected)
+            .map(|p| p.record.clone())
+    }
+
+    pub fn reject_proposal(&self, id: &str) -> bool {
+        let mut guard = self.proposals.write().expect("proposals lock");
+        let Some(found) = guard.iter_mut().find(|p| p.record.id == id && !p.rejected) else {
+            return false;
+        };
+        found.rejected = true;
+        found.record.changes = CatalogProposalPayload::default();
+        true
+    }
+
+    pub fn apply_proposal(&self, id: &str, work_id: &str, payload: &CatalogProposalPayload) {
+        let mut guard = self.works.write().expect("catalog lock");
+        let mut ids = payload.external_ids.clone().unwrap_or_default();
+        if guard
+            .values()
+            .any(|w| w.work_id != work_id && ids_overlap(&w.external_ids, &ids))
+        {
+            ids = Default::default();
+        }
+        let Some(work) = guard.get_mut(work_id) else {
+            return;
+        };
+        merge_external_ids(&mut work.external_ids, &ids);
+        if work.author.is_none() {
+            work.author = payload.author.clone();
+            work.normalized_author = payload.author.as_deref().map(normalize_text);
+        }
+        if work.synopsis.is_none() {
+            work.synopsis = payload.synopsis.clone();
+        }
+        if work.status.is_none() {
+            work.status = payload.status.clone();
+        }
+        if work.release_year.is_none() {
+            work.release_year = payload.release_year;
+        }
+        if work.cover_url.is_none() {
+            work.cover_url = payload.cover_url.clone();
+        }
+        if work.tags.is_empty() {
+            work.tags = payload.tags.clone();
+        }
+        for title in &payload.titles {
+            let norm = normalize_text(title);
+            if work.normalized_title != norm && !work.aliases.contains(&norm) {
+                work.aliases.push(norm.clone());
+                work.alias_records.insert(
+                    norm,
+                    WorkAliasRecord {
+                        title: title.clone(),
+                        kind: "community".to_string(),
+                    },
+                );
+            }
+        }
+        for chapter in &payload.chapters {
+            let title = chapter.chapter_title.clone().unwrap_or_default();
+            let stored = work
+                .chapters
+                .entry(chapter_key(chapter.chapter_number))
+                .or_insert(StoredChapter {
+                    chapter_number: chapter.chapter_number,
+                    volume_number: chapter.volume_number,
+                    chapter_title: String::new(),
+                    published_at_ms: chapter.published_at_ms,
+                });
+            if stored.chapter_title.is_empty() {
+                stored.chapter_title = title;
+            }
+        }
+        self.proposals
+            .write()
+            .expect("proposals lock")
+            .retain(|p| p.record.id != id);
     }
 }
 
@@ -2570,6 +2711,79 @@ impl CatalogBackend {
         match self {
             Self::Memory(s) => Ok(s.resolve_or_create(req, viewer_sub)),
             Self::Postgres(pg) => pg.resolve_or_create(req, viewer_sub).await,
+        }
+    }
+
+    pub async fn find_work(&self, query: &WorkQuery) -> Result<Option<WorkMatch>, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.find_work(query)),
+            Self::Postgres(pg) => pg.find_work(query).await,
+        }
+    }
+
+    /// Queues for admin review whatever `item` would add to `target`, or a new title without one.
+    pub async fn propose(
+        &self,
+        target: Option<&WorkMatch>,
+        item: &BatchContributeItem,
+    ) -> Result<(), sqlx::Error> {
+        let known = match (self, target) {
+            (_, None) => None,
+            (Self::Memory(s), Some(m)) => s.known_work(&m.work_id, None, m.ids_owned_elsewhere),
+            (Self::Postgres(pg), Some(m)) => {
+                pg.known_work(&m.work_id, None, m.ids_owned_elsewhere)
+                    .await?
+            }
+        };
+        let Some(payload) = proposal_payload(item, known.as_ref()) else {
+            return Ok(());
+        };
+        let work_id = known.as_ref().map(|k| k.summary.work_id.as_str());
+        match self {
+            Self::Memory(s) => {
+                s.add_proposal(work_id, &payload);
+                Ok(())
+            }
+            Self::Postgres(pg) => pg.add_proposal(work_id, &payload).await,
+        }
+    }
+
+    pub async fn list_proposals(
+        &self,
+        limit: usize,
+    ) -> Result<CatalogProposalsResponse, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.list_proposals(limit)),
+            Self::Postgres(pg) => pg.list_proposals(limit).await,
+        }
+    }
+
+    pub async fn get_proposal(&self, id: &str) -> Result<Option<CatalogProposal>, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.get_proposal(id)),
+            Self::Postgres(pg) => pg.get_proposal(id).await,
+        }
+    }
+
+    pub async fn reject_proposal(&self, id: &str) -> Result<bool, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.reject_proposal(id)),
+            Self::Postgres(pg) => pg.reject_proposal(id).await,
+        }
+    }
+
+    pub async fn apply_proposal(
+        &self,
+        id: &str,
+        work_id: &str,
+        payload: &CatalogProposalPayload,
+    ) -> Result<(), sqlx::Error> {
+        match self {
+            Self::Memory(s) => {
+                s.apply_proposal(id, work_id, payload);
+                Ok(())
+            }
+            Self::Postgres(pg) => pg.apply_proposal(id, work_id, payload).await,
         }
     }
 
@@ -3047,12 +3261,44 @@ impl CatalogBackend {
     }
 }
 
-fn external_ids_match(a: &WireExternalIds, b: &WireExternalIds) -> bool {
-    (a.mal.is_some() && a.mal == b.mal)
-        || (a.anilist.is_some() && a.anilist == b.anilist)
-        || (a.kitsu.is_some() && a.kitsu == b.kitsu)
-        || (a.mangadex.is_some() && a.mangadex == b.mangadex)
-        || (a.mangaupdates.is_some() && a.mangaupdates == b.mangaupdates)
+fn to_candidate(work: &WorkRecord) -> WorkCandidate {
+    let mut titles = vec![work.normalized_title.clone()];
+    titles.extend(work.aliases.iter().cloned());
+    WorkCandidate {
+        work_id: work.work_id.clone(),
+        normalized_author: work.normalized_author.clone(),
+        titles,
+        ids: work.external_ids.clone(),
+    }
+}
+
+fn find_in(works: &HashMap<String, WorkRecord>, query: &WorkQuery) -> Option<WorkMatch> {
+    let mut exact: Vec<WorkCandidate> = works
+        .values()
+        .filter(|w| {
+            ids_overlap(&w.external_ids, &query.ids)
+                || (!query.title.is_empty()
+                    && (w.normalized_title == query.title || w.aliases.contains(&query.title)))
+        })
+        .map(to_candidate)
+        .collect();
+    exact.sort_by_key(|c| c.titles[0] != query.title);
+    pick_match(query, &exact).or_else(|| {
+        works
+            .values()
+            .filter_map(|w| {
+                let same_author = query.author.is_some() && w.normalized_author == query.author;
+                let threshold = if same_author {
+                    TITLE_SIMILARITY_SAME_AUTHOR
+                } else {
+                    TITLE_SIMILARITY
+                };
+                let score = trigram_similarity(&w.normalized_title, &query.title);
+                (score >= threshold).then_some((w, score))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(w, _)| similar_match(query, &to_candidate(w)))
+    })
 }
 
 fn merge_external_ids(target: &mut WireExternalIds, incoming: &WireExternalIds) {

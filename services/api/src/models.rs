@@ -20,7 +20,7 @@ impl WireExternalIds {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CanonicalWorkFingerprint {
     pub normalized_title: String,
@@ -99,15 +99,15 @@ pub struct WorkChaptersResponse {
     pub chapters: Vec<WorkChapterMetadata>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ChapterMetadataInput {
     pub chapter_number: f64,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume_number: Option<f64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chapter_title: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub published_at_ms: Option<i64>,
 }
 
@@ -236,7 +236,7 @@ pub struct CatalogCheckResponse {
     pub results: Vec<CatalogCheckResult>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchContributeItem {
     pub title: String,
@@ -273,6 +273,48 @@ pub struct BatchContributeResponse {
     pub work_ids: Vec<String>,
     #[serde(default)]
     pub works: Vec<WorkSummary>,
+}
+
+/// The part of a submission that would change the catalog.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CatalogProposalPayload {
+    /// For a new work the first entry is its title; the rest are aliases.
+    pub titles: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub synopsis: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_year: Option<i16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover_url: Option<String>,
+    pub tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub external_ids: Option<WireExternalIds>,
+    pub chapters: Vec<ChapterMetadataInput>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogProposal {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_title: Option<String>,
+    pub submit_count: i64,
+    pub created_at_ms: i64,
+    pub changes: CatalogProposalPayload,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogProposalsResponse {
+    pub total: i64,
+    pub proposals: Vec<CatalogProposal>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

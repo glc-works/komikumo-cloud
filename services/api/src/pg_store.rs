@@ -1,25 +1,32 @@
-use sqlx::{PgPool, Row};
+use std::collections::{HashMap, HashSet};
+
+use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use crate::anilist::AnilistEnrichment;
 use crate::models::{
     AdminChapterRow, AdminChapterSort, AdminOverviewResponse, CanonicalWorkFingerprint,
-    CatalogCheckItem, CatalogCheckResult, CatalogStatsResponse, ChapterCommentCount,
-    ChapterMetadataInput, CloneListRequest, CloneListResponse, CommentRecord, CommentSort,
-    CommentVoteResponse, CreateUserListRequest, FollowListResponse, GenreCount, MyListsResponse,
-    OfficialLinkRecord, PostCommentRequest, PublicListsResponse, RankedWorkEntry, RateRequest,
-    ReportCommentResponse, ReviewRecord, SourceAvailabilityRecord, SourceAvailabilitySignal,
-    SyncCategoryListInput, SyncChaptersResponse, TrackerListingRecord, UpdateUserListRequest,
-    UpdateWorkMetadataRequest, UpsertUserLibraryRequest, UserLibraryEntry, UserListDetailResponse,
-    UserListItemInput, UserListItemRecord, UserListSummary, WireExternalIds, WorkAliasRecord,
-    WorkChapterMetadata, WorkMetadataDetailsResponse, WorkResolveRequest, WorkSummary,
+    CatalogCheckItem, CatalogCheckResult, CatalogProposal, CatalogProposalPayload,
+    CatalogProposalsResponse, CatalogStatsResponse, ChapterCommentCount, ChapterMetadataInput,
+    CloneListRequest, CloneListResponse, CommentRecord, CommentSort, CommentVoteResponse,
+    CreateUserListRequest, FollowListResponse, GenreCount, MyListsResponse, OfficialLinkRecord,
+    PostCommentRequest, PublicListsResponse, RankedWorkEntry, RateRequest, ReportCommentResponse,
+    ReviewRecord, SourceAvailabilityRecord, SourceAvailabilitySignal, SyncCategoryListInput,
+    SyncChaptersResponse, TrackerListingRecord, UpdateUserListRequest, UpdateWorkMetadataRequest,
+    UpsertUserLibraryRequest, UserLibraryEntry, UserListDetailResponse, UserListItemInput,
+    UserListItemRecord, UserListSummary, WireExternalIds, WorkAliasRecord, WorkChapterMetadata,
+    WorkMetadataDetailsResponse, WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::normalize_text;
+use crate::proposals::{
+    dedupe_key, ids_overlap, new_title_key, pick_match, similar_match, title_fits, KnownWork,
+    WorkCandidate, WorkMatch, WorkQuery, MAX_PENDING_PROPOSALS, MAX_PENDING_PROPOSALS_PER_WORK,
+};
 use crate::store::{
-    is_format_meta_tag, is_self_hosted_cover_url, make_list_slug, merge_tags, normalize_tag_key,
-    sanitize_alias_record, sanitize_author, sanitize_chapter_number, sanitize_chapter_title,
-    sanitize_cover_url, sanitize_list_description, sanitize_list_note, sanitize_list_title,
-    sanitize_list_visibility, sanitize_official_link, sanitize_published_at,
+    chapter_key, is_format_meta_tag, is_self_hosted_cover_url, make_list_slug, merge_tags,
+    normalize_tag_key, sanitize_alias_record, sanitize_author, sanitize_chapter_number,
+    sanitize_chapter_title, sanitize_cover_url, sanitize_list_description, sanitize_list_note,
+    sanitize_list_title, sanitize_list_visibility, sanitize_official_link, sanitize_published_at,
     sanitize_reading_status, sanitize_release_year, sanitize_source_category_key,
     sanitize_source_signal, sanitize_status, sanitize_synopsis, sanitize_tags,
     sanitize_tracker_listing, should_upgrade_cover, DeleteCommentOutcome,
@@ -36,6 +43,7 @@ const MIGRATION_0006: &str = include_str!("../migrations/0006_work_aliases_track
 const MIGRATION_0007: &str = include_str!("../migrations/0007_user_reading_list.sql");
 const MIGRATION_0008: &str = include_str!("../migrations/0008_catalog_seeder_signals.sql");
 const MIGRATION_0009: &str = include_str!("../migrations/0009_user_lists.sql");
+const MIGRATION_0010: &str = include_str!("../migrations/0010_catalog_proposals.sql");
 
 #[derive(Clone)]
 pub struct PgCatalogStore {
@@ -54,6 +62,7 @@ impl PgCatalogStore {
         sqlx::raw_sql(MIGRATION_0007).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0008).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0009).execute(&pool).await?;
+        sqlx::raw_sql(MIGRATION_0010).execute(&pool).await?;
         Ok(Self { pool })
     }
 
@@ -68,7 +77,7 @@ impl PgCatalogStore {
     ) -> Result<WorkSummary, sqlx::Error> {
         let mut last_err = None;
         for attempt in 0..2 {
-            match self.resolve_or_create_tx(&req).await {
+            match self.resolve_or_create_tx(&req, false).await {
                 Ok(work_id) => {
                     return self
                         .get_work(&work_id, viewer_sub)
@@ -84,20 +93,14 @@ impl PgCatalogStore {
         Err(last_err.unwrap_or(sqlx::Error::RowNotFound))
     }
 
-    async fn resolve_or_create_tx(&self, req: &WorkResolveRequest) -> Result<String, sqlx::Error> {
-        let norm_title = if req.fingerprint.normalized_title.trim().is_empty() {
-            normalize_text(&req.title)
-        } else {
-            normalize_text(&req.fingerprint.normalized_title)
-        };
-        let norm_author = req
-            .fingerprint
-            .normalized_author
-            .as_deref()
-            .or(req.author.as_deref())
-            .map(normalize_text)
-            .filter(|s| !s.is_empty());
-        let incoming = req.fingerprint.external_ids.clone().unwrap_or_default();
+    /// `verified` marks AniList data from the seeder, which may merge into the work holding its ID
+    /// under any title. Everyone else merges only when title and IDs agree.
+    async fn resolve_or_create_tx(
+        &self,
+        req: &WorkResolveRequest,
+        verified: bool,
+    ) -> Result<String, sqlx::Error> {
+        let query = WorkQuery::from_request(req);
         let clean_author = sanitize_author(req.author.as_deref());
         let clean_synopsis = sanitize_synopsis(req.synopsis.as_deref());
         let clean_status = sanitize_status(req.status.as_deref());
@@ -106,66 +109,24 @@ impl PgCatalogStore {
         let clean_tags = sanitize_tags(req.fingerprint.canonical_tags.as_deref());
 
         let mut tx = self.pool.begin().await?;
-
-        // 1. Exact external tracker ID match
-        let matched_by_id: Option<String> = sqlx::query_scalar(
-            r#"
-            SELECT work_id FROM canonical_works
-            WHERE ($1::BIGINT IS NOT NULL AND mal_id = $1)
-               OR ($2::BIGINT IS NOT NULL AND anilist_id = $2)
-               OR ($3::BIGINT IS NOT NULL AND kitsu_id = $3)
-               OR ($4::TEXT IS NOT NULL AND mangadex_id = $4)
-               OR ($5::TEXT IS NOT NULL AND mangaupdates_id = $5)
-            LIMIT 1
-            "#,
-        )
-        .bind(incoming.mal)
-        .bind(incoming.anilist)
-        .bind(incoming.kitsu)
-        .bind(incoming.mangadex.as_deref())
-        .bind(incoming.mangaupdates.as_deref())
-        .fetch_optional(&mut *tx)
-        .await?;
-
-        // 2. Exact normalized title or alias match
-        let matched_by_exact = if matched_by_id.is_some() {
-            matched_by_id
+        let candidates = exact_candidates(&mut tx, &query).await?;
+        let verified_owner = candidates
+            .iter()
+            .find(|c| verified && ids_overlap(&c.ids, &query.ids))
+            .map(|c| c.work_id.clone());
+        let matched_id = if verified_owner.is_some() {
+            verified_owner
         } else {
-            sqlx::query_scalar(
-                r#"
-                SELECT work_id FROM canonical_works WHERE normalized_title = $1
-                UNION
-                SELECT work_id FROM work_aliases WHERE normalized_alias = $1
-                LIMIT 1
-                "#,
-            )
-            .bind(&norm_title)
-            .fetch_optional(&mut *tx)
-            .await?
+            match match_candidates(&mut tx, &query, &candidates).await? {
+                Some(found) if !found.agrees && !verified => return Ok(found.work_id),
+                found => found.map(|m| m.work_id),
+            }
         };
-
-        // 3. pg_trgm similarity match (>= 0.84, or >= 0.72 with matching author)
-        let matched_id = if matched_by_exact.is_some() {
-            matched_by_exact
-        } else {
-            sqlx::query_scalar(
-                r#"
-                SELECT work_id
-                FROM canonical_works
-                WHERE normalized_title % $1
-                  AND similarity(normalized_title, $1) >= CASE
-                    WHEN $2::TEXT IS NOT NULL AND normalized_author = $2 THEN 0.72
-                    ELSE 0.84
-                END
-                ORDER BY similarity(normalized_title, $1) DESC
-                LIMIT 1
-                "#,
-            )
-            .bind(&norm_title)
-            .bind(norm_author.as_deref())
-            .fetch_optional(&mut *tx)
-            .await?
-        };
+        let WorkQuery {
+            title: norm_title,
+            author: norm_author,
+            ids: incoming,
+        } = query;
 
         let now = now_ms();
         let work_id = if let Some(existing_id) = matched_id {
@@ -252,11 +213,228 @@ impl PgCatalogStore {
             .bind(now)
             .execute(&mut *tx)
             .await?;
+            sqlx::query("DELETE FROM catalog_proposals WHERE dedupe_key = $1")
+                .bind(new_title_key(&norm_title))
+                .execute(&mut *tx)
+                .await?;
             new_id
         };
 
         tx.commit().await?;
         Ok(work_id)
+    }
+
+    /// Finds the work a submission or lookup refers to without changing anything.
+    pub async fn find_work(&self, query: &WorkQuery) -> Result<Option<WorkMatch>, sqlx::Error> {
+        let mut conn = self.pool.acquire().await?;
+        let candidates = exact_candidates(&mut conn, query).await?;
+        match_candidates(&mut conn, query, &candidates).await
+    }
+
+    pub async fn known_work(
+        &self,
+        work_id: &str,
+        viewer_sub: Option<&str>,
+        ids_owned_elsewhere: bool,
+    ) -> Result<Option<KnownWork>, sqlx::Error> {
+        let Some(summary) = self.get_work(work_id, viewer_sub).await? else {
+            return Ok(None);
+        };
+        let mut titles: HashSet<String> = known_titles(&self.pool, work_id)
+            .await?
+            .into_iter()
+            .collect();
+        titles.insert(normalize_text(&summary.canonical_title));
+        let chapters: HashMap<i64, bool> = sqlx::query_as::<_, (f64, bool)>(
+            "SELECT chapter_number, chapter_title <> '' FROM work_chapters WHERE work_id = $1",
+        )
+        .bind(work_id)
+        .fetch_all(&self.pool)
+        .await?
+        .into_iter()
+        .map(|(number, has_title)| (chapter_key(number), has_title))
+        .collect();
+        Ok(Some(KnownWork {
+            summary,
+            titles,
+            chapters,
+            ids_owned_elsewhere,
+        }))
+    }
+
+    pub async fn add_proposal(
+        &self,
+        work_id: Option<&str>,
+        payload: &CatalogProposalPayload,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            r#"
+            INSERT INTO catalog_proposals (id, work_id, dedupe_key, payload, created_at_ms, updated_at_ms)
+            SELECT $1, $2, $3, $4::TEXT::JSONB, $5, $5
+            WHERE EXISTS (SELECT 1 FROM catalog_proposals WHERE dedupe_key = $3)
+               OR (
+                   (SELECT COUNT(*) FROM catalog_proposals WHERE status = 'pending') < $6
+                   AND (
+                       SELECT COUNT(*) FROM catalog_proposals
+                       WHERE work_id = $2 AND status = 'pending'
+                   ) < $7
+               )
+            ON CONFLICT (dedupe_key) DO UPDATE SET
+                submit_count = catalog_proposals.submit_count + 1,
+                updated_at_ms = EXCLUDED.updated_at_ms
+            "#,
+        )
+        .bind(format!("prop_{}", Uuid::new_v4().simple()))
+        .bind(work_id)
+        .bind(dedupe_key(work_id, payload))
+        .bind(encode_payload(payload)?)
+        .bind(now_ms())
+        .bind(MAX_PENDING_PROPOSALS)
+        .bind(MAX_PENDING_PROPOSALS_PER_WORK)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn list_proposals(
+        &self,
+        limit: usize,
+    ) -> Result<CatalogProposalsResponse, sqlx::Error> {
+        let total =
+            sqlx::query_scalar("SELECT COUNT(*) FROM catalog_proposals WHERE status = 'pending'")
+                .fetch_one(&self.pool)
+                .await?;
+        let rows = sqlx::query(&format!(
+            "{PROPOSAL_SELECT} ORDER BY p.submit_count DESC, p.created_at_ms DESC, p.id LIMIT $1"
+        ))
+        .bind(limit as i64)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(CatalogProposalsResponse {
+            total,
+            proposals: rows
+                .into_iter()
+                .map(row_to_proposal)
+                .collect::<Result<_, _>>()?,
+        })
+    }
+
+    pub async fn get_proposal(&self, id: &str) -> Result<Option<CatalogProposal>, sqlx::Error> {
+        sqlx::query(&format!("{PROPOSAL_SELECT} AND p.id = $1"))
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?
+            .map(row_to_proposal)
+            .transpose()
+    }
+
+    /// Keeps the key so the same submission is not proposed again, and drops its content.
+    pub async fn reject_proposal(&self, id: &str) -> Result<bool, sqlx::Error> {
+        let done = sqlx::query(
+            "UPDATE catalog_proposals SET status = 'rejected', payload = '{}', updated_at_ms = $2 WHERE id = $1 AND status = 'pending'",
+        )
+        .bind(id)
+        .bind(now_ms())
+        .execute(&self.pool)
+        .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
+    /// Adds an approved proposal to `work_id`, filling only what the work still lacks.
+    pub async fn apply_proposal(
+        &self,
+        id: &str,
+        work_id: &str,
+        payload: &CatalogProposalPayload,
+    ) -> Result<(), sqlx::Error> {
+        let ids = payload.external_ids.clone().unwrap_or_default();
+        let norm_author = payload
+            .author
+            .as_deref()
+            .map(normalize_text)
+            .filter(|s| !s.is_empty());
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            r#"
+            UPDATE canonical_works w
+            SET mal_id = COALESCE(mal_id, CASE WHEN NOT EXISTS (SELECT 1 FROM canonical_works o WHERE o.mal_id = $2) THEN $2 END),
+                anilist_id = COALESCE(anilist_id, CASE WHEN NOT EXISTS (SELECT 1 FROM canonical_works o WHERE o.anilist_id = $3) THEN $3 END),
+                kitsu_id = COALESCE(kitsu_id, CASE WHEN NOT EXISTS (SELECT 1 FROM canonical_works o WHERE o.kitsu_id = $4) THEN $4 END),
+                mangadex_id = COALESCE(mangadex_id, CASE WHEN NOT EXISTS (SELECT 1 FROM canonical_works o WHERE o.mangadex_id = $5) THEN $5 END),
+                mangaupdates_id = COALESCE(mangaupdates_id, CASE WHEN NOT EXISTS (SELECT 1 FROM canonical_works o WHERE o.mangaupdates_id = $6) THEN $6 END),
+                normalized_author = COALESCE(normalized_author, $7),
+                author = COALESCE(author, $8),
+                synopsis = COALESCE(synopsis, $9),
+                status = COALESCE(status, $10),
+                release_year = COALESCE(release_year, $11),
+                cover_url = COALESCE(cover_url, $12),
+                canonical_tags = CASE WHEN cardinality(canonical_tags) = 0 THEN $13 ELSE canonical_tags END,
+                updated_at_ms = $14
+            WHERE w.work_id = $1
+            "#,
+        )
+        .bind(work_id)
+        .bind(ids.mal)
+        .bind(ids.anilist)
+        .bind(ids.kitsu)
+        .bind(ids.mangadex.as_deref())
+        .bind(ids.mangaupdates.as_deref())
+        .bind(norm_author.as_deref())
+        .bind(payload.author.as_deref())
+        .bind(payload.synopsis.as_deref())
+        .bind(payload.status.as_deref())
+        .bind(payload.release_year)
+        .bind(payload.cover_url.as_deref())
+        .bind(&payload.tags)
+        .bind(now_ms())
+        .execute(&mut *tx)
+        .await?;
+        for title in &payload.titles {
+            sqlx::query(
+                r#"
+                INSERT INTO work_aliases (work_id, normalized_alias, raw_title)
+                VALUES ($1, $2, $3)
+                ON CONFLICT (work_id, normalized_alias) DO NOTHING
+                "#,
+            )
+            .bind(work_id)
+            .bind(normalize_text(title))
+            .bind(title)
+            .execute(&mut *tx)
+            .await?;
+        }
+        for chapter in &payload.chapters {
+            sqlx::query(
+                r#"
+                INSERT INTO work_chapters (
+                    work_id, chapter_number, volume_number, chapter_title, published_at_ms, updated_at_ms
+                )
+                VALUES ($1, $2, $3, $4, $5, $6)
+                ON CONFLICT (work_id, chapter_number)
+                DO UPDATE SET
+                    volume_number = COALESCE(work_chapters.volume_number, EXCLUDED.volume_number),
+                    chapter_title = CASE
+                        WHEN work_chapters.chapter_title = '' THEN EXCLUDED.chapter_title
+                        ELSE work_chapters.chapter_title
+                    END,
+                    published_at_ms = COALESCE(work_chapters.published_at_ms, EXCLUDED.published_at_ms),
+                    updated_at_ms = EXCLUDED.updated_at_ms
+                "#,
+            )
+            .bind(work_id)
+            .bind(chapter.chapter_number)
+            .bind(chapter.volume_number)
+            .bind(chapter.chapter_title.as_deref().unwrap_or_default())
+            .bind(chapter.published_at_ms)
+            .bind(now_ms())
+            .execute(&mut *tx)
+            .await?;
+        }
+        sqlx::query("DELETE FROM catalog_proposals WHERE id = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await
     }
 
     pub async fn list_works(
@@ -1488,6 +1666,7 @@ impl PgCatalogStore {
         source_signals: &[SourceAvailabilitySignal],
     ) -> Result<(), sqlx::Error> {
         let now = now_ms();
+        let known_titles: Vec<String> = known_titles(&self.pool, work_id).await?;
         for raw_listing in tracker_listings.iter().take(8) {
             if let Some(listing) = sanitize_tracker_listing(raw_listing) {
                 let _ = sqlx::query(
@@ -1518,7 +1697,9 @@ impl PgCatalogStore {
                         title: listing.listed_title.clone(),
                         kind: listing.tracker.clone(),
                     };
-                    if let Some((norm, title, kind)) = sanitize_alias_record(&alias_in) {
+                    if let Some((norm, title, kind)) = sanitize_alias_record(&alias_in)
+                        .filter(|(norm, ..)| title_fits(norm, &known_titles, false))
+                    {
                         let _ = sqlx::query(
                             r#"
                             INSERT INTO work_aliases (work_id, normalized_alias, raw_title, source_kind)
@@ -1577,76 +1758,8 @@ impl PgCatalogStore {
     ) -> Result<Vec<CatalogCheckResult>, sqlx::Error> {
         let mut results = Vec::with_capacity(items.len());
         for item in items {
-            let norm_title = normalize_text(&item.normalized_title);
-            let norm_author = item
-                .normalized_author
-                .as_deref()
-                .map(normalize_text)
-                .filter(|s| !s.is_empty());
-            let incoming = item.external_ids.clone().unwrap_or_default();
-
-            let matched_by_id: Option<String> = if !incoming.is_empty() {
-                sqlx::query_scalar(
-                    r#"
-                    SELECT work_id FROM canonical_works
-                    WHERE ($1::BIGINT IS NOT NULL AND mal_id = $1)
-                       OR ($2::BIGINT IS NOT NULL AND anilist_id = $2)
-                       OR ($3::BIGINT IS NOT NULL AND kitsu_id = $3)
-                       OR ($4::TEXT IS NOT NULL AND mangadex_id = $4)
-                       OR ($5::TEXT IS NOT NULL AND mangaupdates_id = $5)
-                    LIMIT 1
-                    "#,
-                )
-                .bind(incoming.mal)
-                .bind(incoming.anilist)
-                .bind(incoming.kitsu)
-                .bind(incoming.mangadex.as_deref())
-                .bind(incoming.mangaupdates.as_deref())
-                .fetch_optional(&self.pool)
-                .await?
-            } else {
-                None
-            };
-
-            let matched_by_exact = if matched_by_id.is_some() || norm_title.is_empty() {
-                matched_by_id
-            } else {
-                sqlx::query_scalar(
-                    r#"
-                    SELECT work_id FROM canonical_works WHERE normalized_title = $1
-                    UNION
-                    SELECT work_id FROM work_aliases WHERE normalized_alias = $1
-                    LIMIT 1
-                    "#,
-                )
-                .bind(&norm_title)
-                .fetch_optional(&self.pool)
-                .await?
-            };
-
-            let matched_id = if matched_by_exact.is_some() || norm_title.is_empty() {
-                matched_by_exact
-            } else {
-                sqlx::query_scalar(
-                    r#"
-                    SELECT work_id
-                    FROM canonical_works
-                    WHERE normalized_title % $1
-                      AND similarity(normalized_title, $1) >= CASE
-                        WHEN $2::TEXT IS NOT NULL AND normalized_author = $2 THEN 0.72
-                        ELSE 0.84
-                    END
-                    ORDER BY similarity(normalized_title, $1) DESC
-                    LIMIT 1
-                    "#,
-                )
-                .bind(&norm_title)
-                .bind(norm_author.as_deref())
-                .fetch_optional(&self.pool)
-                .await?
-            };
-
-            if let Some(work_id) = matched_id {
+            let found = self.find_work(&WorkQuery::from_check(item)).await?;
+            if let Some(WorkMatch { work_id, .. }) = found {
                 if let Some(summary) = self.get_work(&work_id, viewer_sub).await? {
                     let aliases: Vec<String> = sqlx::query_scalar(
                         "SELECT raw_title FROM work_aliases WHERE work_id = $1 ORDER BY id ASC LIMIT 16",
@@ -3208,7 +3321,7 @@ impl PgCatalogStore {
 
         let mut work_id = None;
         for attempt in 0..2 {
-            match self.resolve_or_create_tx(&req).await {
+            match self.resolve_or_create_tx(&req, true).await {
                 Ok(id) => {
                     work_id = Some(id);
                     break;
@@ -3271,6 +3384,131 @@ impl PgCatalogStore {
         .await?;
         Ok(())
     }
+}
+
+const PROPOSAL_SELECT: &str = r#"
+    SELECT p.id, p.work_id, w.canonical_title, p.submit_count, p.created_at_ms, p.payload::TEXT AS payload
+    FROM catalog_proposals p
+    LEFT JOIN canonical_works w ON w.work_id = p.work_id
+    WHERE p.status = 'pending'
+"#;
+
+fn encode_payload(payload: &CatalogProposalPayload) -> Result<String, sqlx::Error> {
+    serde_json::to_string(payload).map_err(|e| sqlx::Error::Encode(Box::new(e)))
+}
+
+fn row_to_proposal(row: sqlx::postgres::PgRow) -> Result<CatalogProposal, sqlx::Error> {
+    let payload: String = row.try_get("payload")?;
+    Ok(CatalogProposal {
+        id: row.try_get("id")?,
+        work_id: row.try_get("work_id")?,
+        work_title: row.try_get("canonical_title")?,
+        submit_count: row.try_get("submit_count")?,
+        created_at_ms: row.try_get("created_at_ms")?,
+        changes: serde_json::from_str(&payload).map_err(|e| sqlx::Error::Decode(Box::new(e)))?,
+    })
+}
+
+async fn known_titles(pool: &PgPool, work_id: &str) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        r#"
+        SELECT normalized_title FROM canonical_works WHERE work_id = $1
+        UNION
+        SELECT normalized_alias FROM work_aliases WHERE work_id = $1
+        "#,
+    )
+    .bind(work_id)
+    .fetch_all(pool)
+    .await
+}
+
+const CANDIDATE_COLUMNS: &str = r#"
+    w.work_id, w.normalized_title, w.normalized_author,
+    w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id,
+    ARRAY(SELECT a.normalized_alias FROM work_aliases a WHERE a.work_id = w.work_id) AS aliases
+"#;
+
+fn row_to_candidate(row: sqlx::postgres::PgRow) -> Result<WorkCandidate, sqlx::Error> {
+    let mut titles = vec![row.try_get("normalized_title")?];
+    titles.extend(row.try_get::<Vec<String>, _>("aliases")?);
+    Ok(WorkCandidate {
+        work_id: row.try_get("work_id")?,
+        normalized_author: row.try_get("normalized_author")?,
+        titles,
+        ids: WireExternalIds {
+            mal: row.try_get("mal_id")?,
+            anilist: row.try_get("anilist_id")?,
+            kitsu: row.try_get("kitsu_id")?,
+            mangadex: row.try_get("mangadex_id")?,
+            mangaupdates: row.try_get("mangaupdates_id")?,
+        },
+    })
+}
+
+/// Works sharing the exact title, an alias or an external ID, canonical titles first.
+async fn exact_candidates(
+    conn: &mut PgConnection,
+    query: &WorkQuery,
+) -> Result<Vec<WorkCandidate>, sqlx::Error> {
+    sqlx::query(&format!(
+        r#"
+        SELECT {CANDIDATE_COLUMNS}
+        FROM canonical_works w
+        WHERE w.work_id IN (
+            SELECT work_id FROM canonical_works WHERE normalized_title = $1 AND $1 <> ''
+            UNION SELECT work_id FROM work_aliases WHERE normalized_alias = $1 AND $1 <> ''
+            UNION SELECT work_id FROM canonical_works WHERE mal_id = $2
+            UNION SELECT work_id FROM canonical_works WHERE anilist_id = $3
+            UNION SELECT work_id FROM canonical_works WHERE kitsu_id = $4
+            UNION SELECT work_id FROM canonical_works WHERE mangadex_id = $5
+            UNION SELECT work_id FROM canonical_works WHERE mangaupdates_id = $6
+        )
+        ORDER BY (w.normalized_title = $1) DESC, w.created_at_ms, w.work_id
+        "#
+    ))
+    .bind(&query.title)
+    .bind(query.ids.mal)
+    .bind(query.ids.anilist)
+    .bind(query.ids.kitsu)
+    .bind(query.ids.mangadex.as_deref())
+    .bind(query.ids.mangaupdates.as_deref())
+    .fetch_all(conn)
+    .await?
+    .into_iter()
+    .map(row_to_candidate)
+    .collect()
+}
+
+async fn match_candidates(
+    conn: &mut PgConnection,
+    query: &WorkQuery,
+    candidates: &[WorkCandidate],
+) -> Result<Option<WorkMatch>, sqlx::Error> {
+    let exact = pick_match(query, candidates);
+    if exact.is_some() || query.title.is_empty() {
+        return Ok(exact);
+    }
+    // pg_trgm similarity (>= 0.84, or >= 0.72 with matching author)
+    let similar = sqlx::query(&format!(
+        r#"
+        SELECT {CANDIDATE_COLUMNS}
+        FROM canonical_works w
+        WHERE w.normalized_title % $1
+          AND similarity(w.normalized_title, $1) >= CASE
+            WHEN $2::TEXT IS NOT NULL AND w.normalized_author = $2 THEN 0.72
+            ELSE 0.84
+        END
+        ORDER BY similarity(w.normalized_title, $1) DESC
+        LIMIT 1
+        "#
+    ))
+    .bind(&query.title)
+    .bind(query.author.as_deref())
+    .fetch_optional(conn)
+    .await?
+    .map(row_to_candidate)
+    .transpose()?;
+    Ok(similar.map(|c| similar_match(query, &c)))
 }
 
 fn row_to_summary(row: sqlx::postgres::PgRow) -> WorkSummary {
