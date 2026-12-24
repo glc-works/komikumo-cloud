@@ -4242,6 +4242,8 @@ select.filter-select:focus {
 }
 
 .ui-select-value {
+  /* The trigger's line-height of 1 let overflow cut off descenders (y, g). */
+  line-height: 1.4;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
