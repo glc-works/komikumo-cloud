@@ -131,7 +131,7 @@ describe("DownloadPage & Nightly release channel", () => {
     expect(fullApk.getAttribute("href")).toBe(FALLBACK_MSYNC_RELEASES.androidFullApkUrl);
     expect(within(exp).getByText(/id\.glcode\.msync/)).toBeTruthy();
 
-    expect(screen.getByText("msync-exp")).toBeTruthy();
+    expect(screen.getByText("komikumo-exp")).toBeTruthy();
     expect(screen.queryByText("msync-experimental")).toBeNull();
   });
 

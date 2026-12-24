@@ -118,6 +118,8 @@ test("the Content-Security-Policy lets counts through and loads no script from U
   const headers = readFileSync(new URL("../public/_headers", import.meta.url), "utf8");
   const sources = (directive) =>
     new RegExp(`${directive} ([^;\\n]+)`).exec(headers)?.[1].split(" ") ?? [];
-  assert.ok(sources("connect-src").includes(UMAMI_ORIGIN));
+  // `https:` allows every HTTPS origin, the Umami server included.
+  const connect = sources("connect-src");
+  assert.ok(connect.includes("https:") || connect.includes(UMAMI_ORIGIN));
   assert.ok(!sources("script-src").includes(UMAMI_ORIGIN));
 });
