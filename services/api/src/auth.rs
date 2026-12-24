@@ -128,9 +128,19 @@ fn sanitize_handle(raw: Option<String>, sub: &str) -> String {
     cleaned.unwrap_or_else(|| format!("reader_{}", short_sub_prefix(sub)))
 }
 
+fn parse_audiences(raw: Option<&str>) -> Vec<&str> {
+    raw.map(|s| {
+        s.split(',')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
 impl AuthVerifier {
     pub fn new(config: OidcConfig) -> Self {
-        if config.jwks_url.is_some() && config.audience.is_none() {
+        if config.jwks_url.is_some() && parse_audiences(config.audience.as_deref()).is_empty() {
             tracing::warn!(
                 "GLC_OIDC_AUDIENCE is not set; JWT audience validation is disabled for this instance"
             );
@@ -145,6 +155,15 @@ impl AuthVerifier {
             last_refresh_attempt: Arc::new(RwLock::new(None)),
             handle_cache: Arc::new(RwLock::new(HashMap::new())),
         }
+    }
+
+    pub fn oidc_issuer(&self) -> Option<&str> {
+        self.config.issuer.as_deref()
+    }
+
+    #[cfg(test)]
+    pub fn configured_audiences(&self) -> Vec<&str> {
+        parse_audiences(self.config.audience.as_deref())
     }
 
     pub async fn authenticate(&self, headers: &HeaderMap) -> Option<ActorIdentity> {
@@ -204,8 +223,9 @@ impl AuthVerifier {
         if let Some(iss) = self.config.issuer.as_deref() {
             validation.set_issuer(&[iss]);
         }
-        if let Some(aud) = self.config.audience.as_deref() {
-            validation.set_audience(&[aud]);
+        let audiences = parse_audiences(self.config.audience.as_deref());
+        if !audiences.is_empty() {
+            validation.set_audience(&audiences);
         } else {
             validation.validate_aud = false;
         }
@@ -438,5 +458,28 @@ mod tests {
             "日本語ユーザー名"
         );
         assert_eq!(short_sub_prefix("abc"), "abc");
+    }
+
+    #[test]
+    fn parse_audiences_supports_single_and_comma_separated_values() {
+        let verifier = AuthVerifier::new(OidcConfig {
+            jwks_url: None,
+            issuer: Some("https://account.glcode.id".into()),
+            audience: Some(
+                "https://account.glcode.id/oauth/userinfo, https://api.komikumo.com/mcp , ".into(),
+            ),
+            userinfo_url: None,
+            allow_dev_bearer: false,
+        });
+        assert_eq!(verifier.oidc_issuer(), Some("https://account.glcode.id"));
+        assert_eq!(
+            verifier.configured_audiences(),
+            vec![
+                "https://account.glcode.id/oauth/userinfo",
+                "https://api.komikumo.com/mcp"
+            ]
+        );
+        assert!(parse_audiences(None).is_empty());
+        assert!(parse_audiences(Some(" ,  ")).is_empty());
     }
 }
