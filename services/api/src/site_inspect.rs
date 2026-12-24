@@ -1,16 +1,21 @@
 use std::collections::{BTreeSet, HashMap};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use reqwest::header::HeaderMap;
 use reqwest::redirect::Policy;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use tokio::net::lookup_host;
+use url::Host;
 
 const MAX_HTML_BYTES: usize = 384 * 1024;
 const MAX_REDIRECTS: usize = 3;
 const FETCH_TIMEOUT_SECS: u64 = 7;
+const DNS_TIMEOUT_SECS: u64 = 4;
+const INSPECT_CACHE_TTL: Duration = Duration::from_secs(60);
+const INSPECT_CACHE_MAX_ENTRIES: usize = 128;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,7 +23,7 @@ pub struct InspectSiteRequest {
     pub url: String,
 }
 
-#[derive(Debug, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct InspectSiteResponse {
     pub base_url: String,
@@ -40,6 +45,57 @@ pub struct InspectSiteResponse {
 pub enum InspectError {
     BadRequest(String),
     Upstream(String),
+}
+
+#[derive(Clone)]
+pub struct InspectSiteCache {
+    entries: Arc<Mutex<HashMap<String, (Instant, InspectSiteResponse)>>>,
+    ttl: Duration,
+    max_entries: usize,
+}
+
+impl Default for InspectSiteCache {
+    fn default() -> Self {
+        Self::new(INSPECT_CACHE_TTL, INSPECT_CACHE_MAX_ENTRIES)
+    }
+}
+
+impl InspectSiteCache {
+    pub fn new(ttl: Duration, max_entries: usize) -> Self {
+        Self {
+            entries: Arc::new(Mutex::new(HashMap::new())),
+            ttl,
+            max_entries: max_entries.max(1),
+        }
+    }
+
+    pub fn get(&self, key: &str) -> Option<InspectSiteResponse> {
+        let now = Instant::now();
+        let mut guard = self.entries.lock().expect("inspect cache lock");
+        if let Some((inserted_at, value)) = guard.get(key) {
+            if now.duration_since(*inserted_at) < self.ttl {
+                return Some(value.clone());
+            }
+            guard.remove(key);
+        }
+        None
+    }
+
+    pub fn insert(&self, key: String, value: InspectSiteResponse) {
+        let now = Instant::now();
+        let mut guard = self.entries.lock().expect("inspect cache lock");
+        guard.retain(|_, (ts, _)| now.duration_since(*ts) < self.ttl);
+        if guard.len() >= self.max_entries && !guard.contains_key(&key) {
+            if let Some(oldest_key) = guard
+                .iter()
+                .min_by_key(|(_, (ts, _))| *ts)
+                .map(|(k, _)| k.clone())
+            {
+                guard.remove(&oldest_key);
+            }
+        }
+        guard.insert(key, (now, value));
+    }
 }
 
 fn is_global_ipv4(ip: Ipv4Addr) -> bool {
@@ -76,17 +132,52 @@ fn is_global_ipv6(ip: Ipv6Addr) -> bool {
     if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() {
         return false;
     }
-    let seg0 = ip.segments()[0];
-    // Unique local fc00::/7
-    if (seg0 & 0xfe00) == 0xfc00 {
+    let s = ip.segments();
+    // IPv4-compatible ::/96 (deprecated, could embed private IPv4)
+    if s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0 {
         return false;
     }
-    // Link-local fe80::/10
-    if (seg0 & 0xffc0) == 0xfe80 {
+    // NAT64 well-known prefix 64:ff9b::/96 (RFC 6052) and local-use 64:ff9b:1::/48 (RFC 8215)
+    if s[0] == 0x0064
+        && s[1] == 0xff9b
+        && ((s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0) || s[2] == 0x0001)
+    {
+        return false;
+    }
+    // Discard-only 100::/64 (RFC 6666)
+    if s[0] == 0x0100 && s[1] == 0 && s[2] == 0 && s[3] == 0 {
+        return false;
+    }
+    // Teredo 2001:0000::/32 (RFC 4380)
+    if s[0] == 0x2001 && s[1] == 0x0000 {
+        return false;
+    }
+    // Benchmarking 2001:2::/48 (RFC 5180)
+    if s[0] == 0x2001 && s[1] == 0x0002 && s[2] == 0x0000 {
+        return false;
+    }
+    // ORCHID 2001:10::/28 (RFC 4843) and ORCHIDv2 2001:20::/28 (RFC 7343)
+    if s[0] == 0x2001 && ((s[1] & 0xfff0) == 0x0010 || (s[1] & 0xfff0) == 0x0020) {
         return false;
     }
     // Documentation 2001:db8::/32
-    if seg0 == 0x2001 && ip.segments()[1] == 0x0db8 {
+    if s[0] == 0x2001 && s[1] == 0x0db8 {
+        return false;
+    }
+    // 6to4 2002::/16 (RFC 3056, embeds IPv4)
+    if s[0] == 0x2002 {
+        return false;
+    }
+    // Unique local fc00::/7
+    if (s[0] & 0xfe00) == 0xfc00 {
+        return false;
+    }
+    // Link-local fe80::/10
+    if (s[0] & 0xffc0) == 0xfe80 {
+        return false;
+    }
+    // Site-local fec0::/10 (deprecated RFC 3879)
+    if (s[0] & 0xffc0) == 0xfec0 {
         return false;
     }
     true
@@ -121,11 +212,17 @@ pub fn validate_public_https_url(raw: &str) -> Result<Url, InspectError> {
             "Credentials in URL are not allowed".into(),
         ));
     }
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| InspectError::BadRequest("URL host is missing".into()))?
-        .trim_end_matches('.')
-        .to_ascii_lowercase();
+    let host = match parsed.host() {
+        Some(Host::Domain(domain)) => domain.trim_end_matches('.').to_ascii_lowercase(),
+        Some(Host::Ipv4(_)) | Some(Host::Ipv6(_)) => {
+            return Err(InspectError::BadRequest(
+                "Private, local, or raw IP hosts are not allowed".into(),
+            ));
+        }
+        None => {
+            return Err(InspectError::BadRequest("URL host is missing".into()));
+        }
+    };
     if host.is_empty()
         || !host.contains('.')
         || host == "localhost"
@@ -149,16 +246,78 @@ pub fn validate_public_https_url(raw: &str) -> Result<Url, InspectError> {
     Ok(parsed)
 }
 
-async fn resolve_public_addr(url: &Url) -> Result<(String, SocketAddr), InspectError> {
-    let host = url
-        .host_str()
-        .ok_or_else(|| InspectError::BadRequest("URL host is missing".into()))?
-        .trim_end_matches('.')
+pub(crate) fn validate_inspect_content_type(headers: &HeaderMap) -> Result<(), InspectError> {
+    let Some(raw) = headers.get(reqwest::header::CONTENT_TYPE) else {
+        return Ok(());
+    };
+    let Ok(value) = raw.to_str() else {
+        return Err(InspectError::BadRequest(
+            "Unsupported non-UTF8 Content-Type".into(),
+        ));
+    };
+    let media_type = value
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
         .to_ascii_lowercase();
-    let addrs: Vec<SocketAddr> = lookup_host((host.as_str(), 443))
+    if media_type.is_empty() {
+        return Ok(());
+    }
+    if matches!(
+        media_type.as_str(),
+        "text/html" | "application/xhtml+xml" | "application/xml" | "text/xml" | "text/plain"
+    ) {
+        return Ok(());
+    }
+    Err(InspectError::BadRequest(format!(
+        "Unsupported Content-Type '{media_type}'; expected HTML or text"
+    )))
+}
+
+async fn read_response_body_capped(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, InspectError> {
+    let mut buf = Vec::with_capacity(max_bytes.min(64 * 1024));
+    while let Some(chunk) = resp
+        .chunk()
         .await
-        .map_err(|_| InspectError::Upstream(format!("Could not resolve host {host}")))?
-        .collect();
+        .map_err(|e| InspectError::Upstream(format!("Failed reading response body: {e}")))?
+    {
+        let remaining = max_bytes.saturating_sub(buf.len());
+        if remaining == 0 {
+            break;
+        }
+        let take = chunk.len().min(remaining);
+        buf.extend_from_slice(&chunk[..take]);
+        if buf.len() >= max_bytes {
+            break;
+        }
+    }
+    Ok(buf)
+}
+
+async fn resolve_public_addr(url: &Url) -> Result<(String, SocketAddr), InspectError> {
+    let host = match url.host() {
+        Some(Host::Domain(domain)) => domain.trim_end_matches('.').to_ascii_lowercase(),
+        Some(Host::Ipv4(_)) | Some(Host::Ipv6(_)) => {
+            return Err(InspectError::BadRequest(
+                "Private, local, or raw IP hosts are not allowed".into(),
+            ));
+        }
+        None => {
+            return Err(InspectError::BadRequest("URL host is missing".into()));
+        }
+    };
+    let addrs: Vec<SocketAddr> = tokio::time::timeout(
+        Duration::from_secs(DNS_TIMEOUT_SECS),
+        lookup_host((host.as_str(), 443)),
+    )
+    .await
+    .map_err(|_| InspectError::Upstream(format!("DNS lookup timed out for {host}")))?
+    .map_err(|_| InspectError::Upstream(format!("Could not resolve host {host}")))?
+    .collect();
     if addrs.is_empty() {
         return Err(InspectError::Upstream(format!(
             "No DNS records found for {host}"
@@ -210,16 +369,9 @@ pub async fn inspect_site_url(raw_url: &str) -> Result<InspectSiteResponse, Insp
         }
 
         let headers = resp.headers().clone();
-        let body_bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| InspectError::Upstream(format!("Failed reading response body: {e}")))?;
-        let slice = if body_bytes.len() > MAX_HTML_BYTES {
-            &body_bytes[..MAX_HTML_BYTES]
-        } else {
-            &body_bytes[..]
-        };
-        let html = String::from_utf8_lossy(slice);
+        validate_inspect_content_type(&headers)?;
+        let body_bytes = read_response_body_capped(resp, MAX_HTML_BYTES).await?;
+        let html = String::from_utf8_lossy(&body_bytes);
         let base_url = format!(
             "https://{}",
             current_url
@@ -784,5 +936,160 @@ mod tests {
         assert!(blocked.bot_challenge);
         assert_eq!(blocked.detected_template, "custom");
         assert_eq!(blocked.site_name, "Protected");
+    }
+
+    #[test]
+    fn ssrf_guard_rejects_ipv6_special_ranges_and_bracketed_ips() {
+        for raw in [
+            "https://[::1]/",
+            "https://[::ffff:127.0.0.1]/",
+            "https://[2606:4700:4700::1111]/",
+            "https://[64:ff9b::127.0.0.1]/",
+        ] {
+            assert!(
+                validate_public_https_url(raw).is_err(),
+                "expected raw IPv6 URL {raw} to be rejected"
+            );
+        }
+
+        let blocked_ipv6 = [
+            "::1",
+            "::",
+            "::127.0.0.1",          // IPv4-compatible ::/96
+            "::ffff:127.0.0.1",     // IPv4-mapped loopback
+            "::ffff:10.0.0.5",      // IPv4-mapped private
+            "64:ff9b::1.1.1.1",     // NAT64 well-known 64:ff9b::/96
+            "64:ff9b:1::127.0.0.1", // NAT64 local-use 64:ff9b:1::/48
+            "100::1",               // Discard 100::/64
+            "2001:0::1",            // Teredo 2001:0000::/32
+            "2001:2::1",            // Benchmarking 2001:2::/48
+            "2001:10::1",           // ORCHID 2001:10::/28
+            "2001:1f::ffff",        // ORCHID upper bound
+            "2001:20::1",           // ORCHIDv2 2001:20::/28
+            "2001:db8::1",          // Documentation 2001:db8::/32
+            "2002:7f00:0001::1",    // 6to4 2002::/16
+            "fc00::1",              // Unique local fc00::/7
+            "fd12:3456::1",         // Unique local fd00::/8
+            "fe80::1",              // Link-local fe80::/10
+            "fec0::1",              // Site-local fec0::/10
+            "ff02::1",              // Multicast ff00::/8
+        ];
+        for addr in blocked_ipv6 {
+            let ip: Ipv6Addr = addr.parse().unwrap();
+            assert!(
+                !is_public_ip(IpAddr::V6(ip)),
+                "expected IPv6 {addr} to be blocked"
+            );
+        }
+
+        for allowed in [
+            "2606:4700:4700::1111",
+            "2001:4860:4860::8888",
+            "::ffff:1.1.1.1",
+        ] {
+            let ip: Ipv6Addr = allowed.parse().unwrap();
+            assert!(
+                is_public_ip(IpAddr::V6(ip)),
+                "expected IPv6 {allowed} to be allowed"
+            );
+        }
+    }
+
+    #[test]
+    fn content_type_guard_allows_html_and_rejects_binary_media() {
+        assert!(validate_inspect_content_type(&HeaderMap::new()).is_ok());
+
+        for allowed in [
+            "text/html",
+            "text/html; charset=utf-8",
+            "application/xhtml+xml; charset=UTF-8",
+            "application/xml",
+            "text/xml",
+            "text/plain; charset=utf-8",
+        ] {
+            let mut h = HeaderMap::new();
+            h.insert(reqwest::header::CONTENT_TYPE, allowed.parse().unwrap());
+            assert!(
+                validate_inspect_content_type(&h).is_ok(),
+                "expected Content-Type '{allowed}' to be allowed"
+            );
+        }
+
+        for rejected in [
+            "image/png",
+            "image/webp",
+            "video/mp4",
+            "audio/mpeg",
+            "application/octet-stream",
+            "application/pdf",
+            "application/zip",
+        ] {
+            let mut h = HeaderMap::new();
+            h.insert(reqwest::header::CONTENT_TYPE, rejected.parse().unwrap());
+            assert!(
+                validate_inspect_content_type(&h).is_err(),
+                "expected Content-Type '{rejected}' to be rejected"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn streaming_body_reader_enforces_hard_byte_cap() {
+        use axum::{routing::get, Router};
+
+        let payload = "A".repeat(256 * 1024);
+        let app = Router::new().route(
+            "/big",
+            get(move || {
+                let body = payload.clone();
+                async move { body }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let resp = reqwest::Client::new()
+            .get(format!("http://{addr}/big"))
+            .send()
+            .await
+            .unwrap();
+        let bytes = read_response_body_capped(resp, 16 * 1024).await.unwrap();
+        assert_eq!(bytes.len(), 16 * 1024);
+
+        server.abort();
+    }
+
+    #[test]
+    fn inspect_cache_respects_ttl_and_max_entries() {
+        let sample = analyze_site_html(
+            "https://a.example",
+            "/",
+            200,
+            &HeaderMap::new(),
+            "<html></html>",
+        );
+        let cache = InspectSiteCache::new(Duration::from_secs(60), 2);
+        cache.insert("https://a.example/".into(), sample.clone());
+        cache.insert("https://b.example/".into(), sample.clone());
+        assert!(cache.get("https://a.example/").is_some());
+        assert!(cache.get("https://b.example/").is_some());
+
+        cache.insert("https://c.example/".into(), sample.clone());
+        let present = [
+            "https://a.example/",
+            "https://b.example/",
+            "https://c.example/",
+        ]
+        .iter()
+        .filter(|k| cache.get(k).is_some())
+        .count();
+        assert_eq!(present, 2);
+
+        let expired = InspectSiteCache::new(Duration::ZERO, 4);
+        expired.insert("https://z.example/".into(), sample);
+        assert!(expired.get("https://z.example/").is_none());
     }
 }

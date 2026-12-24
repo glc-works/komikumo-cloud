@@ -21,7 +21,8 @@ use crate::auth::{AuthVerifier, OidcConfig};
 use crate::creators::CreatorBackend;
 use crate::media::MediaStore;
 use crate::pg_store::PgCatalogStore;
-use crate::routes::{build_router, AppState, WriteRateLimiter};
+use crate::routes::{build_router, AppState, WriteRateLimiter, INSPECT_SITE_MAX_CONCURRENT};
+use crate::site_inspect::InspectSiteCache;
 use crate::store::CatalogBackend;
 
 #[tokio::main]
@@ -94,16 +95,46 @@ async fn main() {
         media,
         auth: AuthVerifier::new(oidc_cfg),
         rate_limiter: WriteRateLimiter::default(),
+        inspect_semaphore: Arc::new(tokio::sync::Semaphore::new(INSPECT_SITE_MAX_CONCURRENT)),
+        inspect_cache: InspectSiteCache::default(),
         enable_auto_enrich,
         admin: Arc::new(admin),
     };
     let app = build_router(state);
 
-    tracing::info!("msync-cloud-api listening on http://{addr}");
+    tracing::info!("komikumo-api listening on http://{addr}");
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .expect("bind TCP listener");
-    axum::serve(listener, app).await.expect("serve axum");
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await
+        .expect("serve axum");
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sig) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            sig.recv().await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => tracing::info!("komikumo-api received SIGINT, shutting down gracefully"),
+        _ = terminate => tracing::info!("komikumo-api received SIGTERM, shutting down gracefully"),
+    }
 }
 
 /// Slowly mirrors existing external/broken covers to local MediaStore
