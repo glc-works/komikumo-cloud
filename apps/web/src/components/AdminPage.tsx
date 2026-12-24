@@ -9,6 +9,7 @@ import {
 import type { Lang } from "../lib/i18n";
 import { fetchDownloadSummary, type DownloadChannel, type DownloadSummary } from "../lib/releases";
 import { routeToPath } from "../lib/routing";
+import { CatalogProposalsSection } from "./CatalogProposalsSection";
 
 const PAGE_SIZE = 25;
 const TELEMETRY_RANGES = [7, 30, 90] as const;
@@ -479,6 +480,7 @@ export function AdminPage({
         )}
       </section>
 
+      <CatalogProposalsSection lang={lang} apiBase={apiBase} token={token} />
       <DownloadsSection lang={lang} />
       <TelemetrySection lang={lang} apiBase={apiBase} token={token} />
     </main>

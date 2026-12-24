@@ -36,6 +36,33 @@ export interface AdminTelemetry {
   sites: AdminTelemetrySite[];
 }
 
+/** What an unreviewed submission would add. For a new title, `titles[0]` is its name. */
+export interface CatalogProposalChanges {
+  titles: string[];
+  author?: string;
+  synopsis?: string;
+  status?: string;
+  releaseYear?: number;
+  coverUrl?: string;
+  tags: string[];
+  externalIds?: Record<string, string | number | null>;
+  chapters: Array<{ chapterNumber: number; chapterTitle?: string }>;
+}
+
+export interface CatalogProposal {
+  id: string;
+  workId?: string;
+  workTitle?: string;
+  submitCount: number;
+  createdAtMs: number;
+  changes: CatalogProposalChanges;
+}
+
+export interface CatalogProposals {
+  total: number;
+  proposals: CatalogProposal[];
+}
+
 export type AdminResult<T> =
   | { kind: "ok"; data: T }
   | { kind: "signed-out" }
@@ -43,7 +70,7 @@ export type AdminResult<T> =
 
 export async function fetchAdmin<T>(
   apiBase: string,
-  path: "overview" | "telemetry",
+  path: "overview" | "telemetry" | "proposals",
   params: Record<string, string>,
   token: string,
   signal?: AbortSignal,
@@ -60,4 +87,20 @@ export async function fetchAdmin<T>(
   }
   if (!res.ok) throw new Error(`Admin API HTTP ${res.status}`);
   return { kind: "ok", data: (await res.json()) as T };
+}
+
+export async function decideProposal(
+  apiBase: string,
+  id: string,
+  decision: "approve" | "reject",
+  token: string,
+): Promise<"done" | "conflict"> {
+  const res = await fetch(`${apiBase}/v1/admin/proposals/${encodeURIComponent(id)}/${decision}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  // 404 means it was already decided, for example in another tab.
+  if (res.ok || res.status === 404) return "done";
+  if (res.status === 409) return "conflict";
+  throw new Error(`Admin API HTTP ${res.status}`);
 }

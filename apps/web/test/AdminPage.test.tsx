@@ -58,6 +58,7 @@ function mockApi(overrides: { overview?: Response; telemetry?: Response; msync?:
     const url = String(input);
     if (url.includes("/v1/admin/overview")) return overrides.overview ?? json(OVERVIEW);
     if (url.includes("/v1/admin/telemetry")) return overrides.telemetry ?? json(TELEMETRY);
+    if (url.includes("/v1/admin/proposals")) return json({ total: 0, proposals: [] });
     if (url.includes("/komikumo-android/")) return json(RELEASES);
     return overrides.msync ?? json([]);
   });

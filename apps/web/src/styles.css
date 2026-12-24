@@ -5428,3 +5428,34 @@ select.filter-select:focus {
 .admin-site + .admin-site {
   margin-top: 18px;
 }
+
+.admin-proposal {
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+}
+
+.admin-proposal h3,
+.admin-proposal p {
+  margin: 0 0 6px;
+}
+
+.admin-proposal dl {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 12px;
+}
+
+.admin-proposal dt {
+  color: var(--ink-muted);
+  font-size: 0.78rem;
+}
+
+.admin-proposal dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.admin-proposal-actions {
+  display: flex;
+  gap: 8px;
+}
