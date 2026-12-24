@@ -4,7 +4,7 @@ Privacy-first, cookie-free analytics for **MSync** and GLC web properties using 
 
 - **Zero fork / zero rebase**: Upgrade Umami by updating the Docker image tag.
 - **1-click GLC ID / Server Hub SSO**: Dashboard & `/login` automatically authenticate via `https://account.glcode.id` (PKCE S256 + `/oauth/userinfo` + email/domain allowlist), while direct password login (`POST /api/auth/login`) is blocked (`403`).
-- **Public zero-PII collection**: Only `GET /script.js`, `POST /api/send`, and `GET /api/heartbeat` pass through publicly so landing pages and opt-in Android/Desktop clients can report anonymous aggregate counts without login.
+- **Public zero-PII collection**: Only `GET /script.js`, `POST /api/send`, and `GET /api/heartbeat` pass through publicly so landing pages and Android/Desktop clients with usage statistics turned on can report anonymous aggregate counts without login.
 
 ## 1. Register OIDC Client in GLC Account (`Hf-mail` panel)
 
@@ -45,4 +45,4 @@ Set these secrets on the **Komikumo API** stack (`deploy/compose.yaml`):
 
 1. Create a website in Umami (e.g. `mihon-sync-app` and `mihon-sync-web`) and copy the **Website ID** UUID.
 2. **Android (`mihon-sync`)**: Pass `-Pumami.endpoint=https://analytics.glcode.id -Pumami.website.id=<UUID>` (or env `UMAMI_ENDPOINT` / `UMAMI_WEBSITE_ID`) at build time. Events strictly respect the user's Analytics toggle, are disabled in Private Vault, and never include user identity, manga titles, or extensions.
-3. **Landing pages**: Add `<script defer src="https://analytics.glcode.id/script.js" data-website-id="<UUID>"></script>`.
+3. **Landing pages (`apps/web`)**: Set the production build variable `VITE_UMAMI_WEBSITE_ID` to the web UUID in the Cloudflare Pages project (`msync`), whose Git integration deploys the site, then redeploy. The site then counts page views under fixed names (`/work`, `/l`, never which title or list) and release downloads, without loading Umami's script; without the variable it sends nothing. If the `cloudflare-pages.yml` workflow deploys instead (it needs `CLOUDFLARE_API_TOKEN`), also set the repository variable `UMAMI_WEBSITE_ID`.

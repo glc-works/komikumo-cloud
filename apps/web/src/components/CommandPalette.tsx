@@ -210,10 +210,17 @@ export function CommandPalette({
                 </CommandItem>
                 <CommandItem
                   value="page:faq"
-                  keywords={["bantuan", "legal", "dmca", "privasi", "vault"]}
+                  keywords={["bantuan", "legal", "dmca", "vault"]}
                   className={(s) => (s.highlighted ? "cmd-item active" : "cmd-item")}
                 >
                   <span>{isId ? "FAQ & Kebijakan Hak Cipta" : "FAQ & Copyright Policy"}</span>
+                </CommandItem>
+                <CommandItem
+                  value="page:privacy"
+                  keywords={["privasi", "privacy", "data", "tracking", "analytics"]}
+                  className={(s) => (s.highlighted ? "cmd-item active" : "cmd-item")}
+                >
+                  <span>{isId ? "Kebijakan Privasi" : "Privacy Policy"}</span>
                 </CommandItem>
                 <CommandItem
                   value="page:changelogs"

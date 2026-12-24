@@ -118,7 +118,7 @@ export const FALLBACK_STABLE_FEED: ReleaseFeed = {
       published_at: "2026-12-12T00:00:00Z",
       body: [
         "- In-reader Chapter Comments & Social v2 integration",
-        "- Zero-PII opt-in Umami analytics & IzzyOnDroid reproducible FOSS build prep",
+        "- Zero-PII Umami analytics with an off switch & IzzyOnDroid reproducible FOSS build prep",
       ].join("\n"),
     },
   ],
