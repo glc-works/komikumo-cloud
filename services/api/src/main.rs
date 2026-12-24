@@ -6,6 +6,7 @@ mod media;
 mod models;
 mod normalize;
 mod pg_store;
+mod proposals;
 mod routes;
 mod seeder;
 mod site_inspect;
