@@ -84,7 +84,7 @@ export const FALLBACK_STABLE_FEED: ReleaseFeed = {
   html_url: `https://github.com/${MIHON_SYNC_REPO}/releases/tag/${FALLBACK_TAG}`,
   body: [
     "- Cross-device installed Portable Plugin sync with SHA-256 verified auto-install & NSFW vault isolation (full parity with Komikumo Web PWA)",
-    "- Verified Android App Links (msync.glcode.id/oauth/callback) & folder-scoped drive.app OAuth",
+    "- Verified Android App Links (komikumo.com/oauth/callback) & folder-scoped drive.app OAuth",
     "- In-reader Chapter Comments, Social v2 & zero-PII telemetry toggle",
     "- 1-tap Free GLC ID signup (500 MB Drive/Mail) & FOSS Clean / No-GMS builds",
   ].join("\n"),
@@ -108,7 +108,7 @@ export const FALLBACK_STABLE_FEED: ReleaseFeed = {
       tag_name: "v0.21.3-sync.53",
       published_at: "2026-12-13T00:00:00Z",
       body: [
-        "- Verified Android App Links (`msync.glcode.id/oauth/callback`) backed by Digital Asset Links",
+        "- Verified Android App Links (`komikumo.com/oauth/callback`) backed by Digital Asset Links",
         "- Folder-scoped `drive.app` OAuth for safe third-party forks & 3-layer fork guardrail",
         "- Full side-by-side install (`id.glcode.mihonsync`) with Standard, Clean, and No-GMS APKs",
       ].join("\n"),
@@ -118,7 +118,7 @@ export const FALLBACK_STABLE_FEED: ReleaseFeed = {
       published_at: "2026-12-12T00:00:00Z",
       body: [
         "- In-reader Chapter Comments & Social v2 integration",
-        "- Zero-PII opt-in Umami analytics & IzzyOnDroid reproducible FOSS build prep",
+        "- Zero-PII Umami analytics with an off switch & IzzyOnDroid reproducible FOSS build prep",
       ].join("\n"),
     },
   ],

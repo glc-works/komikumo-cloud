@@ -16,6 +16,7 @@ export interface SiteInspectionResult {
   httpStatus: number;
   signals: string[];
   source: "server" | "fallback";
+  fallbackReason?: "rate_limited" | "timeout" | "upstream_error" | "network_error";
 }
 
 export interface AiPluginValidationOk {
@@ -38,25 +39,47 @@ export interface AiPluginValidationErr {
 export type AiPluginValidationResult = AiPluginValidationOk | AiPluginValidationErr;
 
 const VALID_TEMPLATES = new Set<string>(PLUGIN_TEMPLATES.map((t) => t.key));
+const INSPECT_TIMEOUT_MS = 12_000;
 
-export function normalizeUserSiteUrl(raw: string): {
+export function normalizeUserSiteUrl(
+  raw: string,
+  lang: Lang = "en",
+): {
   baseUrl: string;
   fullUrl: string;
   path: string;
   host: string;
 } {
+  const isId = lang === "id";
   const trimmed = String(raw || "").trim();
   if (!trimmed) {
-    throw new Error("Masukkan URL situs terlebih dahulu.");
+    throw new Error(
+      isId ? "Masukkan URL situs terlebih dahulu." : "Please enter a website URL first.",
+    );
   }
   const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-  const parsed = new URL(withScheme);
+  let parsed: URL;
+  try {
+    parsed = new URL(withScheme);
+  } catch {
+    throw new Error(
+      isId
+        ? "URL situs tidak valid (mis. komikcontoh.id)."
+        : "Invalid website URL (e.g. example-comics.org).",
+    );
+  }
   if (parsed.protocol !== "https:") {
-    throw new Error("URL situs harus menggunakan https://");
+    throw new Error(
+      isId ? "URL situs harus menggunakan https://" : "Website URL must use https://",
+    );
   }
   const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
-  if (!host.includes(".")) {
-    throw new Error("Masukkan domain situs yang valid (mis. komikcontoh.id)");
+  if (!host.includes(".") || isBlockedPrivateHost(host)) {
+    throw new Error(
+      isId
+        ? "Masukkan domain publik yang valid (mis. komikcontoh.id)"
+        : "Enter a valid public domain (e.g. example-comics.org)",
+    );
   }
   return {
     baseUrl: `https://${host}`,
@@ -64,6 +87,34 @@ export function normalizeUserSiteUrl(raw: string): {
     path: parsed.pathname || "/",
     host,
   };
+}
+
+function isBlockedPrivateHost(host: string): boolean {
+  const clean = host
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.$/, "");
+  if (!clean) return true;
+  if (
+    clean === "localhost" ||
+    clean.endsWith(".localhost") ||
+    clean.endsWith(".local") ||
+    clean.endsWith(".internal") ||
+    clean.endsWith(".arpa")
+  ) {
+    return true;
+  }
+  // Reject bare IPv4/IPv6 literals in allowedHosts/URLs
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(clean) || clean.includes(":")) {
+    return true;
+  }
+  if (
+    !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(clean)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function prettifyHost(host: string): string {
@@ -93,16 +144,20 @@ function inferLangFromHost(host: string): string {
   return "en";
 }
 
-export function buildLocalFallbackInspection(rawUrl: string): SiteInspectionResult {
-  const { baseUrl, path, host } = normalizeUserSiteUrl(rawUrl);
+export function buildLocalFallbackInspection(
+  rawUrl: string,
+  lang: Lang = "en",
+  fallbackReason?: SiteInspectionResult["fallbackReason"],
+): SiteInspectionResult {
+  const { baseUrl, path, host } = normalizeUserSiteUrl(rawUrl, lang);
   const dir = inferPathDirectory(path);
-  const lang = inferLangFromHost(host);
+  const inferredLang = inferLangFromHost(host);
   return {
     baseUrl,
     detectedTemplate: dir ? "mangathemesia" : "custom",
     confidence: "low",
     siteName: prettifyHost(host),
-    lang,
+    lang: inferredLang,
     mangaUrlDirectory: dir || "/manga",
     mangaSubString: (dir || "/manga").replace(/^\/+/, ""),
     extraHosts: [],
@@ -110,31 +165,38 @@ export function buildLocalFallbackInspection(rawUrl: string): SiteInspectionResu
     httpStatus: 0,
     signals: dir ? [`path:${dir}`] : [],
     source: "fallback",
+    fallbackReason,
   };
 }
 
 export async function inspectSiteForPlugin(
   apiBase: string,
   rawUrl: string,
+  lang: Lang = "en",
 ): Promise<SiteInspectionResult> {
-  const { fullUrl } = normalizeUserSiteUrl(rawUrl);
+  const { fullUrl } = normalizeUserSiteUrl(rawUrl, lang);
   const cleanApiBase = apiBase.replace(/\/+$/, "");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), INSPECT_TIMEOUT_MS);
 
   try {
     const res = await fetch(`${cleanApiBase}/v1/plugins/inspect-site`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ url: fullUrl }),
+      signal: controller.signal,
     });
     const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
     if (!res.ok) {
       if (res.status === 400 && data && typeof data.error === "string") {
         throw new Error(data.error);
       }
-      return buildLocalFallbackInspection(fullUrl);
+      const reason: SiteInspectionResult["fallbackReason"] =
+        res.status === 429 ? "rate_limited" : "upstream_error";
+      return buildLocalFallbackInspection(fullUrl, lang, reason);
     }
     if (!data || typeof data.baseUrl !== "string") {
-      return buildLocalFallbackInspection(fullUrl);
+      return buildLocalFallbackInspection(fullUrl, lang, "upstream_error");
     }
     const rawTemplate = String(data.detectedTemplate || "custom");
     const detectedTemplate: PluginTemplateKey = VALID_TEMPLATES.has(rawTemplate)
@@ -151,7 +213,7 @@ export async function inspectSiteForPlugin(
       siteName:
         typeof data.siteName === "string" && data.siteName.trim()
           ? data.siteName.trim()
-          : buildLocalFallbackInspection(fullUrl).siteName,
+          : buildLocalFallbackInspection(fullUrl, lang).siteName,
       lang:
         typeof data.lang === "string" && data.lang.trim() ? data.lang.trim().toLowerCase() : "en",
       mangaUrlDirectory:
@@ -170,10 +232,18 @@ export async function inspectSiteForPlugin(
       source: "server",
     };
   } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      return buildLocalFallbackInspection(fullUrl, lang, "timeout");
+    }
+    if (err instanceof Error && err.name === "AbortError") {
+      return buildLocalFallbackInspection(fullUrl, lang, "timeout");
+    }
     if (err instanceof Error && /https:\/\/|private|local|invalid|required/i.test(err.message)) {
       throw err;
     }
-    return buildLocalFallbackInspection(fullUrl);
+    return buildLocalFallbackInspection(fullUrl, lang, "network_error");
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -403,6 +473,13 @@ export function parseAndValidateAiPluginJson(
       );
     }
     baseHost = u.hostname.toLowerCase().replace(/\.$/, "");
+    if (isBlockedPrivateHost(baseHost)) {
+      return makeErr(
+        isId
+          ? 'Field "baseUrl" harus memakai domain publik yang valid (bukan localhost atau IP privat).'
+          : '"baseUrl" must use a valid public domain (not localhost or an IP literal).',
+      );
+    }
   } catch {
     return makeErr(
       isId
@@ -415,36 +492,78 @@ export function parseAndValidateAiPluginJson(
   if (Array.isArray(manifest.allowedHosts)) {
     for (const h of manifest.allowedHosts) {
       if (typeof h === "string" && h.trim()) {
-        hostsSet.add(
-          h
-            .trim()
-            .toLowerCase()
-            .replace(/^https?:\/\//, "")
-            .replace(/\/.*$/, "")
-            .replace(/\.$/, ""),
-        );
+        const cleaned = h
+          .trim()
+          .toLowerCase()
+          .replace(/^https?:\/\//, "")
+          .replace(/\/.*$/, "")
+          .replace(/\.$/, "");
+        if (isBlockedPrivateHost(cleaned)) {
+          return makeErr(
+            isId
+              ? `Host tidak valid di manifest.allowedHosts: "${h.trim()}". Gunakan domain publik saja.`
+              : `Invalid host in manifest.allowedHosts: "${h.trim()}". Use public domains only.`,
+          );
+        }
+        hostsSet.add(cleaned);
       }
     }
   }
   const allowedHosts = [...hostsSet];
 
+  const isNonEmptyString = (val: unknown): val is string =>
+    typeof val === "string" && val.trim().length > 0;
+  const isValidTemplateUrl = (val: unknown): boolean =>
+    isNonEmptyString(val) &&
+    (val.trim().startsWith("https://") || val.trim().startsWith("{baseUrl}"));
+
   if (kind === "declarative_html") {
     const search = obj.search as Record<string, unknown> | undefined;
     const chapters = obj.chapters as Record<string, unknown> | undefined;
     const pages = obj.pages as Record<string, unknown> | undefined;
-    if (!search?.item || !chapters?.item || !pages?.image) {
+    if (
+      !isNonEmptyString(search?.item) ||
+      !isNonEmptyString(search?.title) ||
+      !isNonEmptyString(search?.url) ||
+      !isNonEmptyString(chapters?.item) ||
+      !isNonEmptyString(chapters?.name) ||
+      !isNonEmptyString(chapters?.url) ||
+      !isNonEmptyString(pages?.image)
+    ) {
       return makeErr(
         isId
-          ? 'Plugin HTML wajib memiliki selector "search.item", "chapters.item", dan "pages.image".'
-          : 'HTML plugin requires "search.item", "chapters.item", and "pages.image" selectors.',
+          ? 'Plugin HTML wajib memiliki selector non-kosong untuk "search.{item,title,url}", "chapters.{item,name,url}", dan "pages.image".'
+          : 'HTML plugin requires non-empty selectors for "search.{item,title,url}", "chapters.{item,name,url}", and "pages.image".',
+      );
+    }
+    if (
+      (obj.popularUrlTemplate !== undefined && !isValidTemplateUrl(obj.popularUrlTemplate)) ||
+      (obj.searchUrlTemplate !== undefined && !isValidTemplateUrl(obj.searchUrlTemplate))
+    ) {
+      return makeErr(
+        isId
+          ? 'Template URL ("popularUrlTemplate"/"searchUrlTemplate") wajib dimulai dengan https:// atau {baseUrl}.'
+          : 'URL templates ("popularUrlTemplate"/"searchUrlTemplate") must start with https:// or {baseUrl}.',
       );
     }
   } else {
-    if (typeof obj.popularUrlTemplate !== "string" && typeof obj.searchUrlTemplate !== "string") {
+    const hasPopular = isNonEmptyString(obj.popularUrlTemplate);
+    const hasSearch = isNonEmptyString(obj.searchUrlTemplate);
+    if (!hasPopular && !hasSearch) {
       return makeErr(
         isId
           ? 'Plugin JSON API wajib memiliki "popularUrlTemplate" atau "searchUrlTemplate".'
           : 'JSON API plugin requires "popularUrlTemplate" or "searchUrlTemplate".',
+      );
+    }
+    if (
+      (hasPopular && !isValidTemplateUrl(obj.popularUrlTemplate)) ||
+      (hasSearch && !isValidTemplateUrl(obj.searchUrlTemplate))
+    ) {
+      return makeErr(
+        isId
+          ? "Template URL JSON API wajib dimulai dengan https:// atau {baseUrl}."
+          : "JSON API URL templates must start with https:// or {baseUrl}.",
       );
     }
   }

@@ -45,9 +45,9 @@ export const FAQ_ITEMS: FaqItem[] = [
   {
     id: "apk-variants",
     qId: "Apa bedanya varian APK standard, clean, dan nogms?",
-    aId: "standard cocok untuk mayoritas pengguna Android dengan Crashlytics opsional (bisa dimatikan). clean bebas Firebase & telemetri. nogms bebas Google Play Services dan Firebase, cocok untuk GrapheneOS, LineageOS tanpa GApps, atau perangkat Huawei.",
+    aId: "standard cocok untuk mayoritas pengguna Android dengan laporan crash dan statistik penggunaan yang bisa dimatikan. clean bebas Firebase & telemetri. nogms bebas Google Play Services dan Firebase, cocok untuk GrapheneOS, LineageOS tanpa GApps, atau perangkat Huawei.",
     qEn: "What is the difference between standard, clean, and nogms APKs?",
-    aEn: "standard targets most Android devices with optional toggleable Crashlytics. clean removes Firebase & telemetry completely. nogms removes both Google Play Services and Firebase for GrapheneOS, de-Googled LineageOS, and Huawei devices.",
+    aEn: "standard targets most Android devices with crash reports and usage stats that you can turn off. clean removes Firebase & telemetry completely. nogms removes both Google Play Services and Firebase for GrapheneOS, de-Googled LineageOS, and Huawei devices.",
   },
   {
     id: "zero-server-sync",

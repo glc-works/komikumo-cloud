@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PRERENDERED_PAGES, renderStaticPages, sitemapUrls } from "../src/lib/prerender.ts";
 import { FAQ_ITEMS } from "../src/lib/faqData.ts";
+import { PRIVACY_SECTIONS } from "../src/lib/privacyPolicy.ts";
 import { parseRoute } from "../src/lib/routing.ts";
 
 const WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -39,6 +40,13 @@ test("pages carry readable text and crawlable links without JavaScript", () => {
     assert.equal(count(html, "<h1>"), 1);
     for (const { page } of PRERENDERED_PAGES) assert.ok(html.includes(`<a href="/${page}">`));
   }
+});
+
+test("the privacy page says what is sent and how to turn it off without JavaScript", () => {
+  const privacy = pages.get("privacy.html");
+  for (const { title } of PRIVACY_SECTIONS) assert.ok(privacy.includes(`<h2>${title.id}</h2>`));
+  assert.match(privacy, /Kami tidak peduli apa yang Anda baca\. Itu kebebasan Anda\./);
+  assert.match(privacy, /Pengaturan → Keamanan dan privasi/);
 });
 
 test("sitemap.xml lists exactly the prerendered pages", () => {

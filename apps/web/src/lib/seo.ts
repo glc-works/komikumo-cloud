@@ -288,6 +288,20 @@ export function buildRouteSeo({
         ogImageAlt: defaultOgAlt,
         jsonLd: null,
       };
+    case "privacy":
+      return {
+        title: isId ? "Kebijakan Privasi — Komikumo" : "Privacy Policy — Komikumo",
+        description: isId
+          ? "Data apa yang dikirim situs komikumo.com serta aplikasi Android Komikumo stable dan nightly, untuk apa, dan cara mematikannya."
+          : "What the komikumo.com site and the stable and nightly Komikumo Android apps send, why, and how to turn it off.",
+        canonicalUrl,
+        robots: indexRobots,
+        ogType: "website",
+        ogLocale,
+        ogImage: defaultOgImage,
+        ogImageAlt: defaultOgAlt,
+        jsonLd: null,
+      };
     case "library":
       return {
         title: isId ? "Pustakaku — Komikumo" : "My Library — Komikumo",

@@ -1,5 +1,7 @@
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
+use sqlx::postgres::PgPoolOptions;
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
@@ -43,7 +45,8 @@ const MIGRATION_0006: &str = include_str!("../migrations/0006_work_aliases_track
 const MIGRATION_0007: &str = include_str!("../migrations/0007_user_reading_list.sql");
 const MIGRATION_0008: &str = include_str!("../migrations/0008_catalog_seeder_signals.sql");
 const MIGRATION_0009: &str = include_str!("../migrations/0009_user_lists.sql");
-const MIGRATION_0010: &str = include_str!("../migrations/0010_catalog_proposals.sql");
+const MIGRATION_0010: &str = include_str!("../migrations/0010_catalog_and_library_indexes.sql");
+const MIGRATION_0011: &str = include_str!("../migrations/0011_catalog_proposals.sql");
 
 #[derive(Clone)]
 pub struct PgCatalogStore {
@@ -52,7 +55,12 @@ pub struct PgCatalogStore {
 
 impl PgCatalogStore {
     pub async fn connect(database_url: &str) -> Result<Self, sqlx::Error> {
-        let pool = PgPool::connect(database_url).await?;
+        let pool = PgPoolOptions::new()
+            .max_connections(20)
+            .acquire_timeout(Duration::from_secs(5))
+            .idle_timeout(Duration::from_secs(300))
+            .connect(database_url)
+            .await?;
         sqlx::raw_sql(MIGRATION_0001).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0002).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0003).execute(&pool).await?;
@@ -63,11 +71,17 @@ impl PgCatalogStore {
         sqlx::raw_sql(MIGRATION_0008).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0009).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0010).execute(&pool).await?;
+        sqlx::raw_sql(MIGRATION_0011).execute(&pool).await?;
         Ok(Self { pool })
     }
 
     pub fn pool(&self) -> PgPool {
         self.pool.clone()
+    }
+
+    pub async fn health_check(&self) -> Result<(), sqlx::Error> {
+        let _one: i32 = sqlx::query_scalar("SELECT 1").fetch_one(&self.pool).await?;
+        Ok(())
     }
 
     pub async fn resolve_or_create(

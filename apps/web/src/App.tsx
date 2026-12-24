@@ -41,6 +41,7 @@ import { FaqPage } from "./components/FaqPage";
 import { ChangelogsPage } from "./components/ChangelogsPage";
 import { PluginBuilderPage } from "./components/PluginBuilderPage";
 import { CreatorsPage } from "./components/CreatorsPage";
+import { PrivacyPage } from "./components/PrivacyPage";
 import { SupportPage } from "./components/SupportPage";
 import { TopRankingsSection, type GenreCount } from "./components/TopRankingsSection";
 import { UiSelect } from "./components/UiSelect";
@@ -74,6 +75,7 @@ import {
   SHOWCASE_WORKS,
 } from "./lib/showcase";
 import { I18N, SUPPORTED_LANGUAGES, getNextLang, normalizeLang, type Lang } from "./lib/i18n";
+import { countedPath, countPage } from "./lib/analytics";
 import { applyDocumentSeo, buildRouteSeo } from "./lib/seo";
 import komikumoLogoPrimary from "./assets/brand/komikumo-latin-horizontal-primary.svg";
 import komikumoLogoReverse from "./assets/brand/komikumo-latin-horizontal-reverse.svg";
@@ -212,6 +214,11 @@ export function App() {
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
     document.documentElement.setAttribute("lang", lang);
+    document.documentElement.setAttribute("dir", lang === "ar" ? "rtl" : "ltr");
+    const themeColorMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (themeColorMeta) {
+      themeColorMeta.content = theme === "light" ? "#fff8e8" : "#202124";
+    }
     try {
       localStorage.setItem("msync_hub_theme", theme);
       localStorage.setItem("msync_hub_lang", lang);
@@ -252,6 +259,10 @@ export function App() {
     });
     applyDocumentSeo(seo);
   }, [page, lang, creatorSlug, listSlug, activeList, selected]);
+
+  useEffect(() => {
+    countPage(countedPath(page, { work: Boolean(routeWorkId), list: Boolean(listSlug) }));
+  }, [page, routeWorkId, creatorSlug, listSlug]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -2167,6 +2178,8 @@ export function App() {
           <SupportPage lang={lang} onNavigateCreators={() => navigate("creators")} />
         )}
 
+        {page === "privacy" && <PrivacyPage lang={lang} />}
+
         <CommunityDetail
           selected={selected}
           onClose={() => {
@@ -2236,6 +2249,15 @@ export function App() {
               }}
             >
               {t.footerSupport}
+            </a>
+            <a
+              href="/privacy"
+              onClick={(e) => {
+                e.preventDefault();
+                navigate("privacy");
+              }}
+            >
+              {t.footerPrivacy}
             </a>
             <a href={WEB_READER_URL} target="_blank" rel="noopener noreferrer">
               {t.footerReader} ↗

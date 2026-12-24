@@ -58,6 +58,12 @@ const MAX_BATCH_CONTRIBUTE_BODY_BYTES: usize = 1_048_576;
 const READ_RATE_WINDOW: Duration = Duration::from_secs(60);
 const READ_ANON_RATE_MAX_PER_WINDOW: usize = 90;
 const READ_AUTH_RATE_MAX_PER_WINDOW: usize = 180;
+const WRITE_RATE_WINDOW: Duration = Duration::from_secs(60);
+const WRITE_RATE_MAX_PER_WINDOW: usize = 60;
+const INSPECT_SITE_RATE_WINDOW: Duration = Duration::from_secs(60);
+const INSPECT_SITE_RATE_MAX_PER_WINDOW: usize = 12;
+pub const INSPECT_SITE_MAX_CONCURRENT: usize = 8;
+const RATE_LIMITER_MAX_BUCKETS: usize = 10_000;
 const LIST_WORKS_MAX_LIMIT: usize = 60;
 const LIST_WORKS_ANON_MAX_OFFSET: usize = 1_800;
 const LIST_WORKS_AUTH_MAX_OFFSET: usize = 10_000;
@@ -111,6 +117,14 @@ fn check_read_rate(state: &AppState, headers: &HeaderMap, viewer_sub: Option<&st
     }
 }
 
+fn check_write_rate(state: &AppState, actor_sub: &str, scope: &str) -> bool {
+    state.rate_limiter.allow(
+        &format!("write:{scope}:{actor_sub}"),
+        WRITE_RATE_MAX_PER_WINDOW,
+        WRITE_RATE_WINDOW,
+    )
+}
+
 fn rate_limited_response() -> axum::response::Response {
     (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, "60")]).into_response()
 }
@@ -135,26 +149,72 @@ fn has_private_index_tag(tags: Option<&[String]>) -> bool {
     })
 }
 
-#[derive(Clone, Default)]
+struct RateBucket {
+    timestamps: VecDeque<Instant>,
+    window: Duration,
+}
+
+#[derive(Clone)]
 pub struct WriteRateLimiter {
-    buckets: Arc<Mutex<HashMap<String, VecDeque<Instant>>>>,
+    buckets: Arc<Mutex<HashMap<String, RateBucket>>>,
+    max_buckets: usize,
+}
+
+impl Default for WriteRateLimiter {
+    fn default() -> Self {
+        Self::with_max_buckets(RATE_LIMITER_MAX_BUCKETS)
+    }
 }
 
 impl WriteRateLimiter {
+    pub fn with_max_buckets(max_buckets: usize) -> Self {
+        Self {
+            buckets: Arc::new(Mutex::new(HashMap::new())),
+            max_buckets: max_buckets.max(1),
+        }
+    }
+
     pub fn allow(&self, key: &str, max_in_window: usize, window: Duration) -> bool {
-        let now = Instant::now();
+        self.allow_at(key, max_in_window, window, Instant::now())
+    }
+
+    fn allow_at(&self, key: &str, max_in_window: usize, window: Duration, now: Instant) -> bool {
         let mut guard = self.buckets.lock().expect("rate limiter lock");
-        if guard.len() > 10_000 {
-            guard.retain(|_, q| q.back().is_some_and(|t| now.duration_since(*t) < window));
+        if guard.len() >= self.max_buckets && !guard.contains_key(key) {
+            // Evict only buckets expired under their own configured window.
+            guard.retain(|_, b| {
+                b.timestamps
+                    .back()
+                    .is_some_and(|t| now.saturating_duration_since(*t) < b.window)
+            });
+            if guard.len() >= self.max_buckets {
+                let target_drop = (self.max_buckets / 10).max(1);
+                let mut by_age: Vec<(String, Option<Instant>)> = guard
+                    .iter()
+                    .map(|(k, b)| (k.clone(), b.timestamps.back().copied()))
+                    .collect();
+                by_age.sort_by_key(|(_, last)| *last);
+                for (old_key, _) in by_age.into_iter().take(target_drop) {
+                    guard.remove(&old_key);
+                }
+            }
         }
-        let q = guard.entry(key.to_string()).or_default();
-        while q.front().is_some_and(|t| now.duration_since(*t) >= window) {
-            q.pop_front();
+        let bucket = guard.entry(key.to_string()).or_insert_with(|| RateBucket {
+            timestamps: VecDeque::new(),
+            window,
+        });
+        bucket.window = window;
+        while bucket
+            .timestamps
+            .front()
+            .is_some_and(|t| now.saturating_duration_since(*t) >= window)
+        {
+            bucket.timestamps.pop_front();
         }
-        if q.len() >= max_in_window {
+        if bucket.timestamps.len() >= max_in_window {
             return false;
         }
-        q.push_back(now);
+        bucket.timestamps.push_back(now);
         true
     }
 }
@@ -166,6 +226,8 @@ pub struct AppState {
     pub media: Arc<MediaStore>,
     pub auth: AuthVerifier,
     pub rate_limiter: WriteRateLimiter,
+    pub inspect_semaphore: Arc<tokio::sync::Semaphore>,
+    pub inspect_cache: crate::site_inspect::InspectSiteCache,
     pub enable_auto_enrich: bool,
     pub admin: Arc<AdminConfig>,
 }
@@ -238,15 +300,24 @@ pub struct ListCreatorSeriesQuery {
     pub following: bool,
 }
 
-// CORS_ALLOWED_ORIGIN is a comma-separated list; unset means any origin (local dev); deploy/compose.yaml sets it.
+// CORS_ALLOWED_ORIGIN is a comma-separated list; unset or blank means any origin (local dev); deploy/compose.yaml sets it.
 fn cors_layer(origins: Option<String>) -> CorsLayer {
-    let allow = match origins {
-        Some(list) => AllowOrigin::list(list.split(',').map(|o| {
-            o.trim()
-                .parse()
-                .expect("CORS_ALLOWED_ORIGIN has an invalid origin")
-        })),
-        None => AllowOrigin::any(),
+    let parsed: Vec<header::HeaderValue> = origins
+        .map(|list| {
+            list.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|o| {
+                    o.parse()
+                        .expect("CORS_ALLOWED_ORIGIN has an invalid origin")
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let allow = if parsed.is_empty() {
+        AllowOrigin::any()
+    } else {
+        AllowOrigin::list(parsed)
     };
     CorsLayer::new()
         .allow_origin(allow)
@@ -377,11 +448,52 @@ async fn inspect_plugin_site(
     headers: HeaderMap,
     Json(req): Json<crate::site_inspect::InspectSiteRequest>,
 ) -> axum::response::Response {
-    if !check_read_rate(&state, &headers, None) {
+    if !state.rate_limiter.allow(
+        &format!("inspect:ip:{}", client_ip_key(&headers)),
+        INSPECT_SITE_RATE_MAX_PER_WINDOW,
+        INSPECT_SITE_RATE_WINDOW,
+    ) {
         return rate_limited_response();
     }
-    match crate::site_inspect::inspect_site_url(&req.url).await {
-        Ok(res) => ([(header::CACHE_CONTROL, "no-store")], Json(res)).into_response(),
+    let validated = match crate::site_inspect::validate_public_https_url(&req.url) {
+        Ok(url) => url,
+        Err(crate::site_inspect::InspectError::BadRequest(msg)) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                [(header::CACHE_CONTROL, "no-store")],
+                Json(serde_json::json!({ "error": msg })),
+            )
+                .into_response();
+        }
+        Err(crate::site_inspect::InspectError::Upstream(msg)) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                [(header::CACHE_CONTROL, "no-store")],
+                Json(serde_json::json!({ "error": msg })),
+            )
+                .into_response();
+        }
+    };
+    let cache_key = validated.as_str().to_string();
+    if let Some(cached) = state.inspect_cache.get(&cache_key) {
+        return ([(header::CACHE_CONTROL, "no-store")], Json(cached)).into_response();
+    }
+    let Ok(_permit) = state.inspect_semaphore.clone().try_acquire_owned() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            [
+                (header::CACHE_CONTROL, "no-store"),
+                (header::RETRY_AFTER, "5"),
+            ],
+            Json(serde_json::json!({ "error": "Site inspector is busy, please retry shortly" })),
+        )
+            .into_response();
+    };
+    match crate::site_inspect::inspect_site_url(validated.as_str()).await {
+        Ok(res) => {
+            state.inspect_cache.insert(cache_key, res.clone());
+            ([(header::CACHE_CONTROL, "no-store")], Json(res)).into_response()
+        }
         Err(crate::site_inspect::InspectError::BadRequest(msg)) => (
             StatusCode::BAD_REQUEST,
             [(header::CACHE_CONTROL, "no-store")],
@@ -518,6 +630,9 @@ async fn upsert_my_library(
         .authenticate(&headers)
         .await
         .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !check_write_rate(&state, &actor.sub, "library") {
+        return Ok(rate_limited_response());
+    }
     let entry = state
         .store
         .upsert_user_library(&actor.sub, &work_id, req)
@@ -540,6 +655,9 @@ async fn delete_my_library(
         .authenticate(&headers)
         .await
         .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !check_write_rate(&state, &actor.sub, "library") {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
     let deleted = state
         .store
         .delete_user_library(&actor.sub, &work_id)
@@ -671,6 +789,9 @@ async fn create_my_list(
         .authenticate(&headers)
         .await
         .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !check_write_rate(&state, &actor.sub, "lists") {
+        return Ok(rate_limited_response());
+    }
     let created = state
         .store
         .create_user_list(&actor.sub, &actor.handle, req)
@@ -699,6 +820,9 @@ async fn update_my_list(
         .authenticate(&headers)
         .await
         .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !check_write_rate(&state, &actor.sub, "lists") {
+        return Ok(rate_limited_response());
+    }
     let updated = state
         .store
         .update_user_list(&actor.sub, &list_id, req)
@@ -725,6 +849,9 @@ async fn delete_my_list(
         .authenticate(&headers)
         .await
         .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !check_write_rate(&state, &actor.sub, "lists") {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
     let deleted = state
         .store
         .delete_user_list(&actor.sub, &list_id)
@@ -751,6 +878,9 @@ async fn replace_my_list_items(
         .authenticate(&headers)
         .await
         .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !check_write_rate(&state, &actor.sub, "lists") {
+        return Ok(rate_limited_response());
+    }
     let detail = state
         .store
         .replace_user_list_items(&actor.sub, &list_id, req.items)
@@ -773,6 +903,9 @@ async fn sync_my_category_lists(
         .authenticate(&headers)
         .await
         .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !check_write_rate(&state, &actor.sub, "lists") {
+        return Ok(rate_limited_response());
+    }
     let lists = state
         .store
         .sync_category_lists(&actor.sub, &actor.handle, req.categories)
@@ -798,6 +931,9 @@ async fn toggle_follow_list(
         .authenticate(&headers)
         .await
         .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !check_write_rate(&state, &actor.sub, "lists") {
+        return Ok(rate_limited_response());
+    }
     let res = state
         .store
         .toggle_follow_list(&id_or_slug, &actor.sub)
@@ -821,6 +957,9 @@ async fn clone_user_list(
         .authenticate(&headers)
         .await
         .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !check_write_rate(&state, &actor.sub, "lists") {
+        return Ok(rate_limited_response());
+    }
     let req = body.map(|b| b.0).unwrap_or_default();
     let res = state
         .store
@@ -839,17 +978,45 @@ async fn clone_user_list(
         .into_response())
 }
 
-async fn health(State(state): State<AppState>) -> Json<serde_json::Value> {
-    let backend = match state.store.as_ref() {
-        CatalogBackend::Memory(_) => "memory",
-        CatalogBackend::Postgres(_) => "postgres",
-    };
-    Json(serde_json::json!({
-        "status": "ok",
-        "service": "msync-cloud-api",
-        "storage": backend,
-        "creatorsPublishing": true
-    }))
+async fn health(State(state): State<AppState>) -> (StatusCode, Json<serde_json::Value>) {
+    match state.store.as_ref() {
+        CatalogBackend::Memory(_) => (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "status": "ok",
+                "service": "komikumo-api",
+                "storage": "memory",
+                "creatorsPublishing": true
+            })),
+        ),
+        CatalogBackend::Postgres(pg) => {
+            let db_ok = matches!(
+                tokio::time::timeout(Duration::from_secs(3), pg.health_check()).await,
+                Ok(Ok(()))
+            );
+            if db_ok {
+                (
+                    StatusCode::OK,
+                    Json(serde_json::json!({
+                        "status": "ok",
+                        "service": "komikumo-api",
+                        "storage": "postgres",
+                        "creatorsPublishing": true
+                    })),
+                )
+            } else {
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(serde_json::json!({
+                        "status": "degraded",
+                        "service": "komikumo-api",
+                        "storage": "postgres",
+                        "creatorsPublishing": true
+                    })),
+                )
+            }
+        }
+    }
 }
 
 async fn api_robots_txt() -> impl IntoResponse {
@@ -1485,6 +1652,9 @@ async fn rate_work(
         .authenticate(&headers)
         .await
         .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !check_write_rate(&state, &actor.sub, "rating") {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
     state
         .store
         .rate_work(&work_id, &actor.sub, &actor.handle, req)
@@ -1758,6 +1928,9 @@ async fn toggle_comment_vote(
         .authenticate(&headers)
         .await
         .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !check_write_rate(&state, &actor.sub, "comment_vote") {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
     state
         .store
         .toggle_comment_vote(&work_id, &comment_id, &actor.sub)
@@ -1777,6 +1950,9 @@ async fn delete_comment(
         .authenticate(&headers)
         .await
         .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !check_write_rate(&state, &actor.sub, "comment_delete") {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
     match state
         .store
         .delete_comment(&work_id, &comment_id, &actor.sub)
@@ -1800,6 +1976,9 @@ async fn report_comment(
         .authenticate(&headers)
         .await
         .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !check_write_rate(&state, &actor.sub, "report") {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
     let reason = body
         .and_then(|Json(r)| r.reason)
         .map(|s| s.trim().chars().take(64).collect::<String>())
@@ -1875,6 +2054,9 @@ async fn create_creator_series(
         .authenticate(&headers)
         .await
         .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !check_write_rate(&state, &actor.sub, "creator_series") {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
 
     let norm_title = normalize_text(&req.title);
     if norm_title.is_empty() {
@@ -1944,6 +2126,9 @@ async fn update_creator_series(
         .authenticate(&headers)
         .await
         .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !check_write_rate(&state, &actor.sub, "creator_series") {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
     let summary = state
         .creators
         .update_series(&series_id, &actor.sub, req)
@@ -1962,6 +2147,9 @@ async fn delete_creator_series(
         .authenticate(&headers)
         .await
         .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !check_write_rate(&state, &actor.sub, "creator_series") {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
     state
         .creators
         .delete_series(&series_id, &actor.sub)
@@ -1981,6 +2169,9 @@ async fn create_creator_chapter(
         .authenticate(&headers)
         .await
         .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !check_write_rate(&state, &actor.sub, "creator_chapter") {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
     let ch = state
         .creators
         .create_chapter(&series_id, &actor.sub, req)
@@ -2021,6 +2212,9 @@ async fn delete_creator_chapter(
         .authenticate(&headers)
         .await
         .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !check_write_rate(&state, &actor.sub, "creator_chapter") {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
     state
         .creators
         .delete_chapter(&series_id, &chapter_id, &actor.sub)
@@ -2162,6 +2356,9 @@ async fn report_creator_series(
         .authenticate(&headers)
         .await
         .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !check_write_rate(&state, &actor.sub, "report") {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
     let reason = body.and_then(|Json(r)| r.reason);
     let resp = state
         .creators
@@ -2181,6 +2378,9 @@ async fn toggle_follow_creator(
         .authenticate(&headers)
         .await
         .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !check_write_rate(&state, &actor.sub, "creator_follow") {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
     let resp = state
         .creators
         .toggle_follow_series(&series_id, &actor.sub)
@@ -2210,6 +2410,8 @@ mod tests {
             media: Arc::new(MediaStore::memory()),
             auth: AuthVerifier::new(oidc),
             rate_limiter: WriteRateLimiter::default(),
+            inspect_semaphore: Arc::new(tokio::sync::Semaphore::new(INSPECT_SITE_MAX_CONCURRENT)),
+            inspect_cache: crate::site_inspect::InspectSiteCache::default(),
             enable_auto_enrich: false,
             admin: Arc::new(AdminConfig::default()),
         }
@@ -4564,6 +4766,8 @@ mod tests {
             media: Arc::new(MediaStore::memory()),
             auth: AuthVerifier::new(OidcConfig::dev_only()),
             rate_limiter: WriteRateLimiter::default(),
+            inspect_semaphore: Arc::new(tokio::sync::Semaphore::new(INSPECT_SITE_MAX_CONCURRENT)),
+            inspect_cache: crate::site_inspect::InspectSiteCache::default(),
             enable_auto_enrich: false,
             admin: Arc::new(AdminConfig::new(&dev_sub("dev:admin").await, None)),
         };
@@ -5688,6 +5892,285 @@ mod tests {
                 res.status(),
                 StatusCode::BAD_REQUEST,
                 "failed for {bad_url}"
+            );
+        }
+    }
+
+    #[test]
+    fn rate_limiter_preserves_longer_window_buckets_on_eviction_and_caps_size() {
+        let limiter = WriteRateLimiter::with_max_buckets(4);
+        let t0 = Instant::now();
+
+        // Fill a long-window bucket (300s, max 2)
+        assert!(limiter.allow_at("media:alice", 2, Duration::from_secs(300), t0));
+        assert!(limiter.allow_at("media:alice", 2, Duration::from_secs(300), t0));
+        assert!(!limiter.allow_at("media:alice", 2, Duration::from_secs(300), t0));
+
+        // Fill 3 short-window buckets (10s) to hit max_buckets = 4
+        for i in 0..3 {
+            assert!(limiter.allow_at(&format!("short:{i}"), 5, Duration::from_secs(10), t0));
+        }
+
+        // Advance 20s: short buckets expired, long bucket is still well within 300s.
+        // Calling allow_at with a 10s window must NOT evict media:alice.
+        let t1 = t0 + Duration::from_secs(20);
+        assert!(limiter.allow_at("short:fresh", 5, Duration::from_secs(10), t1));
+        assert!(
+            !limiter.allow_at("media:alice", 2, Duration::from_secs(300), t1),
+            "long-window bucket must not be evicted by a shorter-window caller"
+        );
+
+        // Saturate with active buckets beyond max_buckets and verify bounded map size
+        for i in 0..20 {
+            let _ = limiter.allow_at(&format!("flood:{i}"), 5, Duration::from_secs(300), t1);
+        }
+        let len = limiter.buckets.lock().unwrap().len();
+        assert!(
+            len <= 4,
+            "rate limiter bucket count {len} exceeded hard cap 4"
+        );
+    }
+
+    #[tokio::test]
+    async fn cors_filters_empty_entries_without_panicking() {
+        let app: Router = Router::new()
+            .route("/", get(|| async {}))
+            .layer(cors_layer(Some(
+                "https://komikumo.com, , https://www.komikumo.com, ".into(),
+            )));
+        for (origin, allowed) in [
+            ("https://komikumo.com", true),
+            ("https://www.komikumo.com", true),
+            ("https://evil.example", false),
+        ] {
+            let req = Request::get("/")
+                .header("origin", origin)
+                .body(Body::empty())
+                .unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            let got = res.headers().get("access-control-allow-origin");
+            assert_eq!(got.map(|v| v.to_str().unwrap()), allowed.then_some(origin));
+        }
+
+        // Blank string falls back cleanly to AllowOrigin::any()
+        let open_app: Router = Router::new()
+            .route("/", get(|| async {}))
+            .layer(cors_layer(Some(" , ".into())));
+        let res = open_app
+            .oneshot(
+                Request::get("/")
+                    .header("origin", "https://any.example")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(res.headers().get("access-control-allow-origin").is_some());
+    }
+
+    #[tokio::test]
+    async fn inspect_plugin_site_enforces_rate_limit_semaphore_and_cache() {
+        let state = test_state(OidcConfig::dev_only());
+        // Pre-populate cache for a known URL
+        let cached_url = "https://cached.komikumo.example/";
+        state.inspect_cache.insert(
+            cached_url.to_string(),
+            crate::site_inspect::InspectSiteResponse {
+                base_url: "https://cached.komikumo.example".into(),
+                detected_template: "mangathemesia".into(),
+                confidence: "high".into(),
+                site_name: "Cached".into(),
+                lang: "id".into(),
+                manga_url_directory: Some("/komik".into()),
+                manga_sub_string: None,
+                use_ajax_chapters: None,
+                api_url: None,
+                extra_hosts: vec![],
+                bot_challenge: false,
+                http_status: 200,
+                signals: vec!["ts_reader".into()],
+            },
+        );
+
+        // Exhaust all semaphore permits to test saturation behavior
+        let held_permits = state
+            .inspect_semaphore
+            .clone()
+            .acquire_many_owned(INSPECT_SITE_MAX_CONCURRENT as u32)
+            .await
+            .unwrap();
+        let app = build_router(state);
+
+        // Cache hit succeeds even when semaphore is saturated
+        let cache_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/plugins/inspect-site")
+                    .header("content-type", "application/json")
+                    .header("cf-connecting-ip", "203.0.113.10")
+                    .body(Body::from(
+                        serde_json::json!({ "url": cached_url }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cache_res.status(), StatusCode::OK);
+
+        // Cache miss while semaphore is saturated returns 503 Service Unavailable
+        let busy_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/plugins/inspect-site")
+                    .header("content-type", "application/json")
+                    .header("cf-connecting-ip", "203.0.113.10")
+                    .body(Body::from(
+                        serde_json::json!({ "url": "https://uncached.komikumo.example/" })
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(busy_res.status(), StatusCode::SERVICE_UNAVAILABLE);
+        drop(held_permits);
+
+        // Dedicated 12/min per-IP rate limit triggers 429 on 13th request from the same IP
+        for _ in 0..10 {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/v1/plugins/inspect-site")
+                        .header("content-type", "application/json")
+                        .header("cf-connecting-ip", "203.0.113.10")
+                        .body(Body::from(
+                            serde_json::json!({ "url": cached_url }).to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+        }
+        let limited = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/plugins/inspect-site")
+                    .header("content-type", "application/json")
+                    .header("cf-connecting-ip", "203.0.113.10")
+                    .body(Body::from(
+                        serde_json::json!({ "url": cached_url }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[tokio::test]
+    async fn authenticated_write_endpoints_enforce_rate_limits() {
+        let app = build_router(test_state(OidcConfig::dev_only()));
+        for i in 0..WRITE_RATE_MAX_PER_WINDOW {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/v1/me/lists")
+                        .header("authorization", "Bearer dev:alice")
+                        .header("content-type", "application/json")
+                        .body(Body::from(
+                            serde_json::json!({ "title": format!("List {i}") }).to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::CREATED);
+        }
+        let limited = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/me/lists")
+                    .header("authorization", "Bearer dev:alice")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"title":"One Too Many"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[tokio::test]
+    async fn health_returns_komikumo_api_service_name() {
+        let app = build_router(test_state(OidcConfig::dev_only()));
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/health")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body: serde_json::Value =
+            serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(body["status"], "ok");
+        assert_eq!(body["service"], "komikumo-api");
+        assert_eq!(body["storage"], "memory");
+    }
+
+    #[tokio::test]
+    async fn pg_api_health_and_migration_0010_indexes() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/health")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body: serde_json::Value =
+            serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(body["status"], "ok");
+        assert_eq!(body["service"], "komikumo-api");
+        assert_eq!(body["storage"], "postgres");
+
+        let CatalogBackend::Postgres(pg) = store.as_ref() else {
+            panic!("expected postgres backend");
+        };
+        let pool = pg.pool();
+        let indexes: Vec<String> =
+            sqlx::query_scalar("SELECT indexname FROM pg_indexes WHERE schemaname = 'public'")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        for expected in [
+            "idx_user_reading_list_work_id",
+            "idx_canonical_works_updated_at",
+            "idx_canonical_works_status",
+            "idx_canonical_works_release_year",
+            "idx_canonical_works_tags_gin",
+        ] {
+            assert!(
+                indexes.iter().any(|idx| idx == expected),
+                "expected index {expected} from migration 0010"
             );
         }
     }

@@ -267,12 +267,17 @@ export function PluginBuilderPage({ lang, apiBase = DEFAULT_API_BASE }: Props) {
       return {
         ok: false as const,
         empty: false as const,
-        error: err instanceof Error ? err.message : "Konfigurasi plugin tidak valid",
+        error:
+          err instanceof Error
+            ? err.message
+            : isId
+              ? "Konfigurasi plugin tidak valid"
+              : "Invalid plugin configuration",
         jsonText: "",
         pluginId: slugifyPluginId(sourceLang, name),
       };
     }
-  }, [hasConfiguredSite, builderInput, sourceLang, name]);
+  }, [hasConfiguredSite, builderInput, sourceLang, name, isId]);
 
   const cliCommand = useMemo(() => buildRepoCliCommand(builderInput), [builderInput]);
   const selectedMeta = PLUGIN_TEMPLATES.find((t) => t.key === template) || PLUGIN_TEMPLATES[0];
@@ -322,7 +327,7 @@ export function PluginBuilderPage({ lang, apiBase = DEFAULT_API_BASE }: Props) {
     setDetectError(null);
     setDetectLoading(true);
     try {
-      const result = await inspectSiteForPlugin(apiBase, raw);
+      const result = await inspectSiteForPlugin(apiBase, raw, lang);
       setDetection(result);
       setBaseUrl(result.baseUrl);
       setName(result.siteName);
@@ -351,10 +356,15 @@ export function PluginBuilderPage({ lang, apiBase = DEFAULT_API_BASE }: Props) {
   async function copyText(text: string, onDone: (v: boolean) => void) {
     try {
       await navigator.clipboard.writeText(text);
+      setDetectError(null);
       onDone(true);
       window.setTimeout(() => onDone(false), 2000);
     } catch {
-      // ignore clipboard errors
+      setDetectError(
+        isId
+          ? "Browser memblokir akses clipboard. Salin teks secara manual dari pratinjau."
+          : "Clipboard access was blocked by the browser. Copy the text manually from the preview.",
+      );
     }
   }
 
@@ -521,9 +531,21 @@ export function PluginBuilderPage({ lang, apiBase = DEFAULT_API_BASE }: Props) {
                             ? isId
                               ? `${name} memakai proteksi anti-bot`
                               : `${name} returned an anti-bot challenge`
-                            : isId
-                              ? `Layout ${name} belum dikenali otomatis`
-                              : `Couldn't auto-match ${name}'s layout`}
+                            : detection.source === "fallback"
+                              ? detection.fallbackReason === "rate_limited"
+                                ? isId
+                                  ? "Deteksi otomatis sedang dibatasi sementara (terlalu banyak permintaan)"
+                                  : "Auto-detect is temporarily rate-limited"
+                                : detection.fallbackReason === "timeout"
+                                  ? isId
+                                    ? `Waktu deteksi untuk ${name} habis`
+                                    : `Site inspection timed out for ${name}`
+                                  : isId
+                                    ? `Tidak bisa memeriksa ${name} langsung dari server`
+                                    : `Couldn't inspect ${name} from the server`
+                              : isId
+                                ? `Layout ${name} belum dikenali otomatis`
+                                : `Couldn't auto-match ${name}'s layout`}
                       </h2>
                       <p className="muted" style={{ margin: "4px 0 0" }}>
                         {autoMatchedCleanly
@@ -538,9 +560,14 @@ export function PluginBuilderPage({ lang, apiBase = DEFAULT_API_BASE }: Props) {
                                   ? `, ${detection.extraHosts.length} image CDN(s)`
                                   : ""
                               }). Download and import right into Komikumo.`
-                          : isId
-                            ? "Pakai tombol Salin Prompt AI di bawah agar ChatGPT, Claude, atau Gemini membuatkan pluginnya untukmu, lalu tempel hasilnya di sini."
-                            : "Use Copy AI Prompt below so ChatGPT, Claude, or Gemini can build the plugin for you, then paste its JSON right back here."}
+                          : detection.source === "fallback" &&
+                              detection.fallbackReason === "rate_limited"
+                            ? isId
+                              ? "Tunggu sebentar lalu coba lagi, atau langsung gunakan Prompt AI / Mode Manual di bawah."
+                              : "Wait a moment and retry, or use the AI Prompt / Manual Mode below right away."
+                            : isId
+                              ? "Pakai tombol Salin Prompt AI di bawah agar ChatGPT, Claude, atau Gemini membuatkan pluginnya untukmu, lalu tempel hasilnya di sini."
+                              : "Use Copy AI Prompt below so ChatGPT, Claude, or Gemini can build the plugin for you, then paste its JSON right back here."}
                       </p>
                     </div>
 
@@ -698,6 +725,14 @@ export function PluginBuilderPage({ lang, apiBase = DEFAULT_API_BASE }: Props) {
                                 : "Copy JSON"}
                           </span>
                         </button>
+                        <a
+                          className="btn-ghost btn-sm"
+                          href={WEB_READER_URL}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {isId ? "Buka Komikumo ↗" : "Open Komikumo ↗"}
+                        </a>
                       </div>
                     </div>
                   )}
