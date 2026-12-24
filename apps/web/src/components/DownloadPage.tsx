@@ -551,7 +551,7 @@ export function DownloadPage({
               </tr>
               <tr>
                 <td>
-                  <code>msync-exp</code>
+                  <code>komikumo-exp</code>
                 </td>
                 <td>
                   <strong>

@@ -212,6 +212,11 @@ export function App() {
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
     document.documentElement.setAttribute("lang", lang);
+    document.documentElement.setAttribute("dir", lang === "ar" ? "rtl" : "ltr");
+    const themeColorMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (themeColorMeta) {
+      themeColorMeta.content = theme === "light" ? "#fff8e8" : "#202124";
+    }
     try {
       localStorage.setItem("msync_hub_theme", theme);
       localStorage.setItem("msync_hub_lang", lang);

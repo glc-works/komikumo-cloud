@@ -75,3 +75,45 @@ test("parseAndValidateAiPluginJson strips markdown fences, normalizes hosts, and
     assert.match(invalid.fixPrompt, /Fix it and reply ONLY/i);
   }
 });
+
+test("parseAndValidateAiPluginJson rejects private hosts, missing selectors, and non-https templates", () => {
+  const privateHost = parseAndValidateAiPluginJson(
+    JSON.stringify({
+      kind: "declarative_html",
+      manifest: { name: "Bad", lang: "en", allowedHosts: ["127.0.0.1"] },
+      baseUrl: "https://example.org",
+      search: { item: ".item", title: ".t", url: "a" },
+      chapters: { item: ".ch", name: ".n", url: "a" },
+      pages: { image: "img" },
+    }),
+    "en",
+  );
+  assert.equal(privateHost.ok, false);
+
+  const missingSelectors = parseAndValidateAiPluginJson(
+    JSON.stringify({
+      kind: "declarative_html",
+      manifest: { name: "Bad", lang: "en" },
+      baseUrl: "https://example.org",
+      search: { item: ".item" },
+      chapters: { item: ".ch", name: ".n", url: "a" },
+      pages: { image: "img" },
+    }),
+    "en",
+  );
+  assert.equal(missingSelectors.ok, false);
+
+  const httpTemplate = parseAndValidateAiPluginJson(
+    JSON.stringify({
+      kind: "declarative_json",
+      manifest: { name: "Bad JSON", lang: "en" },
+      baseUrl: "https://example.org",
+      popularUrlTemplate: "http://example.org/api",
+    }),
+    "en",
+  );
+  assert.equal(httpTemplate.ok, false);
+
+  assert.throws(() => normalizeUserSiteUrl("", "en"), /enter a website URL/i);
+  assert.throws(() => normalizeUserSiteUrl("https://127.0.0.1/manga", "en"), /public domain/i);
+});

@@ -553,7 +553,7 @@ export function CommunityDetail({
                       onSaveLibrary({ status: val as ReadingStatus });
                     }}
                     options={[
-                      { value: "reading", label: labels.statusReading, dotColor: "#2dd4bf" },
+                      { value: "reading", label: labels.statusReading, dotColor: "#ffc83d" },
                       { value: "plan_to_read", label: labels.statusPlan, dotColor: "#60a5fa" },
                       { value: "completed", label: labels.statusCompleted, dotColor: "#34d399" },
                       { value: "on_hold", label: labels.statusOnHold, dotColor: "#fbbf24" },

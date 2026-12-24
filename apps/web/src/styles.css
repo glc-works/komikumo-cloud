@@ -554,7 +554,7 @@ textarea::placeholder {
 }
 
 .lang-select option {
-  background: var(--surface, #16181f);
+  background: var(--bg-elevated);
   color: var(--ink, #f4f4f6);
 }
 
@@ -1711,7 +1711,7 @@ select.filter-select:focus {
 
 .notice.success {
   background: var(--ok-bg);
-  border-color: rgba(45, 212, 191, 0.3);
+  border-color: rgba(255, 200, 61, 0.35);
   color: var(--ok-ink);
 }
 
@@ -2499,7 +2499,7 @@ select.filter-select:focus {
 
 .tracker-badge:hover {
   border-color: var(--accent);
-  background: rgba(124, 92, 255, 0.08);
+  background: var(--accent-soft);
 }
 
 .tracker-badge-name {
@@ -2876,10 +2876,10 @@ select.filter-select:focus {
 .docs-search-input {
   width: 100%;
   padding: 8px 10px;
-  border-radius: var(--radius-sm);
+  border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--surface-2);
-  color: var(--ink-primary);
+  color: var(--ink);
   font-size: 0.85rem;
 }
 
@@ -2895,7 +2895,7 @@ select.filter-select:focus {
   gap: 2px;
   text-align: left;
   padding: 9px 11px;
-  border-radius: var(--radius-sm);
+  border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--ink-secondary);
@@ -2908,13 +2908,13 @@ select.filter-select:focus {
 
 .docs-nav-btn:hover {
   background: var(--surface-2);
-  color: var(--ink-primary);
+  color: var(--ink);
 }
 
 .docs-nav-btn.active {
   background: var(--surface-2);
   border-color: var(--accent);
-  color: var(--ink-primary);
+  color: var(--ink);
 }
 
 .docs-nav-kicker {
@@ -2969,7 +2969,7 @@ select.filter-select:focus {
 
 .guide-tip-card {
   padding: 14px 16px;
-  border-radius: var(--radius-md);
+  border-radius: 12px;
   background: var(--surface-2);
   border: 1px solid var(--border);
   display: flex;
@@ -2986,7 +2986,7 @@ select.filter-select:focus {
 .device-picker-box {
   margin-top: 14px;
   padding: 16px;
-  border-radius: var(--radius-md);
+  border-radius: 12px;
   background: var(--surface-2);
   border: 1px solid var(--border);
   display: flex;
@@ -2997,7 +2997,7 @@ select.filter-select:focus {
 .release-highlights-box {
   margin-top: 16px;
   padding: 14px 16px;
-  border-radius: var(--radius-md);
+  border-radius: 12px;
   background: var(--surface-2);
   border: 1px solid var(--border);
 }
@@ -3830,7 +3830,7 @@ select.filter-select:focus {
 }
 
 .card-status-dot.status-reading {
-  background: #2dd4bf;
+  background: var(--accent);
 }
 
 .card-status-dot.status-completed {
@@ -3955,7 +3955,7 @@ select.filter-select:focus {
 
 .library-status-pill.status-reading {
   color: #5eead4;
-  border-color: rgba(45, 212, 191, 0.35);
+  border-color: rgba(255, 200, 61, 0.38);
 }
 
 .library-status-pill.status-completed {
@@ -4082,7 +4082,7 @@ select.filter-select:focus {
 }
 
 .detail-status-select.status-reading {
-  border-color: rgba(45, 212, 191, 0.5);
+  border-color: rgba(255, 200, 61, 0.5);
 }
 
 .detail-status-select.status-completed {
@@ -4223,7 +4223,7 @@ select.filter-select:focus {
 }
 
 .ui-select-trigger.is-active {
-  border-color: rgba(45, 212, 191, 0.48);
+  border-color: rgba(255, 200, 61, 0.48);
   background: var(--accent-soft);
   color: var(--ink);
 }
@@ -4478,7 +4478,7 @@ select.filter-select:focus {
 }
 
 .rankings-row.active {
-  border-color: rgba(45, 212, 191, 0.45);
+  border-color: rgba(255, 200, 61, 0.45);
   background: var(--accent-soft);
 }
 
@@ -4772,7 +4772,7 @@ select.filter-select:focus {
 }
 
 .subchip.active {
-  border-color: rgba(45, 212, 191, 0.55);
+  border-color: rgba(255, 200, 61, 0.55);
   background: var(--accent-soft);
   color: var(--accent-text);
 }
@@ -4787,7 +4787,7 @@ select.filter-select:focus {
 }
 
 .hub-count-pill.is-filtered {
-  border-color: rgba(45, 212, 191, 0.45);
+  border-color: rgba(255, 200, 61, 0.45);
   background: var(--accent-soft);
   color: var(--accent-text);
 }
@@ -4846,7 +4846,7 @@ select.filter-select:focus {
 .tag-pill-more {
   cursor: pointer;
   background: var(--accent-soft);
-  border-color: rgba(45, 212, 191, 0.4);
+  border-color: rgba(255, 200, 61, 0.4);
   color: var(--accent-text);
   font-family: var(--font-mono);
   transition:
@@ -4881,7 +4881,7 @@ select.filter-select:focus {
 
 .lists-subtitle {
   margin: 0;
-  color: var(--text-muted);
+  color: var(--ink-muted);
   max-width: 640px;
   line-height: 1.5;
 }
@@ -4909,16 +4909,16 @@ select.filter-select:focus {
   padding: 8px 12px;
   border-radius: 10px;
   border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
+  background: var(--bg-elevated);
+  color: var(--ink);
 }
 
 .lists-filters select {
   padding: 8px 10px;
   border-radius: 10px;
   border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
+  background: var(--bg-elevated);
+  color: var(--ink);
 }
 
 .lists-nsfw-toggle {
@@ -4926,7 +4926,7 @@ select.filter-select:focus {
   align-items: center;
   gap: 6px;
   font-size: 0.85rem;
-  color: var(--text-muted);
+  color: var(--ink-muted);
   cursor: pointer;
 }
 
@@ -4941,7 +4941,7 @@ select.filter-select:focus {
   flex-direction: column;
   border-radius: 16px;
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--bg-elevated);
   overflow: hidden;
   transition:
     transform 0.16s ease,
@@ -4960,7 +4960,7 @@ select.filter-select:focus {
   aspect-ratio: 1 / 1;
   padding: 0;
   border: 0;
-  background: var(--surface-alt, rgba(255, 255, 255, 0.04));
+  background: var(--bg-subtle);
   cursor: pointer;
   overflow: hidden;
 }
@@ -5008,8 +5008,8 @@ select.filter-select:focus {
   justify-content: center;
   font-size: 2rem;
   font-weight: 800;
-  color: var(--text-muted);
-  background: linear-gradient(135deg, rgba(124, 92, 255, 0.2), rgba(56, 189, 248, 0.16));
+  color: var(--ink-muted);
+  background: var(--bg-surface);
 }
 
 .list-card-vis-pill,
@@ -5050,7 +5050,7 @@ select.filter-select:focus {
   text-align: left;
   font-size: 1rem;
   font-weight: 700;
-  color: var(--text);
+  color: var(--ink);
   cursor: pointer;
 }
 
@@ -5061,7 +5061,7 @@ select.filter-select:focus {
 .list-card-desc {
   margin: 0;
   font-size: 0.84rem;
-  color: var(--text-muted);
+  color: var(--ink-muted);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -5075,7 +5075,7 @@ select.filter-select:focus {
   justify-content: space-between;
   gap: 8px;
   font-size: 0.78rem;
-  color: var(--text-muted);
+  color: var(--ink-muted);
 }
 
 .list-card-quick-controls {
@@ -5093,7 +5093,7 @@ select.filter-select:focus {
   border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--bg);
-  color: var(--text);
+  color: var(--ink);
   font-size: 0.8rem;
 }
 
@@ -5114,7 +5114,7 @@ select.filter-select:focus {
   padding: 20px;
   border-radius: 18px;
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--bg-elevated);
   margin: 12px 0 20px;
 }
 
@@ -5141,25 +5141,25 @@ select.filter-select:focus {
   border-radius: 999px;
   font-size: 0.75rem;
   font-weight: 700;
-  background: rgba(124, 92, 255, 0.16);
-  color: var(--text);
+  background: var(--accent-soft);
+  color: var(--ink);
 }
 
 .pill-danger {
-  background: rgba(220, 38, 38, 0.2);
-  color: #f87171;
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .list-detail-desc {
   margin: 0 0 10px;
-  color: var(--text-muted);
+  color: var(--ink-muted);
   line-height: 1.5;
 }
 
 .list-detail-stats {
   margin: 0 0 14px;
   font-size: 0.9rem;
-  color: var(--text-muted);
+  color: var(--ink-muted);
 }
 
 .list-detail-actions {
@@ -5172,7 +5172,7 @@ select.filter-select:focus {
 .list-zero-source-note {
   margin: 0;
   font-size: 0.82rem;
-  color: var(--text-muted);
+  color: var(--ink-muted);
 }
 
 .list-action-toast {
@@ -5180,7 +5180,7 @@ select.filter-select:focus {
   padding: 8px 12px;
   border-radius: 10px;
   background: rgba(34, 197, 94, 0.14);
-  color: var(--text);
+  color: var(--ink);
   font-size: 0.86rem;
 }
 
@@ -5188,7 +5188,7 @@ select.filter-select:focus {
   padding: 18px;
   border-radius: 16px;
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--bg-elevated);
   margin-bottom: 20px;
   display: flex;
   flex-direction: column;
@@ -5219,7 +5219,7 @@ select.filter-select:focus {
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--bg);
-  color: var(--text);
+  color: var(--ink);
 }
 
 .list-checkbox-row {
@@ -5251,13 +5251,13 @@ select.filter-select:focus {
   padding: 10px 14px;
   border-radius: 14px;
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--bg-elevated);
 }
 
 .list-item-rank {
   font-variant-numeric: tabular-nums;
   font-weight: 700;
-  color: var(--text-muted);
+  color: var(--ink-muted);
   width: 24px;
   text-align: right;
   flex-shrink: 0;
@@ -5294,7 +5294,7 @@ select.filter-select:focus {
   text-align: left;
   font-size: 1rem;
   font-weight: 700;
-  color: var(--text);
+  color: var(--ink);
   cursor: pointer;
 }
 
@@ -5307,7 +5307,7 @@ select.filter-select:focus {
   flex-wrap: wrap;
   gap: 10px;
   font-size: 0.82rem;
-  color: var(--text-muted);
+  color: var(--ink-muted);
   margin-top: 2px;
 }
 
@@ -5315,7 +5315,7 @@ select.filter-select:focus {
   margin: 6px 0 0;
   font-size: 0.85rem;
   font-style: italic;
-  color: var(--text);
+  color: var(--ink);
 }
 
 .list-item-tags {
@@ -5330,7 +5330,7 @@ select.filter-select:focus {
   border-radius: 999px;
   font-size: 0.72rem;
   background: rgba(148, 163, 184, 0.14);
-  color: var(--text-muted);
+  color: var(--ink-muted);
 }
 
 .nsfw-gate-card {
@@ -5339,7 +5339,7 @@ select.filter-select:focus {
   padding: 28px;
   border-radius: 18px;
   border: 1px solid rgba(220, 38, 38, 0.45);
-  background: var(--surface);
+  background: var(--bg-elevated);
   text-align: center;
 }
 
