@@ -10,10 +10,10 @@ export function resolveWebReaderUrl(hostname?: string): string {
 export const WEB_READER_URL = resolveWebReaderUrl();
 export const OBTAINIUM_PRESET_URL = "https://komikumo.com/obtainium.json";
 export const OBTAINIUM_MSYNC_PRESET_URL = "https://komikumo.com/obtainium-msync.json";
-export const FALLBACK_TAG = "v0.21.3-sync.62";
-export const FALLBACK_NIGHTLY_TAG = "r8451";
-export const MSYNC_ANDROID_EXPERIMENTAL_TAG = "android-v0.9.15";
-export const MSYNC_DESKTOP_FALLBACK_TAG = "desktop-v0.9.15";
+export const FALLBACK_TAG = "v0.21.3-sync.65";
+export const FALLBACK_NIGHTLY_TAG = "r8462";
+export const MSYNC_ANDROID_EXPERIMENTAL_TAG = "android-v0.9.17";
+export const MSYNC_DESKTOP_FALLBACK_TAG = "desktop-v0.9.17";
 export const MSYNC_ANDROID_EXPERIMENTAL_APK_URL = `https://github.com/${MSYNC_REPO}/releases/download/${MSYNC_ANDROID_EXPERIMENTAL_TAG}/msync-${MSYNC_ANDROID_EXPERIMENTAL_TAG}-full.apk`;
 export const MSYNC_ANDROID_EXPERIMENTAL_STORE_APK_URL = `https://github.com/${MSYNC_REPO}/releases/download/${MSYNC_ANDROID_EXPERIMENTAL_TAG}/msync-${MSYNC_ANDROID_EXPERIMENTAL_TAG}-store.apk`;
 export const MSYNC_ANDROID_EXPERIMENTAL_RELEASE_URL = `https://github.com/${MSYNC_REPO}/releases/tag/${MSYNC_ANDROID_EXPERIMENTAL_TAG}`;
@@ -80,13 +80,13 @@ export const FALLBACK_STABLE_FEED: ReleaseFeed = {
   channel: "stable",
   tag_name: FALLBACK_TAG,
   name: `Komikumo ${FALLBACK_TAG}`,
-  published_at: "2026-12-17T01:07:54Z",
+  published_at: "2026-12-25T09:44:00Z",
   html_url: `https://github.com/${MIHON_SYNC_REPO}/releases/tag/${FALLBACK_TAG}`,
   body: [
-    "- Cross-device installed Portable Plugin sync with SHA-256 verified auto-install & NSFW vault isolation (full parity with Komikumo Web PWA)",
-    "- Verified Android App Links (komikumo.com/oauth/callback) & folder-scoped drive.app OAuth",
-    "- In-reader Chapter Comments, Social v2 & zero-PII telemetry toggle",
-    "- 1-tap Free GLC ID signup (500 MB Drive/Mail) & FOSS Clean / No-GMS builds",
+    "- Native GL Drive App REST API (/api/drive/app/v1/*) sync with automatic WebDAV fallback and transient retry backoff",
+    "- Dynamic 8-preset Komikumo launcher icon switcher & distinct Stable, Nightly, and Exp icons",
+    "- Cross-device installed Portable Plugin sync with SHA-256 verified auto-install & NSFW vault isolation",
+    "- Verified Android App Links (komikumo.com/oauth/callback), in-reader Chapter Comments, and FOSS Clean / No-GMS builds",
   ].join("\n"),
   assets: [
     fallbackAsset("arm64-v8a"),
@@ -98,10 +98,18 @@ export const FALLBACK_STABLE_FEED: ReleaseFeed = {
   recent_releases: [
     {
       tag_name: FALLBACK_TAG,
+      published_at: "2026-12-25T09:44:00Z",
+      body: [
+        "- Native GL Drive App REST API (/api/drive/app/v1/*) sync with automatic 404/405 WebDAV fallback and bounded retry backoff",
+        "- Distinct Komikumo Stable, Nightly, and Exp icons plus 8-preset app icon switcher",
+      ].join("\n"),
+    },
+    {
+      tag_name: "v0.21.3-sync.62",
       published_at: "2026-12-17T01:07:54Z",
       body: [
         "- Cross-device installed Portable Plugin sync (`portableInstalledPlugins`) with SHA-256 verified auto-install, repo anchoring, and LWW uninstall tombstones",
-        "- Scoped GLC Drive WebDAV prefix sync parity with Komikumo Web PWA",
+        "- Scoped GLC Drive sync parity with Komikumo Web PWA",
       ].join("\n"),
     },
     {

@@ -33,11 +33,14 @@ test("index.html, the fallback for /work and /l paths, claims no canonical URL",
   assert.match(home, /<h1>Komikumo/);
 });
 
-test("pages carry readable text and crawlable links without JavaScript", () => {
+test("pages carry readable text, unique sections, FAQ JSON-LD, and crawlable links without JavaScript", () => {
   const faq = pages.get("faq.html").replaceAll("&amp;", "&").replaceAll("&quot;", '"');
   for (const item of FAQ_ITEMS) assert.ok(faq.includes(`<h2>${item.qId}</h2>`), item.id);
-  for (const html of pages.values()) {
-    assert.equal(count(html, "<h1>"), 1);
+  assert.ok(faq.includes('id="msync-route-jsonld"'));
+  assert.ok(faq.includes('"@type":"FAQPage"'));
+  for (const [file, html] of pages.entries()) {
+    assert.equal(count(html, "<h1>"), 1, file);
+    assert.ok(count(html, "<section>") >= 2, `${file} should have at least 2 static sections`);
     for (const { page } of PRERENDERED_PAGES) assert.ok(html.includes(`<a href="/${page}">`));
   }
 });

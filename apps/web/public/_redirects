@@ -1,6 +1,6 @@
 /app https://app.komikumo.com/ 301
 /app/ https://app.komikumo.com/ 301
 /app/* https://app.komikumo.com/:splat 301
-/en / 302
-/en/ / 302
-/en/* /:splat 302
+/en / 301
+/en/ / 301
+/en/* /:splat 301
