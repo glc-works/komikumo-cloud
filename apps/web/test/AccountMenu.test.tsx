@@ -4,8 +4,8 @@ import { describe, expect, test, vi } from "vite-plus/test";
 import { AccountMenu } from "../src/components/AccountMenu";
 import { buildOidcAuthorizeUrl, decodeJwtProfile } from "../src/oidc";
 
-describe("AccountMenu & multi-session GLC ID OIDC flow", () => {
-  test("clearly labels GLC ID sign-in and exposes explicit account-picker vs active-session actions", async () => {
+describe("AccountMenu & multi-session GL ID OIDC flow", () => {
+  test("clearly labels GL ID sign-in and exposes explicit account-picker vs active-session actions", async () => {
     const user = userEvent.setup();
     const onSignIn = vi.fn();
 
@@ -22,24 +22,24 @@ describe("AccountMenu & multi-session GLC ID OIDC flow", () => {
       />,
     );
 
-    const trigger = screen.getByRole("button", { name: /Masuk GLC ID/i });
+    const trigger = screen.getByRole("button", { name: /Masuk GL ID/i });
     await user.click(trigger);
 
     expect(screen.getByText(/multi-sesi/i)).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: /Pilih \/ Masuk Akun GLC ID/i }));
+    await user.click(screen.getByRole("button", { name: /Pilih \/ Masuk Akun GL ID/i }));
     expect(onSignIn).toHaveBeenCalledWith({ prompt: "login" });
 
     await user.click(trigger);
-    await user.click(screen.getByRole("button", { name: /Lanjutkan Sesi GLC Aktif/i }));
+    await user.click(screen.getByRole("button", { name: /Lanjutkan Sesi GL ID Aktif/i }));
     expect(onSignIn).toHaveBeenCalledWith({ useActiveSession: true });
 
     await user.click(trigger);
-    await user.click(screen.getByRole("button", { name: /Buat Akun GLC ID Gratis/i }));
+    await user.click(screen.getByRole("button", { name: /Buat Akun GL ID Gratis/i }));
     expect(onSignIn).toHaveBeenCalledWith({ prompt: "create" });
   });
 
-  test("shows active signed-in GLC ID handle + email and supports switching accounts cleanly", async () => {
+  test("shows active signed-in GL ID handle + email and supports switching accounts cleanly", async () => {
     const user = userEvent.setup();
     const onSwitchAccount = vi.fn();
     const onSignOut = vi.fn();
@@ -67,7 +67,7 @@ describe("AccountMenu & multi-session GLC ID OIDC flow", () => {
     expect(screen.getByText("Dexa Reader")).toBeTruthy();
     expect(screen.getByText("dexa@glcode.id")).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: /Switch GLC ID Account/i }));
+    await user.click(screen.getByRole("button", { name: /Switch GL ID Account/i }));
     expect(onSwitchAccount).toHaveBeenCalledTimes(1);
 
     await user.click(trigger);

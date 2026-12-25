@@ -164,8 +164,8 @@ export function formatAccountLabel(profile: OidcUserProfile | null): {
       ? name
       : email
         ? email.split("@")[0]
-        : "GLC ID";
-  const displayName = name || (handle ? `@${handle.replace(/^@/, "")}` : email || "GLC ID");
+        : "GL ID";
+  const displayName = name || (handle ? `@${handle.replace(/^@/, "")}` : email || "GL ID");
   const secondary =
     email && email !== displayName
       ? email

@@ -304,12 +304,12 @@ export function AdminPage({
       <Gate title={isId ? "Masuk untuk membuka halaman admin" : "Sign in to open the admin page"}>
         <p className="library-gate-desc">
           {isId
-            ? "Halaman ini hanya untuk akun GLC ID yang terdaftar sebagai admin."
-            : "This page is only for GLC ID accounts listed as admins."}
+            ? "Halaman ini hanya untuk akun GL ID yang terdaftar sebagai admin."
+            : "This page is only for GL ID accounts listed as admins."}
         </p>
         {canSignIn && (
           <button type="button" className="btn-primary" onClick={onSignIn}>
-            {isId ? "Masuk GLC ID" : "Sign in with GLC ID"}
+            {isId ? "Masuk GL ID" : "Sign in with GL ID"}
           </button>
         )}
       </Gate>

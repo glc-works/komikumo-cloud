@@ -939,8 +939,8 @@ export function CreatorsPage({ lang, apiBase, token, creatorSlug, onSelectSlug, 
             </h1>
             <p className="muted">
               {isId
-                ? "Masuk pakai akun GLC ID gratis, unggah cover & halaman chapter gambarmu, cantumkan link Trakteer/Saweria/Ko-fi, dan otomatis bisa dibaca di Komikumo Web, Desktop, dan Android lengkap dengan rating & komentar per chapter."
-                : "Sign in with your free GLC ID, upload your cover & chapter pages, add your Trakteer/Ko-fi/Patreon tip link, and reach readers directly inside Komikumo Web, Desktop, and Android with ratings & chapter comments."}
+                ? "Masuk pakai akun GL ID gratis, unggah cover & halaman chapter gambarmu, cantumkan link Trakteer/Saweria/Ko-fi, dan otomatis bisa dibaca di Komikumo Web, Desktop, dan Android lengkap dengan rating & komentar per chapter."
+                : "Sign in with your free GL ID, upload your cover & chapter pages, add your Trakteer/Ko-fi/Patreon tip link, and reach readers directly inside Komikumo Web, Desktop, and Android with ratings & chapter comments."}
             </p>
           </div>
           <div className="tabs">
@@ -1164,16 +1164,16 @@ export function CreatorsPage({ lang, apiBase, token, creatorSlug, onSelectSlug, 
         <section className="panel" style={{ textAlign: "center", padding: "36px 20px" }}>
           <h2>
             {isId
-              ? "Masuk dengan Akun GLC ID untuk Mulai Menerbitkan"
-              : "Sign In with GLC ID to Start Publishing"}
+              ? "Masuk dengan Akun GL ID untuk Mulai Menerbitkan"
+              : "Sign In with GL ID to Start Publishing"}
           </h2>
           <p className="muted" style={{ maxWidth: "520px", margin: "8px auto 18px" }}>
             {isId
-              ? "Satu akun GLC ID gratis cukup untuk mengunggah karya orisinalmu, mengelola chapter, mendapatkan link share publik, dan memantau komentar pembaca."
-              : "One free GLC ID account lets you upload original works, manage chapters, get public share links, and engage with reader comments."}
+              ? "Satu akun GL ID gratis cukup untuk mengunggah karya orisinalmu, mengelola chapter, mendapatkan link share publik, dan memantau komentar pembaca."
+              : "One free GL ID account lets you upload original works, manage chapters, get public share links, and engage with reader comments."}
           </p>
           <button type="button" className="btn-primary btn-lg" onClick={onSignIn}>
-            {isId ? "Masuk / Buat Akun GLC ID" : "Sign In / Create GLC ID"}
+            {isId ? "Masuk / Buat Akun GL ID" : "Sign In / Create GL ID"}
           </button>
         </section>
       ) : (
