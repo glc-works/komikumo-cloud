@@ -340,6 +340,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/health", get(health))
         .route("/robots.txt", get(api_robots_txt))
         .route("/v1/stats", get(get_stats))
+        .route("/v1/sitemap", get(get_sitemap))
         .route("/v1/admin/overview", get(get_admin_overview))
         .route("/v1/admin/telemetry", get(get_admin_telemetry))
         .route("/v1/admin/proposals", get(list_admin_proposals))
@@ -1043,6 +1044,24 @@ async fn get_stats(
     Ok((
         [(header::CACHE_CONTROL, "public, max-age=30, s-maxage=120")],
         Json(stats),
+    )
+        .into_response())
+}
+
+async fn get_sitemap(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<axum::response::Response, StatusCode> {
+    if !check_read_rate(&state, &headers, None) {
+        return Ok(rate_limited_response());
+    }
+    let sitemap = state.store.sitemap_index().await.map_err(|err| {
+        tracing::error!(error = %err, "get_sitemap failed");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
+    Ok((
+        [(header::CACHE_CONTROL, "public, max-age=300, s-maxage=3600")],
+        Json(sitemap),
     )
         .into_response())
 }
@@ -6173,5 +6192,93 @@ mod tests {
                 "expected index {expected} from migration 0010"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn pg_api_sitemap_returns_public_works_lists_and_creator_series() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let CatalogBackend::Postgres(pg) = store.as_ref() else {
+            panic!("expected postgres backend");
+        };
+        let pool = pg.pool();
+        let now_ms: i64 = 1_766_650_000_000;
+
+        sqlx::query(
+            r#"
+            INSERT INTO canonical_works (work_id, canonical_title, normalized_title, created_at_ms, updated_at_ms)
+            VALUES ('wrk_sitemap_1', 'Sitemap Saga', 'sitemap saga', $1, $1)
+            "#,
+        )
+        .bind(now_ms)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            r#"
+            INSERT INTO user_lists (list_id, slug, owner_sub, owner_handle, title, visibility, is_nsfw, created_at_ms, updated_at_ms)
+            VALUES
+              ('lst_pub', 'public-picks', 'u1', 'cid', 'Public Picks', 'public', FALSE, $1, $1),
+              ('lst_priv', 'private-picks', 'u1', 'cid', 'Private Picks', 'private', FALSE, $1, $1),
+              ('lst_nsfw', 'nsfw-picks', 'u1', 'cid', 'NSFW Picks', 'public', TRUE, $1, $1)
+            "#,
+        )
+        .bind(now_ms)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            r#"
+            INSERT INTO creator_series (series_id, slug, work_id, owner_sub, author_handle, title, visibility, is_nsfw, created_at_ms, updated_at_ms)
+            VALUES
+              ('ser_pub', 'kumo-original', 'wrk_sitemap_1', 'u1', 'cid', 'Kumo Original', 'published', FALSE, $1, $1),
+              ('ser_draft', 'kumo-draft', 'wrk_sitemap_1', 'u1', 'cid', 'Kumo Draft', 'draft', FALSE, $1, $1),
+              ('ser_nsfw', 'kumo-nsfw', 'wrk_sitemap_1', 'u1', 'cid', 'Kumo NSFW', 'published', TRUE, $1, $1)
+            "#,
+        )
+        .bind(now_ms)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/sitemap")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body: serde_json::Value =
+            serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+
+        let work_ids: Vec<&str> = body["works"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v["workId"].as_str())
+            .collect();
+        assert!(work_ids.contains(&"wrk_sitemap_1"));
+
+        let list_slugs: Vec<&str> = body["lists"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v["slug"].as_str())
+            .collect();
+        assert_eq!(list_slugs, vec!["public-picks"]);
+
+        let creator_slugs: Vec<&str> = body["creatorSeries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v["slug"].as_str())
+            .collect();
+        assert_eq!(creator_slugs, vec!["kumo-original"]);
     }
 }

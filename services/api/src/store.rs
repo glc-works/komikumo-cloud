@@ -12,7 +12,8 @@ use crate::models::{
     CloneListRequest, CloneListResponse, CommentRecord, CommentSort, CommentVoteResponse,
     CreateUserListRequest, FollowListResponse, GenreCount, MyListsResponse, OfficialLinkRecord,
     PostCommentRequest, PublicListsResponse, RankedWorkEntry, RateRequest, ReportCommentResponse,
-    ReviewRecord, SourceAvailabilityRecord, SourceAvailabilitySignal, SyncCategoryListInput,
+    ReviewRecord, SitemapIndexResponse, SitemapSlugEntry, SitemapWorkEntry,
+    SourceAvailabilityRecord, SourceAvailabilitySignal, SyncCategoryListInput,
     SyncChaptersResponse, TrackerListingRecord, UpdateUserListRequest, UpdateWorkMetadataRequest,
     UpsertUserLibraryRequest, UserLibraryEntry, UserListDetailResponse, UserListItemInput,
     UserListItemRecord, UserListSummary, WireExternalIds, WorkAliasRecord, WorkChapterMetadata,
@@ -1679,6 +1680,43 @@ impl CatalogStore {
         }
     }
 
+    pub fn sitemap_index(&self) -> SitemapIndexResponse {
+        let works_guard = self.works.read().expect("catalog lock");
+        let mut works: Vec<SitemapWorkEntry> = works_guard
+            .values()
+            .map(|w| SitemapWorkEntry {
+                work_id: w.work_id.clone(),
+                updated_at_ms: 0,
+            })
+            .collect();
+        works.sort_by(|a, b| {
+            b.updated_at_ms
+                .cmp(&a.updated_at_ms)
+                .then_with(|| a.work_id.cmp(&b.work_id))
+        });
+
+        let lists_guard = self.user_lists.read().expect("user lists lock");
+        let mut lists: Vec<SitemapSlugEntry> = lists_guard
+            .values()
+            .filter(|l| l.visibility == "public" && !l.is_nsfw)
+            .map(|l| SitemapSlugEntry {
+                slug: l.slug.clone(),
+                updated_at_ms: l.updated_at_ms,
+            })
+            .collect();
+        lists.sort_by(|a, b| {
+            b.updated_at_ms
+                .cmp(&a.updated_at_ms)
+                .then_with(|| a.slug.cmp(&b.slug))
+        });
+
+        SitemapIndexResponse {
+            works,
+            lists,
+            creator_series: Vec::new(),
+        }
+    }
+
     pub fn admin_overview(
         &self,
         sort: AdminChapterSort,
@@ -3017,6 +3055,13 @@ impl CatalogBackend {
         match self {
             Self::Memory(s) => Ok(s.stats()),
             Self::Postgres(pg) => pg.stats().await,
+        }
+    }
+
+    pub async fn sitemap_index(&self) -> Result<SitemapIndexResponse, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.sitemap_index()),
+            Self::Postgres(pg) => pg.sitemap_index().await,
         }
     }
 

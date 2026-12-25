@@ -14,6 +14,10 @@ const prerenderPages = {
     for (const [file, html] of renderStaticPages(template)) {
       fs.writeFileSync(path.join(outDir, file), html);
     }
+    fs.copyFileSync(
+      path.resolve(import.meta.dirname, "worker/edge-worker.mjs"),
+      path.join(outDir, "_worker.js"),
+    );
   },
 };
 

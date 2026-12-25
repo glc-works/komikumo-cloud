@@ -211,7 +211,7 @@ export function renderHomeHtml(template: string): string {
   return replaceOnce(
     template,
     new RegExp(ROOT_MARKER),
-    `<div id="root">${staticBody("community", seo)}</div>`,
+    `<div id="root"><!--ssr-root-start-->${staticBody("community", seo)}<!--ssr-root-end--></div>`,
     "#root",
   );
 }

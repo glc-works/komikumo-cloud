@@ -13,7 +13,8 @@ use crate::models::{
     CloneListRequest, CloneListResponse, CommentRecord, CommentSort, CommentVoteResponse,
     CreateUserListRequest, FollowListResponse, GenreCount, MyListsResponse, OfficialLinkRecord,
     PostCommentRequest, PublicListsResponse, RankedWorkEntry, RateRequest, ReportCommentResponse,
-    ReviewRecord, SourceAvailabilityRecord, SourceAvailabilitySignal, SyncCategoryListInput,
+    ReviewRecord, SitemapIndexResponse, SitemapSlugEntry, SitemapWorkEntry,
+    SourceAvailabilityRecord, SourceAvailabilitySignal, SyncCategoryListInput,
     SyncChaptersResponse, TrackerListingRecord, UpdateUserListRequest, UpdateWorkMetadataRequest,
     UpsertUserLibraryRequest, UserLibraryEntry, UserListDetailResponse, UserListItemInput,
     UserListItemRecord, UserListSummary, WireExternalIds, WorkAliasRecord, WorkChapterMetadata,
@@ -2163,6 +2164,70 @@ impl PgCatalogStore {
             enriched_work_count: enriched_work_count.max(0) as usize,
             alias_count: alias_count.max(0) as usize,
             source_signal_count: source_signal_count.max(0) as usize,
+        })
+    }
+
+    pub async fn sitemap_index(&self) -> Result<SitemapIndexResponse, sqlx::Error> {
+        let work_rows = sqlx::query(
+            r#"
+            SELECT work_id, updated_at_ms
+            FROM canonical_works
+            ORDER BY updated_at_ms DESC, work_id ASC
+            LIMIT 25000
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let works = work_rows
+            .into_iter()
+            .map(|r| SitemapWorkEntry {
+                work_id: r.get("work_id"),
+                updated_at_ms: r.get("updated_at_ms"),
+            })
+            .collect();
+
+        let list_rows = sqlx::query(
+            r#"
+            SELECT slug, updated_at_ms
+            FROM user_lists
+            WHERE visibility = 'public' AND is_nsfw = FALSE
+            ORDER BY updated_at_ms DESC, slug ASC
+            LIMIT 10000
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let lists = list_rows
+            .into_iter()
+            .map(|r| SitemapSlugEntry {
+                slug: r.get("slug"),
+                updated_at_ms: r.get("updated_at_ms"),
+            })
+            .collect();
+
+        let series_rows = sqlx::query(
+            r#"
+            SELECT slug, updated_at_ms
+            FROM creator_series
+            WHERE visibility = 'published' AND is_nsfw = FALSE
+            ORDER BY updated_at_ms DESC, slug ASC
+            LIMIT 10000
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let creator_series = series_rows
+            .into_iter()
+            .map(|r| SitemapSlugEntry {
+                slug: r.get("slug"),
+                updated_at_ms: r.get("updated_at_ms"),
+            })
+            .collect();
+
+        Ok(SitemapIndexResponse {
+            works,
+            lists,
+            creator_series,
         })
     }
 

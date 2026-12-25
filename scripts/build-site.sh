@@ -12,6 +12,8 @@ for required in \
   dist-site/faq.html \
   dist-site/_headers \
   dist-site/_redirects \
+  dist-site/_routes.json \
+  dist-site/_worker.js \
   dist-site/.well-known/assetlinks.json \
   dist-site/obtainium.json \
   dist-site/oauth/callback/index.html; do

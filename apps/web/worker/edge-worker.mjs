@@ -1,0 +1,810 @@
+const SITE_ORIGIN = "https://komikumo.com";
+const DEFAULT_API_ORIGIN = "https://api.komikumo.com";
+const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/assets/og-card.png`;
+const INDEX_ROBOTS = "index, follow, max-image-preview:large, max-snippet:-1";
+const NOINDEX_ROBOTS = "noindex, nofollow";
+const API_TIMEOUT_MS = 4000;
+const SITEMAP_CACHE_SECONDS = 3600;
+const MAX_SITEMAP_URLS = 49000;
+const FALLBACK_WORKS_PAGE_SIZE = 60;
+const FALLBACK_WORKS_MAX_PAGES = 25;
+const FALLBACK_WORKS_CONCURRENCY = 5;
+
+const SECURITY_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "X-Frame-Options": "DENY",
+  "Content-Security-Policy":
+    "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://account.glcode.id",
+};
+
+const TRAILING_SLASH_STATIC_PAGES = new Set([
+  "/download/",
+  "/docs/",
+  "/faq/",
+  "/creators/",
+  "/lists/",
+  "/plugin-builder/",
+  "/changelogs/",
+  "/support/",
+  "/privacy/",
+]);
+
+const STATIC_REDIRECTS = new Map([
+  ["/index.html", "/"],
+  ["/plugins", "/plugin-builder"],
+  ["/plugins/", "/plugin-builder"],
+  ["/plugins.html", "/plugin-builder"],
+  ["/donate", "/support"],
+  ["/donate/", "/support"],
+  ["/donate.html", "/support"],
+  ["/work", "/"],
+  ["/work/", "/"],
+  ["/l", "/lists"],
+  ["/l/", "/lists"],
+]);
+
+const NAV_LINKS_HTML =
+  `<nav aria-label="Komikumo"><ul>` +
+  `<li><a href="/">Katalog Komikumo</a></li>` +
+  `<li><a href="/download">Unduh Komikumo</a></li>` +
+  `<li><a href="/docs">Panduan</a></li>` +
+  `<li><a href="/faq">FAQ</a></li>` +
+  `<li><a href="/lists">List bacaan</a></li>` +
+  `<li><a href="/creators">Komikumo Creators</a></li>` +
+  `<li><a href="/plugin-builder">Plugin Builder</a></li>` +
+  `<li><a href="/changelogs">Changelog</a></li>` +
+  `<li><a href="/support">Dukung Komikumo</a></li>` +
+  `<li><a href="/privacy">Kebijakan Privasi</a></li>` +
+  `</ul></nav>`;
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function escapeXml(value) {
+  return escapeHtml(value).replace(/'/g, "&apos;");
+}
+
+function stripMarkdownForMeta(text) {
+  return String(text ?? "")
+    .replace(/^[★☆✬✭✮✯\d.\s]+$/gm, " ")
+    .replace(/\*\*([^*\n]+)\*\*/g, "$1")
+    .replace(/^---+$/gm, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function truncateText(text, maxLen = 160) {
+  const clean = stripMarkdownForMeta(text);
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+function safeHttpsImage(url) {
+  return typeof url === "string" && /^https:\/\//i.test(url.trim()) ? url.trim() : DEFAULT_OG_IMAGE;
+}
+
+function formatIsoDate(ms) {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return null;
+  const d = new Date(ms);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+}
+
+function replaceMeta(html, attr, key, content) {
+  const pattern = new RegExp(`<meta\\s+${attr}="${key}"\\s+content="[^"]*"\\s*/?>`, "i");
+  const tag = `<meta ${attr}="${key}" content="${escapeHtml(content)}" />`;
+  if (pattern.test(html)) {
+    return html.replace(pattern, () => tag);
+  }
+  return html.replace(/<\/head>/i, () => `    ${tag}\n  </head>`);
+}
+
+function replaceRootHtml(template, innerHtml) {
+  const markerPattern = /<!--ssr-root-start-->[\s\S]*?<!--ssr-root-end-->/;
+  if (markerPattern.test(template)) {
+    return template.replace(
+      markerPattern,
+      () => `<!--ssr-root-start-->${innerHtml}<!--ssr-root-end-->`,
+    );
+  }
+  const emptyRootPattern = /<div id="root"><\/div>/;
+  if (emptyRootPattern.test(template)) {
+    return template.replace(emptyRootPattern, () => `<div id="root">${innerHtml}</div>`);
+  }
+  return template.replace(
+    /<div id="root">[\s\S]*?<\/div>(?=\s*<script\b)/,
+    () => `<div id="root">${innerHtml}</div>`,
+  );
+}
+
+function applySeoToHtml(template, seo, bodyHtml) {
+  let html = template.replace(
+    /<title>[^<]*<\/title>/i,
+    () => `<title>${escapeHtml(seo.title)}</title>`,
+  );
+  html = replaceMeta(html, "name", "description", seo.description);
+  html = replaceMeta(html, "name", "robots", seo.robots);
+  html = replaceMeta(html, "property", "og:title", seo.title);
+  html = replaceMeta(html, "property", "og:description", seo.description);
+  html = replaceMeta(html, "property", "og:type", seo.ogType || "website");
+  html = replaceMeta(html, "property", "og:image", seo.ogImage || DEFAULT_OG_IMAGE);
+  html = replaceMeta(html, "property", "og:image:alt", seo.ogImageAlt || seo.title);
+  html = replaceMeta(html, "name", "twitter:title", seo.title);
+  html = replaceMeta(html, "name", "twitter:description", seo.description);
+  html = replaceMeta(html, "name", "twitter:image", seo.ogImage || DEFAULT_OG_IMAGE);
+  html = replaceMeta(html, "name", "twitter:image:alt", seo.ogImageAlt || seo.title);
+
+  // Strip any existing canonical / og:url / route JSON-LD before injecting exact route tags.
+  html = html.replace(/\s*<link\s+rel="canonical"[^>]*\/?>/gi, "");
+  html = html.replace(/\s*<meta\s+property="og:url"[^>]*\/?>/gi, "");
+  html = html.replace(/\s*<script\s+id="msync-route-jsonld"[^>]*>[\s\S]*?<\/script>/gi, "");
+
+  let headInject = "";
+  if (seo.canonicalUrl) {
+    const canonical = escapeHtml(seo.canonicalUrl);
+    headInject += `    <link rel="canonical" href="${canonical}" />\n`;
+    headInject += `    <meta property="og:url" content="${canonical}" />\n`;
+  }
+  if (seo.jsonLd) {
+    const safeJson = JSON.stringify(seo.jsonLd).replace(/</g, "\\u003c");
+    headInject += `    <script id="msync-route-jsonld" type="application/ld+json">${safeJson}</script>\n`;
+  }
+  if (headInject) {
+    html = html.replace(/<\/head>/i, () => `${headInject}  </head>`);
+  }
+
+  if (bodyHtml !== null && bodyHtml !== undefined) {
+    html = replaceRootHtml(html, bodyHtml);
+  }
+  return html;
+}
+
+function makeHtmlResponse(
+  html,
+  { status = 200, cacheControl, noindex = false, isHead = false } = {},
+) {
+  const headers = new Headers({
+    ...SECURITY_HEADERS,
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": cacheControl || "public, max-age=0, must-revalidate",
+  });
+  if (noindex) {
+    headers.set("X-Robots-Tag", NOINDEX_ROBOTS);
+  }
+  return new Response(isHead ? null : html, { status, headers });
+}
+
+function makeRedirectResponse(locationPath, status = 301) {
+  return new Response(null, {
+    status,
+    headers: {
+      Location: locationPath,
+      "Cache-Control": "public, max-age=3600",
+    },
+  });
+}
+
+async function fetchJsonWithTimeout(url, fetchImpl, timeoutMs = API_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetchImpl(url, {
+      method: "GET",
+      headers: { Accept: "application/json", "User-Agent": "Komikumo-Edge-SEO/1.0" },
+      signal: controller.signal,
+    });
+    if (res.status === 404) {
+      return { status: 404, data: null };
+    }
+    if (!res.ok) {
+      return { status: res.status, data: null };
+    }
+    return { status: 200, data: await res.json() };
+  } catch {
+    return { status: 0, data: null };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function loadIndexTemplate(request, env) {
+  const indexUrl = new URL("/", request.url);
+  const res = await env.ASSETS.fetch(new Request(indexUrl.toString(), { method: "GET" }));
+  if (!res.ok) return null;
+  return res.text();
+}
+
+function buildWorkJsonLd(work, canonicalUrl) {
+  const synopsis = work.synopsis ? truncateText(work.synopsis, 300) : "";
+  const schema = {
+    "@context": "https://schema.org",
+    "@type": "CreativeWorkSeries",
+    name: work.canonicalTitle,
+    url: canonicalUrl,
+  };
+  if (work.author) {
+    schema.author = { "@type": "Person", name: work.author };
+  }
+  if (synopsis) {
+    schema.description = synopsis;
+  }
+  if (typeof work.coverUrl === "string" && /^https:\/\//i.test(work.coverUrl)) {
+    schema.image = work.coverUrl;
+  }
+  if (Array.isArray(work.tags) && work.tags.length > 0) {
+    schema.genre = work.tags.slice(0, 12);
+  }
+  if (
+    typeof work.averageRating === "number" &&
+    Number.isFinite(work.averageRating) &&
+    work.averageRating > 0 &&
+    typeof work.ratingCount === "number" &&
+    work.ratingCount > 0
+  ) {
+    schema.aggregateRating = {
+      "@type": "AggregateRating",
+      ratingValue: Number(work.averageRating.toFixed(2)),
+      bestRating: 5,
+      worstRating: 1,
+      ratingCount: work.ratingCount,
+    };
+  }
+  return schema;
+}
+
+function buildWorkBodyHtml(work) {
+  const metaParts = [];
+  if (work.author) metaParts.push(`Penulis: ${work.author}`);
+  if (work.releaseYear) metaParts.push(`Tahun: ${work.releaseYear}`);
+  if (work.status) metaParts.push(`Status: ${work.status}`);
+  if (typeof work.chapterCount === "number" && work.chapterCount > 0) {
+    metaParts.push(`${work.chapterCount} chapter`);
+  }
+  const metaLine = metaParts.length > 0 ? `<p>${escapeHtml(metaParts.join(" · "))}</p>` : "";
+  const synopsisClean = work.synopsis
+    ? truncateText(work.synopsis, 600)
+    : `Sinopsis, rating pembaca, dan diskusi per chapter untuk ${work.canonicalTitle} di katalog komunitas Komikumo.`;
+  const tagsHtml =
+    Array.isArray(work.tags) && work.tags.length > 0
+      ? `<section><h2>Genre &amp; Tag</h2><ul>${work.tags
+          .slice(0, 12)
+          .map((tag) => `<li>${escapeHtml(tag)}</li>`)
+          .join("")}</ul></section>`
+      : "";
+  return (
+    `<main style="max-width:720px;margin:0 auto;padding:24px">` +
+    `<h1>${escapeHtml(work.canonicalTitle)}</h1>` +
+    metaLine +
+    `<section><h2>Sinopsis</h2><p>${escapeHtml(synopsisClean)}</p></section>` +
+    tagsHtml +
+    NAV_LINKS_HTML +
+    `</main>`
+  );
+}
+
+function buildNotFoundBodyHtml(pathname) {
+  return (
+    `<main style="max-width:720px;margin:0 auto;padding:24px">` +
+    `<h1>Halaman Tidak Ditemukan (404)</h1>` +
+    `<p>Tautan <code>${escapeHtml(pathname)}</code> tidak tersedia di Komikumo. Kembali ke katalog komunitas atau jelajahi halaman utama di bawah.</p>` +
+    NAV_LINKS_HTML +
+    `</main>`
+  );
+}
+
+function renderNotFoundResponse(template, pathname, isHead) {
+  const html = applySeoToHtml(
+    template,
+    {
+      title: "Halaman Tidak Ditemukan (404) — Komikumo",
+      description: "Halaman yang Anda cari tidak ditemukan di katalog komunitas Komikumo.",
+      robots: NOINDEX_ROBOTS,
+      canonicalUrl: null,
+      ogType: "website",
+      ogImage: DEFAULT_OG_IMAGE,
+      ogImageAlt: "Komikumo",
+      jsonLd: null,
+    },
+    buildNotFoundBodyHtml(pathname),
+  );
+  return makeHtmlResponse(html, {
+    status: 404,
+    cacheControl: "public, max-age=60",
+    noindex: true,
+    isHead,
+  });
+}
+
+async function handleWorkRoute(workId, template, apiOrigin, fetchImpl, isHead) {
+  const { status, data } = await fetchJsonWithTimeout(
+    `${apiOrigin}/v1/works/${encodeURIComponent(workId)}`,
+    fetchImpl,
+  );
+  if (status === 404) {
+    return renderNotFoundResponse(template, `/work/${workId}`, isHead);
+  }
+  if (status !== 200 || !data || !data.canonicalTitle) {
+    // Upstream API unavailable: fail open with SPA shell so the browser can retry client-side.
+    return makeHtmlResponse(template, {
+      status: 200,
+      cacheControl: "public, max-age=0, must-revalidate",
+      isHead,
+    });
+  }
+  const canonicalId = data.workId || workId;
+  const canonicalUrl = `${SITE_ORIGIN}/work/${encodeURIComponent(canonicalId)}`;
+  const fallbackDesc = `Baca sinopsis, rating pembaca, dan diskusi per chapter untuk ${data.canonicalTitle} di katalog komunitas Komikumo.`;
+  const html = applySeoToHtml(
+    template,
+    {
+      title: `${data.canonicalTitle} — Komikumo`,
+      description: truncateText(data.synopsis || fallbackDesc, 160),
+      robots: INDEX_ROBOTS,
+      canonicalUrl,
+      ogType: "article",
+      ogImage: safeHttpsImage(data.coverUrl),
+      ogImageAlt: `${data.canonicalTitle} — Komikumo`,
+      jsonLd: buildWorkJsonLd(data, canonicalUrl),
+    },
+    buildWorkBodyHtml(data),
+  );
+  return makeHtmlResponse(html, {
+    status: 200,
+    cacheControl: "public, max-age=300, stale-while-revalidate=600",
+    isHead,
+  });
+}
+
+async function handleListRoute(slug, template, apiOrigin, fetchImpl, isHead) {
+  const { status, data } = await fetchJsonWithTimeout(
+    `${apiOrigin}/v1/lists/${encodeURIComponent(slug)}`,
+    fetchImpl,
+  );
+  if (status === 404) {
+    return renderNotFoundResponse(template, `/l/${slug}`, isHead);
+  }
+  if (status !== 200 || !data || !data.list) {
+    return makeHtmlResponse(template, {
+      status: 200,
+      cacheControl: "public, max-age=0, must-revalidate",
+      isHead,
+    });
+  }
+  const list = data.list;
+  const items = Array.isArray(data.items) ? data.items : [];
+  const isPrivateOrNsfw = Boolean(
+    list.isNsfw || list.visibility === "unlisted" || list.visibility === "private",
+  );
+  const canonicalSlug = list.slug || slug;
+  const canonicalUrl = `${SITE_ORIGIN}/l/${encodeURIComponent(canonicalSlug)}`;
+  const title = `${list.title} — List Komikumo`;
+  const fallbackDesc = list.ownerHandle
+    ? `List kurasi oleh @${list.ownerHandle} di Komikumo (${items.length} judul).`
+    : "List bacaan terkurasi di Komikumo.";
+  const coverUrl = !list.isNsfw && Array.isArray(list.previewCovers) ? list.previewCovers[0] : null;
+  const itemLines = items
+    .slice(0, 30)
+    .map((item) => {
+      const itemTitle = item.canonicalTitle || item.title || item.workId;
+      return item.workId
+        ? `<li><a href="/work/${encodeURIComponent(item.workId)}">${escapeHtml(itemTitle)}</a></li>`
+        : `<li>${escapeHtml(itemTitle)}</li>`;
+    })
+    .join("");
+  const bodyHtml =
+    `<main style="max-width:720px;margin:0 auto;padding:24px">` +
+    `<h1>${escapeHtml(list.title)}</h1>` +
+    `<p>${escapeHtml(list.description || fallbackDesc)}</p>` +
+    (itemLines ? `<section><h2>Daftar Judul</h2><ul>${itemLines}</ul></section>` : "") +
+    NAV_LINKS_HTML +
+    `</main>`;
+  const html = applySeoToHtml(
+    template,
+    {
+      title,
+      description: truncateText(list.description || fallbackDesc, 160),
+      robots: isPrivateOrNsfw ? NOINDEX_ROBOTS : INDEX_ROBOTS,
+      canonicalUrl,
+      ogType: "article",
+      ogImage: safeHttpsImage(coverUrl),
+      ogImageAlt: title,
+      jsonLd: null,
+    },
+    bodyHtml,
+  );
+  return makeHtmlResponse(html, {
+    status: 200,
+    cacheControl: isPrivateOrNsfw
+      ? "private, no-store"
+      : "public, max-age=300, stale-while-revalidate=600",
+    noindex: isPrivateOrNsfw,
+    isHead,
+  });
+}
+
+async function handleCreatorSeriesRoute(slug, template, apiOrigin, fetchImpl, isHead) {
+  const { status, data } = await fetchJsonWithTimeout(
+    `${apiOrigin}/v1/creators/series/${encodeURIComponent(slug)}`,
+    fetchImpl,
+  );
+  if (status === 404) {
+    return renderNotFoundResponse(template, `/creators/${slug}`, isHead);
+  }
+  if (status !== 200 || !data || !data.series) {
+    return makeHtmlResponse(template, {
+      status: 200,
+      cacheControl: "public, max-age=0, must-revalidate",
+      isHead,
+    });
+  }
+  const series = data.series;
+  const isHidden = Boolean(series.isNsfw || series.visibility !== "published");
+  const canonicalSlug = series.slug || slug;
+  const canonicalUrl = `${SITE_ORIGIN}/creators/${encodeURIComponent(canonicalSlug)}`;
+  const title = `${series.title} — Komikumo Creators`;
+  const fallbackDesc = `Baca komik orisinal ${series.title} oleh @${series.authorHandle || "kreator"} di Komikumo Creators.`;
+  const jsonLd = isHidden
+    ? null
+    : {
+        "@context": "https://schema.org",
+        "@type": "CreativeWorkSeries",
+        name: series.title,
+        url: canonicalUrl,
+        ...(series.authorHandle
+          ? { author: { "@type": "Person", name: series.authorHandle } }
+          : {}),
+        description: truncateText(series.synopsis || fallbackDesc, 300),
+        ...(typeof series.coverUrl === "string" && /^https:\/\//i.test(series.coverUrl)
+          ? { image: series.coverUrl }
+          : {}),
+      };
+  const bodyHtml =
+    `<main style="max-width:720px;margin:0 auto;padding:24px">` +
+    `<h1>${escapeHtml(series.title)}</h1>` +
+    (series.authorHandle ? `<p>Kreator: @${escapeHtml(series.authorHandle)}</p>` : "") +
+    `<section><h2>Sinopsis</h2><p>${escapeHtml(truncateText(series.synopsis || fallbackDesc, 600))}</p></section>` +
+    NAV_LINKS_HTML +
+    `</main>`;
+  const html = applySeoToHtml(
+    template,
+    {
+      title,
+      description: truncateText(series.synopsis || fallbackDesc, 160),
+      robots: isHidden ? NOINDEX_ROBOTS : INDEX_ROBOTS,
+      canonicalUrl,
+      ogType: "article",
+      ogImage: isHidden ? DEFAULT_OG_IMAGE : safeHttpsImage(series.coverUrl),
+      ogImageAlt: title,
+      jsonLd,
+    },
+    bodyHtml,
+  );
+  return makeHtmlResponse(html, {
+    status: 200,
+    cacheControl: isHidden
+      ? "private, no-store"
+      : "public, max-age=300, stale-while-revalidate=600",
+    noindex: isHidden,
+    isHead,
+  });
+}
+
+async function fetchDynamicSitemapEntries(apiOrigin, fetchImpl) {
+  // Fast path: single-query backend sitemap index when deployed.
+  const fast = await fetchJsonWithTimeout(`${apiOrigin}/v1/sitemap`, fetchImpl, 5000);
+  if (fast.status === 200 && fast.data && Array.isArray(fast.data.works)) {
+    return {
+      works: fast.data.works,
+      lists: Array.isArray(fast.data.lists) ? fast.data.lists : [],
+      creatorSeries: Array.isArray(fast.data.creatorSeries) ? fast.data.creatorSeries : [],
+    };
+  }
+
+  // Zero-downtime fallback before /v1/sitemap deploys: paginate /v1/works in bounded parallel batches.
+  const works = [];
+  for (
+    let batchStart = 0;
+    batchStart < FALLBACK_WORKS_MAX_PAGES;
+    batchStart += FALLBACK_WORKS_CONCURRENCY
+  ) {
+    const offsets = [];
+    for (
+      let i = 0;
+      i < FALLBACK_WORKS_CONCURRENCY && batchStart + i < FALLBACK_WORKS_MAX_PAGES;
+      i += 1
+    ) {
+      offsets.push((batchStart + i) * FALLBACK_WORKS_PAGE_SIZE);
+    }
+    const pages = await Promise.all(
+      offsets.map((offset) =>
+        fetchJsonWithTimeout(
+          `${apiOrigin}/v1/works?limit=${FALLBACK_WORKS_PAGE_SIZE}&offset=${offset}`,
+          fetchImpl,
+          4000,
+        ),
+      ),
+    );
+    let reachedEnd = false;
+    for (const page of pages) {
+      if (page.status !== 200 || !page.data || !Array.isArray(page.data.works)) {
+        reachedEnd = true;
+        break;
+      }
+      for (const item of page.data.works) {
+        if (item && typeof item.workId === "string" && item.workId.trim()) {
+          works.push({ workId: item.workId.trim(), updatedAtMs: item.updatedAtMs ?? null });
+        }
+      }
+      if (page.data.works.length < FALLBACK_WORKS_PAGE_SIZE) {
+        reachedEnd = true;
+        break;
+      }
+    }
+    if (reachedEnd) break;
+  }
+
+  const [listsRes, creatorsRes] = await Promise.all([
+    fetchJsonWithTimeout(`${apiOrigin}/v1/lists?limit=60`, fetchImpl, 3000),
+    fetchJsonWithTimeout(`${apiOrigin}/v1/creators/series`, fetchImpl, 3000),
+  ]);
+  const lists =
+    listsRes.status === 200 && Array.isArray(listsRes.data?.lists)
+      ? listsRes.data.lists
+          .filter((l) => l && l.slug && l.visibility === "public" && !l.isNsfw)
+          .map((l) => ({ slug: l.slug, updatedAtMs: l.updatedAtMs ?? null }))
+      : [];
+  const creatorSeries =
+    creatorsRes.status === 200 && Array.isArray(creatorsRes.data?.series)
+      ? creatorsRes.data.series
+          .filter((s) => s && s.slug && s.visibility === "published" && !s.isNsfw)
+          .map((s) => ({ slug: s.slug, updatedAtMs: s.updatedAtMs ?? null }))
+      : [];
+
+  return { works, lists, creatorSeries };
+}
+
+function buildSitemapEntryXml(loc, lastmod, changefreq, priority) {
+  return (
+    `  <url>\n` +
+    `    <loc>${escapeXml(loc)}</loc>\n` +
+    (lastmod ? `    <lastmod>${escapeXml(lastmod)}</lastmod>\n` : "") +
+    `    <changefreq>${changefreq}</changefreq>\n` +
+    `    <priority>${priority}</priority>\n` +
+    `  </url>`
+  );
+}
+
+async function handleSitemapRoute(request, env, ctx, apiOrigin, fetchImpl, isHead) {
+  const cache = typeof caches !== "undefined" ? caches.default : null;
+  const cacheKey = new Request(`${SITE_ORIGIN}/sitemap.xml`, { method: "GET" });
+  if (cache) {
+    const cached = await cache.match(cacheKey);
+    if (cached) {
+      return isHead
+        ? new Response(null, { status: cached.status, headers: cached.headers })
+        : cached;
+    }
+  }
+
+  const staticRes = await env.ASSETS.fetch(
+    new Request(new URL("/sitemap.xml", request.url).toString(), { method: "GET" }),
+  );
+  const staticXml = staticRes.ok ? await staticRes.text() : "";
+  const seen = new Set();
+  for (const match of staticXml.matchAll(/<loc>([^<]+)<\/loc>/g)) {
+    seen.add(match[1]);
+  }
+
+  const dynamic = await fetchDynamicSitemapEntries(apiOrigin, fetchImpl);
+  const extraBlocks = [];
+
+  for (const work of dynamic.works) {
+    if (seen.size >= MAX_SITEMAP_URLS) break;
+    if (!work || !work.workId) continue;
+    const loc = `${SITE_ORIGIN}/work/${encodeURIComponent(work.workId)}`;
+    if (seen.has(loc)) continue;
+    seen.add(loc);
+    extraBlocks.push(buildSitemapEntryXml(loc, formatIsoDate(work.updatedAtMs), "weekly", "0.75"));
+  }
+  for (const list of dynamic.lists) {
+    if (seen.size >= MAX_SITEMAP_URLS) break;
+    if (!list || !list.slug) continue;
+    const loc = `${SITE_ORIGIN}/l/${encodeURIComponent(list.slug)}`;
+    if (seen.has(loc)) continue;
+    seen.add(loc);
+    extraBlocks.push(buildSitemapEntryXml(loc, formatIsoDate(list.updatedAtMs), "weekly", "0.7"));
+  }
+  for (const series of dynamic.creatorSeries) {
+    if (seen.size >= MAX_SITEMAP_URLS) break;
+    if (!series || !series.slug) continue;
+    const loc = `${SITE_ORIGIN}/creators/${encodeURIComponent(series.slug)}`;
+    if (seen.has(loc)) continue;
+    seen.add(loc);
+    extraBlocks.push(buildSitemapEntryXml(loc, formatIsoDate(series.updatedAtMs), "weekly", "0.8"));
+  }
+
+  let finalXml = staticXml;
+  if (extraBlocks.length > 0 && /<\/urlset>\s*$/i.test(staticXml)) {
+    finalXml = staticXml.replace(/<\/urlset>\s*$/i, `${extraBlocks.join("\n")}\n</urlset>\n`);
+  } else if (!finalXml) {
+    finalXml =
+      `<?xml version="1.0" encoding="UTF-8"?>\n` +
+      `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+      `${extraBlocks.join("\n")}\n</urlset>\n`;
+  }
+
+  const response = new Response(finalXml, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/xml; charset=utf-8",
+      "Cache-Control": `public, max-age=${SITEMAP_CACHE_SECONDS}, s-maxage=${SITEMAP_CACHE_SECONDS}`,
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+
+  if (cache && extraBlocks.length > 0) {
+    const putPromise = cache.put(cacheKey, response.clone());
+    if (ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil(putPromise);
+    } else {
+      await putPromise;
+    }
+  }
+
+  return isHead ? new Response(null, { status: 200, headers: response.headers }) : response;
+}
+
+export async function handleEdgeRequest(request, env, ctx, fetchImpl = fetch) {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return env.ASSETS.fetch(request);
+  }
+  const isHead = request.method === "HEAD";
+  const url = new URL(request.url);
+  const pathname = url.pathname;
+  const apiOrigin = (env && env.API_ORIGIN) || DEFAULT_API_ORIGIN;
+
+  if (pathname === "/sitemap.xml") {
+    return handleSitemapRoute(request, env, ctx, apiOrigin, fetchImpl, isHead);
+  }
+
+  if (TRAILING_SLASH_STATIC_PAGES.has(pathname)) {
+    return makeRedirectResponse(`${pathname.slice(0, -1)}${url.search}`, 301);
+  }
+  if (STATIC_REDIRECTS.has(pathname)) {
+    return makeRedirectResponse(`${STATIC_REDIRECTS.get(pathname)}${url.search}`, 301);
+  }
+
+  const legacyListMatch = pathname.match(/^\/lists\/([^/]+)\/?$/);
+  if (legacyListMatch) {
+    return makeRedirectResponse(`/l/${legacyListMatch[1]}${url.search}`, 301);
+  }
+
+  const template = await loadIndexTemplate(request, env);
+  if (!template) {
+    return env.ASSETS.fetch(request);
+  }
+
+  if (pathname === "/") {
+    const html = applySeoToHtml(
+      template,
+      {
+        title: "Komikumo — Baca & Sinkronkan Manga, Manhwa, Manhua Lintas Perangkat",
+        description:
+          "Komikumo (sebelumnya MSync): katalog komunitas Manga, Manhwa & Manhua, rating dan diskusi per chapter, karya kreator orisinal, serta sinkronisasi baca zero-server di Android, Desktop, dan Web.",
+        robots: INDEX_ROBOTS,
+        canonicalUrl: `${SITE_ORIGIN}/`,
+        ogType: "website",
+        ogImage: DEFAULT_OG_IMAGE,
+        ogImageAlt: "Komikumo — Manga, Manhwa, Manhua Community Catalog & Multi-Device Sync",
+        jsonLd: null,
+      },
+      null,
+    );
+    return makeHtmlResponse(html, {
+      status: 200,
+      cacheControl: "public, max-age=0, must-revalidate",
+      isHead,
+    });
+  }
+
+  if (pathname === "/library" || pathname === "/library/" || pathname === "/library.html") {
+    const html = applySeoToHtml(
+      template,
+      {
+        title: "Pustakaku — Komikumo",
+        description: "Lacak status baca dan progres chapter pribadi milikmu di Komikumo.",
+        robots: NOINDEX_ROBOTS,
+        canonicalUrl: `${SITE_ORIGIN}/library`,
+        ogType: "website",
+        ogImage: DEFAULT_OG_IMAGE,
+        ogImageAlt: "Komikumo",
+        jsonLd: null,
+      },
+      null,
+    );
+    return makeHtmlResponse(html, {
+      status: 200,
+      cacheControl: "private, no-store",
+      noindex: true,
+      isHead,
+    });
+  }
+
+  if (pathname === "/admin" || pathname === "/admin/") {
+    const html = applySeoToHtml(
+      template,
+      {
+        title: "Admin — Komikumo",
+        description: "Ringkasan komentar, unduhan, dan telemetri untuk admin Komikumo.",
+        robots: NOINDEX_ROBOTS,
+        canonicalUrl: `${SITE_ORIGIN}/admin`,
+        ogType: "website",
+        ogImage: DEFAULT_OG_IMAGE,
+        ogImageAlt: "Komikumo",
+        jsonLd: null,
+      },
+      null,
+    );
+    return makeHtmlResponse(html, {
+      status: 200,
+      cacheControl: "private, no-store",
+      noindex: true,
+      isHead,
+    });
+  }
+
+  const workMatch = pathname.match(/^\/work\/([^/]+)\/?$/);
+  if (workMatch) {
+    if (pathname.endsWith("/")) {
+      return makeRedirectResponse(`/work/${workMatch[1]}${url.search}`, 301);
+    }
+    let workId;
+    try {
+      workId = decodeURIComponent(workMatch[1]);
+    } catch {
+      return renderNotFoundResponse(template, pathname, isHead);
+    }
+    return handleWorkRoute(workId, template, apiOrigin, fetchImpl, isHead);
+  }
+
+  const listMatch = pathname.match(/^\/l\/([^/]+)\/?$/);
+  if (listMatch) {
+    if (pathname.endsWith("/")) {
+      return makeRedirectResponse(`/l/${listMatch[1]}${url.search}`, 301);
+    }
+    let slug;
+    try {
+      slug = decodeURIComponent(listMatch[1]);
+    } catch {
+      return renderNotFoundResponse(template, pathname, isHead);
+    }
+    return handleListRoute(slug, template, apiOrigin, fetchImpl, isHead);
+  }
+
+  const creatorMatch = pathname.match(/^\/creators\/([^/]+)\/?$/);
+  if (creatorMatch) {
+    if (pathname.endsWith("/")) {
+      return makeRedirectResponse(`/creators/${creatorMatch[1]}${url.search}`, 301);
+    }
+    let slug;
+    try {
+      slug = decodeURIComponent(creatorMatch[1]);
+    } catch {
+      return renderNotFoundResponse(template, pathname, isHead);
+    }
+    return handleCreatorSeriesRoute(slug, template, apiOrigin, fetchImpl, isHead);
+  }
+
+  return renderNotFoundResponse(template, pathname, isHead);
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    return handleEdgeRequest(request, env, ctx);
+  },
+};

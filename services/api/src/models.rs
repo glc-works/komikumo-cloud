@@ -741,3 +741,25 @@ pub struct AdminTelemetryResponse {
     pub days: u16,
     pub sites: Vec<AdminTelemetrySite>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SitemapWorkEntry {
+    pub work_id: String,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SitemapSlugEntry {
+    pub slug: String,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SitemapIndexResponse {
+    pub works: Vec<SitemapWorkEntry>,
+    pub lists: Vec<SitemapSlugEntry>,
+    pub creator_series: Vec<SitemapSlugEntry>,
+}
