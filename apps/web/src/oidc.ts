@@ -235,7 +235,7 @@ export function buildOidcAuthorizeUrl({
 
 export async function startOidcLogin(options?: StartOidcLoginOptions): Promise<void> {
   if (!OIDC_AUTHORITY || !OIDC_CLIENT_ID) {
-    throw new Error("GLC OIDC is not configured for this deployment.");
+    throw new Error("GL ID sign-in is not configured for this deployment.");
   }
   const verifier = randomBase64Url(48);
   const challenge = await sha256Base64Url(verifier);
