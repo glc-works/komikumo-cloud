@@ -167,12 +167,44 @@ async function proxyToUmami(req, res, upstreamBase) {
   res.end(buf);
 }
 
-function loginToUmami(cfg) {
+// Every fresh Umami starts with this publicly documented account.
+const UMAMI_FACTORY_LOGIN = { username: "admin", password: "umami" };
+
+function postLogin(cfg, credentials) {
   return fetch(`${cfg.umamiUpstream}/api/auth/login`, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json" },
-    body: JSON.stringify({ username: cfg.umamiUser, password: cfg.umamiPassword }),
+    body: JSON.stringify(credentials),
   });
+}
+
+/**
+ * Sign in with the configured account. When a fresh Umami rejects it, replace the factory
+ * password with the configured one and sign in again, so nobody has to do that by hand.
+ */
+export async function loginToUmami(cfg) {
+  const configured = { username: cfg.umamiUser, password: cfg.umamiPassword };
+  const login = await postLogin(cfg, configured);
+  if (login.status !== 401 || !cfg.umamiPassword || cfg.umamiUser !== UMAMI_FACTORY_LOGIN.username) {
+    return login;
+  }
+  const factory = await postLogin(cfg, UMAMI_FACTORY_LOGIN);
+  if (!factory.ok) return login;
+  const { token } = await factory.json();
+  await fetch(`${cfg.umamiUpstream}/api/me/password`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json",
+      authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      currentPassword: UMAMI_FACTORY_LOGIN.password,
+      newPassword: cfg.umamiPassword,
+    }),
+  });
+  // Whether the change worked, or another request made it first, only this sign-in decides.
+  return postLogin(cfg, configured);
 }
 
 function createStatsReader(cfg) {
@@ -407,4 +439,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   server.listen(cfg.port, "0.0.0.0", () => {
     console.log(`umami-glc-oidc-proxy listening on http://0.0.0.0:${cfg.port}`);
   });
+  // Take a fresh Umami off its factory password right away, not at the first dashboard visit.
+  loginToUmami(cfg).then(
+    (login) => {
+      if (!login.ok) console.error(`Umami rejected UMAMI_INTERNAL_PASSWORD (HTTP ${login.status}).`);
+    },
+    (err) => console.error(`Umami sign-in check failed: ${err?.message || "unknown"}`),
+  );
 }

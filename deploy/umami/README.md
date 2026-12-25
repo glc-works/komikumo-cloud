@@ -26,7 +26,7 @@ Set these secrets on the Server Hub stack pointing to `deploy/umami/compose.yaml
 - `UMAMI_OIDC_CLIENT_ID` (and optional `UMAMI_OIDC_CLIENT_SECRET`): from step 1
 - `UMAMI_ALLOWED_DOMAINS`: e.g. `glcode.id` (or `UMAMI_ALLOWED_EMAILS` for specific accounts)
 - `UMAMI_INTERNAL_USER`: `admin`
-- `UMAMI_INTERNAL_PASSWORD`: change Umami's default `admin` password right after first boot, then store it here
+- `UMAMI_INTERNAL_PASSWORD`: random 32-char password. On first boot the proxy replaces Umami's default `admin` password with it, so set it before the first deploy. After that, a new value here only works once the password is changed in Umami too
 - `UMAMI_STATS_TOKEN` (optional): random 64-char hex secret that lets the Komikumo admin page read website stats
 - `UMAMI_TUNNEL_TOKEN`: Cloudflare Tunnel token routing `analytics.glcode.id -> http://oidc-proxy:8080`
 
