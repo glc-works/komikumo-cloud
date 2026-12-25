@@ -7,6 +7,7 @@ import {
   isEmailAllowed,
   isPublicAnalyticsRoute,
   isStatsRoute,
+  loginToUmami,
   pkceChallenge,
   signPayload,
   verifyPayload,
@@ -185,6 +186,62 @@ test("stats token reads website reports only, and re-signs in when Umami's sessi
   } finally {
     proxy.close();
     unconfigured.close();
+    upstream.close();
+  }
+});
+
+test("a fresh Umami gets the configured password in place of the factory one, once", async () => {
+  let password = "umami";
+  let changes = 0;
+  let factoryTries = 0;
+  const upstream = http.createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const body = JSON.parse(raw);
+    const json = (status, payload) => {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(payload));
+    };
+    if (req.url === "/api/auth/login") {
+      if (body.password === "umami") factoryTries += 1;
+      return body.username === "admin" && body.password === password
+        ? json(200, { token: `token-for-${password}` })
+        : json(401, {});
+    }
+    assert.equal(req.url, "/api/me/password");
+    assert.equal(req.method, "POST");
+    assert.equal(req.headers.authorization, `Bearer token-for-${password}`);
+    assert.equal(body.currentPassword, password);
+    password = body.newPassword;
+    changes += 1;
+    return json(200, {});
+  });
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  const cfg = {
+    umamiUpstream: `http://127.0.0.1:${upstream.address().port}`,
+    umamiUser: "admin",
+    umamiPassword: "generated-secret",
+  };
+  try {
+    // Without a configured password, or with another account, the factory one is never touched.
+    assert.equal((await loginToUmami({ ...cfg, umamiPassword: "" })).status, 401);
+    assert.equal((await loginToUmami({ ...cfg, umamiUser: "someone" })).status, 401);
+    assert.equal(factoryTries, 0);
+
+    const first = await loginToUmami(cfg);
+    assert.equal(first.status, 200);
+    assert.deepEqual(await first.json(), { token: "token-for-generated-secret" });
+    assert.equal(changes, 1);
+
+    assert.equal((await loginToUmami(cfg)).status, 200);
+    assert.equal(factoryTries, 1);
+
+    // A password changed later in Umami itself is left alone.
+    password = "changed-in-umami";
+    assert.equal((await loginToUmami(cfg)).status, 401);
+    assert.equal(password, "changed-in-umami");
+    assert.equal(changes, 1);
+  } finally {
     upstream.close();
   }
 });
