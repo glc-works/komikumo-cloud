@@ -79,7 +79,7 @@ describe("AdminPage", () => {
     const fetchMock = mockApi();
     const { onSignIn } = renderPage("");
 
-    await userEvent.click(screen.getByRole("button", { name: "Masuk GLC ID" }));
+    await userEvent.click(screen.getByRole("button", { name: "Masuk GL ID" }));
     expect(onSignIn).toHaveBeenCalledTimes(1);
     expect(fetchMock).not.toHaveBeenCalled();
   });

@@ -84,7 +84,7 @@ export function AccountMenu({
           aria-haspopup="dialog"
           onClick={() => setOpen((prev) => !prev)}
         >
-          <span>{isId ? "Masuk GLC ID" : "GLC ID Sign in"}</span>
+          <span>{isId ? "Masuk GL ID" : "GL ID Sign in"}</span>
           <span className="account-caret" aria-hidden="true">
             ▾
           </span>
@@ -95,13 +95,13 @@ export function AccountMenu({
         <div
           className="account-popover"
           role="dialog"
-          aria-label={isId ? "Menu Akun GLC ID" : "GLC ID Account Menu"}
+          aria-label={isId ? "Menu Akun GL ID" : "GL ID Account Menu"}
         >
           {token ? (
             <>
               <div className="account-identity-box">
                 <p className="account-kicker">
-                  {isId ? "SESI GLC ID AKTIF" : "ACTIVE GLC ID SESSION"}
+                  {isId ? "SESI GL ID AKTIF" : "ACTIVE GL ID SESSION"}
                 </p>
                 <div className="account-identity-row">
                   <span className="account-avatar lg" aria-hidden="true">
@@ -132,7 +132,7 @@ export function AccountMenu({
                     onSwitchAccount();
                   }}
                 >
-                  {isId ? "Ganti Akun GLC ID" : "Switch GLC ID Account"}
+                  {isId ? "Ganti Akun GL ID" : "Switch GL ID Account"}
                 </button>
                 <button
                   type="button"
@@ -149,14 +149,14 @@ export function AccountMenu({
           ) : (
             <>
               <div className="account-identity-box">
-                <p className="account-kicker">GLC ID · {oidcHost}</p>
+                <p className="account-kicker">GL ID · {oidcHost}</p>
                 <strong className="account-identity-name">
-                  {isId ? "Masuk dengan Akun GLC ID" : "Sign in with GLC ID"}
+                  {isId ? "Masuk dengan Akun GL ID" : "Sign in with GL ID"}
                 </strong>
                 <p className="account-helper-note">
                   {isId
-                    ? "Untuk menghindari salah login saat multi-sesi di browser, pilih akun GLC ID secara langsung."
-                    : "To avoid signing into the wrong browser session, choose your GLC ID account explicitly."}
+                    ? "Untuk menghindari salah login saat multi-sesi di browser, pilih akun GL ID secara langsung."
+                    : "To avoid signing into the wrong browser session, choose your GL ID account explicitly."}
                 </p>
               </div>
               <div className="account-popover-actions">
@@ -168,7 +168,7 @@ export function AccountMenu({
                     onSignIn({ prompt: "login" });
                   }}
                 >
-                  {isId ? "Pilih / Masuk Akun GLC ID" : "Choose / Sign in to GLC ID"}
+                  {isId ? "Pilih / Masuk Akun GL ID" : "Choose / Sign in to GL ID"}
                 </button>
                 <button
                   type="button"
@@ -178,7 +178,7 @@ export function AccountMenu({
                     onSignIn({ useActiveSession: true });
                   }}
                 >
-                  {isId ? "Lanjutkan Sesi GLC Aktif" : "Continue Active GLC Session"}
+                  {isId ? "Lanjutkan Sesi GL ID Aktif" : "Continue Active GL ID Session"}
                 </button>
                 <button
                   type="button"
@@ -188,7 +188,7 @@ export function AccountMenu({
                     onSignIn({ prompt: "create" });
                   }}
                 >
-                  {isId ? "Buat Akun GLC ID Gratis (500 MB) ↗" : "Create Free GLC ID (500 MB) ↗"}
+                  {isId ? "Buat Akun GL ID Gratis (500 MB) ↗" : "Create Free GL ID (500 MB) ↗"}
                 </button>
               </div>
             </>

@@ -186,7 +186,7 @@ export function LibraryPage({
           <div className="library-gate-actions">
             {canSignIn && (
               <button type="button" className="btn-primary" onClick={onSignIn}>
-                {labels.signIn} · GLC Account
+                {labels.signIn} · GL Account
               </button>
             )}
             <a
@@ -264,8 +264,8 @@ export function LibraryPage({
           <div className="library-lists-intro">
             <p className="muted">
               {lang === "id"
-                ? "Kategori yang disinkronkan dari Akun GLC muncul di sini (default Privat). Ubah ke Link Saja atau Publik untuk membagikan daftar bacaanmu ke teman."
-                : "Categories synced via your GLC Account appear here (Private by default). Switch any list to Unlisted or Public to share it with friends."}
+                ? "Kategori yang disinkronkan dari Akun GL muncul di sini (default Privat). Ubah ke Link Saja atau Publik untuk membagikan daftar bacaanmu ke teman."
+                : "Categories synced via your GL Account appear here (Private by default). Switch any list to Unlisted or Public to share it with friends."}
             </p>
             {onBrowseLists && (
               <button type="button" className="btn-secondary btn-sm" onClick={onBrowseLists}>
@@ -283,8 +283,8 @@ export function LibraryPage({
               </strong>
               <p className="muted">
                 {lang === "id"
-                  ? "Sinkronkan aplikasi Komikumo dengan Akun GLC atau buat list baru di halaman List."
-                  : "Sync Komikumo with your GLC Account or create a new list from the Lists page."}
+                  ? "Sinkronkan aplikasi Komikumo dengan Akun GL atau buat list baru di halaman List."
+                  : "Sync Komikumo with your GL Account or create a new list from the Lists page."}
               </p>
               {onBrowseLists && (
                 <button type="button" className="btn-primary btn-sm" onClick={onBrowseLists}>

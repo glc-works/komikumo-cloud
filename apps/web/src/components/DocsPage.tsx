@@ -330,8 +330,8 @@ export function DocsPage({
                     {isId ? "Pilih penyimpanan sync milikmu:" : "Choose your own sync storage:"}
                   </strong>{" "}
                   {isId
-                    ? "Buka Lainnya → Akun GLC untuk memakai GLC ID gratis 500 MB (1-tap, tanpa kartu kredit), atau sambungkan WebDAV (Nextcloud/Koofr/NAS) maupun S3-compatible (Cloudflare R2, MinIO, Backblaze B2)."
-                    : "Open More → GLC Account to use a free 500 MB GLC ID (1-tap, no credit card), or connect your own WebDAV (Nextcloud/Koofr/NAS) or S3-compatible bucket (Cloudflare R2, MinIO, Backblaze B2)."}
+                    ? "Buka Lainnya → Akun GL untuk memakai GL ID gratis 500 MB (1-tap, tanpa kartu kredit), atau sambungkan WebDAV (Nextcloud/Koofr/NAS) maupun S3-compatible (Cloudflare R2, MinIO, Backblaze B2)."
+                    : "Open More → GL Account to use a free 500 MB GL ID (1-tap, no credit card), or connect your own WebDAV (Nextcloud/Koofr/NAS) or S3-compatible bucket (Cloudflare R2, MinIO, Backblaze B2)."}
                 </li>
                 <li>
                   <strong>
@@ -483,13 +483,13 @@ export function DocsPage({
               <div className="guide-tip-card">
                 <strong>
                   {isId
-                    ? "6. Salah masuk akun saat pakai banyak akun GLC ID"
-                    : "6. Signed into the wrong GLC ID account"}
+                    ? "6. Salah masuk akun saat pakai banyak akun GL ID"
+                    : "6. Signed into the wrong GL ID account"}
                 </strong>
                 <p className="muted">
                   {isId
-                    ? "Mulai versi terbaru, tombol Masuk GLC ID selalu menampilkan layar pemilihan akun (prompt=login) di Web, Android, dan Desktop. Di Web Hub kamu juga bisa klik menu akun pojok kanan atas → Switch GLC ID Account."
-                    : "On the latest versions, GLC ID Sign In always prompts you to pick an account (prompt=login) across Web, Android, and Desktop. On the Web Hub you can also use Account menu → Switch GLC ID Account."}
+                    ? "Mulai versi terbaru, tombol Masuk GL ID selalu menampilkan layar pemilihan akun (prompt=login) di Web, Android, dan Desktop. Di Web Hub kamu juga bisa klik menu akun pojok kanan atas → Switch GL ID Account."
+                    : "On the latest versions, GL ID Sign In always prompts you to pick an account (prompt=login) across Web, Android, and Desktop. On the Web Hub you can also use Account menu → Switch GL ID Account."}
                 </p>
               </div>
             </div>
@@ -506,8 +506,8 @@ export function DocsPage({
             </h2>
             <p className="muted">
               {isId
-                ? "WebDAV, S3, dan Private Vault bekerja tanpa konfigurasi tambahan pada build self-signed. Untuk mengaktifkan Sign in with GLC di fork buatanmu, daftarkan aplikasi PKCE gratis di account.glcode.id/developer (otomatis ter-sandbox ke folder drive.app miliknya sendiri)."
-                : "Custom WebDAV, S3, and Private Vault work out-of-the-box on self-signed builds. To enable Sign in with GLC in your own fork, register a free PKCE app at account.glcode.id/developer (automatically sandboxed to its own drive.app folder)."}
+                ? "WebDAV, S3, dan Private Vault bekerja tanpa konfigurasi tambahan pada build self-signed. Untuk mengaktifkan Sign in with GL ID di fork buatanmu, daftarkan aplikasi PKCE gratis di account.glcode.id/developer (otomatis ter-sandbox ke folder drive.app miliknya sendiri)."
+                : "Custom WebDAV, S3, and Private Vault work out-of-the-box on self-signed builds. To enable Sign in with GL ID in your own fork, register a free PKCE app at account.glcode.id/developer (automatically sandboxed to its own drive.app folder)."}
             </p>
             <div className="dl-actions">
               <a

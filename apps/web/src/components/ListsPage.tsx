@@ -463,8 +463,8 @@ export function ListsPage({
                 onClick={onSignIn}
               >
                 {isId
-                  ? "Masuk GLC ID (jika list privat milikmu)"
-                  : "Sign in with GLC ID (if private)"}
+                  ? "Masuk GL ID (jika list privat milikmu)"
+                  : "Sign in with GL ID (if private)"}
               </button>
             )}
           </div>
@@ -796,7 +796,7 @@ export function ListsPage({
           ) : (
             canSignIn && (
               <button type="button" className="btn btn-primary" onClick={onSignIn}>
-                {isId ? "Masuk GLC ID untuk Berbagi List" : "Sign in with GLC ID to Share Lists"}
+                {isId ? "Masuk GL ID untuk Berbagi List" : "Sign in with GL ID to Share Lists"}
               </button>
             )
           )}
@@ -915,8 +915,8 @@ export function ListsPage({
           <div className="empty-state">
             <p>
               {isId
-                ? "Belum ada list publik yang cocok. Login GLC ID dan ubah salah satu kategorimu ke Publik untuk jadi yang pertama!"
-                : "No public lists match yet. Sign in with GLC ID and flip one of your categories to Public to be the first!"}
+                ? "Belum ada list publik yang cocok. Login GL ID dan ubah salah satu kategorimu ke Publik untuk jadi yang pertama!"
+                : "No public lists match yet. Sign in with GL ID and flip one of your categories to Public to be the first!"}
             </p>
           </div>
         ) : (
@@ -973,8 +973,8 @@ export function ListsPage({
         <div className="empty-state">
           <p>
             {isId
-              ? "Belum ada list atau kategori tersinkron. Sinkronkan dari aplikasi Komikumo dengan Akun GLC atau buat list baru di atas."
-              : "No synced categories or lists yet. Sync from Komikumo with your GLC Account or create a new list above."}
+              ? "Belum ada list atau kategori tersinkron. Sinkronkan dari aplikasi Komikumo dengan Akun GL atau buat list baru di atas."
+              : "No synced categories or lists yet. Sync from Komikumo with your GL Account or create a new list above."}
           </p>
         </div>
       ) : (

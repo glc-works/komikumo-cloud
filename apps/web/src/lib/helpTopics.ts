@@ -82,9 +82,9 @@ export const HELP_TOPICS: HelpTopicMeta[] = [
     titleId: "Sinkronisasi Lintas Device & Migrasi .tachibk",
     titleEn: "Multi-Device Cloud Sync & .tachibk Migration",
     summaryId:
-      "Setup GLC ID 500 MB gratis, WebDAV, S3/R2, pulihkan cadangan Mihon resmi, dan migrasi sumber tanpa hilang progres.",
+      "Setup GL ID 500 MB gratis, WebDAV, S3/R2, pulihkan cadangan Mihon resmi, dan migrasi sumber tanpa hilang progres.",
     summaryEn:
-      "Set up free 500 MB GLC ID, WebDAV, S3/R2, restore official Mihon backups, and lossless source migration.",
+      "Set up free 500 MB GL ID, WebDAV, S3/R2, restore official Mihon backups, and lossless source migration.",
     keywords: [
       "sync",
       "sinkronisasi",
