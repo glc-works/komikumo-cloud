@@ -218,7 +218,7 @@ export const I18N = {
     spoilerLabel: "Spoiler",
     postComment: "Post",
     spoilerBtn: "Spoiler — click to reveal",
-    signInPrompt: "Sign in with a GLC Account to rate or comment.",
+    signInPrompt: "Sign in with a GL Account to rate or comment.",
     previewBanner:
       "Catalog API is temporarily unreachable — showing preview data. App downloads work normally.",
     previewReadOnly: "Ratings and comments resume once the catalog API is reachable.",
@@ -562,7 +562,7 @@ export const I18N = {
     spoilerLabel: "ネタバレ",
     postComment: "投稿",
     spoilerBtn: "ネタバレ — クリックして表示",
-    signInPrompt: "評価やコメントには GLC アカウントでのサインインが必要です。",
+    signInPrompt: "評価やコメントには GL アカウントでのサインインが必要です。",
     previewBanner:
       "カタログ API に一時的に接続できません — プレビューを表示中。アプリのダウンロードは通常どおり利用できます。",
     previewReadOnly: "カタログ API 接続回復後に評価とコメントが再開されます。",
@@ -678,7 +678,7 @@ export const I18N = {
     spoilerLabel: "스포일러",
     postComment: "등록",
     spoilerBtn: "스포일러 — 클릭하여 보기",
-    signInPrompt: "평점이나 댓글을 남기려면 GLC 계정으로 로그인하세요.",
+    signInPrompt: "평점이나 댓글을 남기려면 GL 계정으로 로그인하세요.",
     previewBanner:
       "카탈로그 API에 일시적으로 연결할 수 없어 미리보기를 표시합니다. 앱 다운로드는 정상 작동합니다.",
     previewReadOnly: "카탈로그 API가 복구되면 평점과 댓글 기능이 다시 활성화됩니다.",
@@ -795,7 +795,7 @@ export const I18N = {
     spoilerLabel: "حرق أحداث",
     postComment: "نشر",
     spoilerBtn: "حرق أحداث — انقر للعرض",
-    signInPrompt: "سجّل الدخول بحساب GLC لتقييم الأعمال أو التعليق.",
+    signInPrompt: "سجّل الدخول بحساب GL لتقييم الأعمال أو التعليق.",
     previewBanner:
       "خادم الدليل غير متاح مؤقتاً — يتم عرض بيانات معاينة. تنزيلات التطبيق تعمل بشكل طبيعي.",
     previewReadOnly: "ستعود التقييمات والتعليقات فور عودة الاتصال بخادم الدليل.",

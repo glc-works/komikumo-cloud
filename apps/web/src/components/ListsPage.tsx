@@ -973,8 +973,8 @@ export function ListsPage({
         <div className="empty-state">
           <p>
             {isId
-              ? "Belum ada list atau kategori tersinkron. Sinkronkan dari aplikasi Komikumo dengan Akun GLC atau buat list baru di atas."
-              : "No synced categories or lists yet. Sync from Komikumo with your GLC Account or create a new list above."}
+              ? "Belum ada list atau kategori tersinkron. Sinkronkan dari aplikasi Komikumo dengan Akun GL atau buat list baru di atas."
+              : "No synced categories or lists yet. Sync from Komikumo with your GL Account or create a new list above."}
           </p>
         </div>
       ) : (

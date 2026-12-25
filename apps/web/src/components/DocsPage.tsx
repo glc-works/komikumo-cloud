@@ -330,8 +330,8 @@ export function DocsPage({
                     {isId ? "Pilih penyimpanan sync milikmu:" : "Choose your own sync storage:"}
                   </strong>{" "}
                   {isId
-                    ? "Buka Lainnya → Akun GLC untuk memakai GL ID gratis 500 MB (1-tap, tanpa kartu kredit), atau sambungkan WebDAV (Nextcloud/Koofr/NAS) maupun S3-compatible (Cloudflare R2, MinIO, Backblaze B2)."
-                    : "Open More → GLC Account to use a free 500 MB GL ID (1-tap, no credit card), or connect your own WebDAV (Nextcloud/Koofr/NAS) or S3-compatible bucket (Cloudflare R2, MinIO, Backblaze B2)."}
+                    ? "Buka Lainnya → Akun GL untuk memakai GL ID gratis 500 MB (1-tap, tanpa kartu kredit), atau sambungkan WebDAV (Nextcloud/Koofr/NAS) maupun S3-compatible (Cloudflare R2, MinIO, Backblaze B2)."
+                    : "Open More → GL Account to use a free 500 MB GL ID (1-tap, no credit card), or connect your own WebDAV (Nextcloud/Koofr/NAS) or S3-compatible bucket (Cloudflare R2, MinIO, Backblaze B2)."}
                 </li>
                 <li>
                   <strong>
