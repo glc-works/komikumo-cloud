@@ -77,7 +77,7 @@ test("/work/:id renders work title, synopsis, canonical, CreativeWorkSeries JSON
           canonicalTitle: "BERSERK",
           author: "MIURA Kentaro",
           synopsis: "★★★★✬ 9.15\n**Year:** 1989\n\n---\n\nHis name is Guts, the Black Swordsman.",
-          coverUrl: "https://api.komikumo.com/v1/media/covers/cov_1",
+          coverUrl: "/v1/media/covers/cov_1",
           tags: ["Action", "Dark Fantasy"],
           averageRating: 4.9,
           ratingCount: 42,
@@ -102,8 +102,9 @@ test("/work/:id renders work title, synopsis, canonical, CreativeWorkSeries JSON
   assert.ok(html.includes("<title>BERSERK — Komikumo</title>"));
   assert.ok(html.includes('<link rel="canonical" href="https://komikumo.com/work/wrk_berserk" />'));
   assert.ok(
-    html.includes('property="og:image" content="https://api.komikumo.com/v1/media/covers/cov_1"'),
+    html.includes('property="og:image" content="https://api.komikumo.test/v1/media/covers/cov_1"'),
   );
+  assert.ok(html.includes('"image":"https://api.komikumo.test/v1/media/covers/cov_1"'));
   assert.ok(html.includes('id="msync-route-jsonld"'));
   assert.ok(html.includes('"@type":"CreativeWorkSeries"'));
   assert.ok(html.includes('"ratingCount":42'));

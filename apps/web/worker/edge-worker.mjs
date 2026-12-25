@@ -85,8 +85,12 @@ function truncateText(text, maxLen = 160) {
   return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
 }
 
-function safeHttpsImage(url) {
-  return typeof url === "string" && /^https:\/\//i.test(url.trim()) ? url.trim() : DEFAULT_OG_IMAGE;
+function safeHttpsImage(url, apiOrigin = DEFAULT_API_ORIGIN) {
+  if (typeof url !== "string") return DEFAULT_OG_IMAGE;
+  const trimmed = url.trim();
+  if (/^https:\/\//i.test(trimmed)) return trimmed;
+  if (trimmed.startsWith("/v1/")) return `${apiOrigin}${trimmed}`;
+  return DEFAULT_OG_IMAGE;
 }
 
 function formatIsoDate(ms) {
@@ -219,7 +223,7 @@ async function loadIndexTemplate(request, env) {
   return res.text();
 }
 
-function buildWorkJsonLd(work, canonicalUrl) {
+function buildWorkJsonLd(work, canonicalUrl, apiOrigin) {
   const synopsis = work.synopsis ? truncateText(work.synopsis, 300) : "";
   const schema = {
     "@context": "https://schema.org",
@@ -233,8 +237,9 @@ function buildWorkJsonLd(work, canonicalUrl) {
   if (synopsis) {
     schema.description = synopsis;
   }
-  if (typeof work.coverUrl === "string" && /^https:\/\//i.test(work.coverUrl)) {
-    schema.image = work.coverUrl;
+  const coverImage = work.coverUrl ? safeHttpsImage(work.coverUrl, apiOrigin) : DEFAULT_OG_IMAGE;
+  if (coverImage !== DEFAULT_OG_IMAGE) {
+    schema.image = coverImage;
   }
   if (Array.isArray(work.tags) && work.tags.length > 0) {
     schema.genre = work.tags.slice(0, 12);
@@ -347,9 +352,9 @@ async function handleWorkRoute(workId, template, apiOrigin, fetchImpl, isHead) {
       robots: INDEX_ROBOTS,
       canonicalUrl,
       ogType: "article",
-      ogImage: safeHttpsImage(data.coverUrl),
+      ogImage: safeHttpsImage(data.coverUrl, apiOrigin),
       ogImageAlt: `${data.canonicalTitle} — Komikumo`,
-      jsonLd: buildWorkJsonLd(data, canonicalUrl),
+      jsonLd: buildWorkJsonLd(data, canonicalUrl, apiOrigin),
     },
     buildWorkBodyHtml(data),
   );
@@ -411,7 +416,7 @@ async function handleListRoute(slug, template, apiOrigin, fetchImpl, isHead) {
       robots: isPrivateOrNsfw ? NOINDEX_ROBOTS : INDEX_ROBOTS,
       canonicalUrl,
       ogType: "article",
-      ogImage: safeHttpsImage(coverUrl),
+      ogImage: safeHttpsImage(coverUrl, apiOrigin),
       ogImageAlt: title,
       jsonLd: null,
     },
@@ -448,6 +453,9 @@ async function handleCreatorSeriesRoute(slug, template, apiOrigin, fetchImpl, is
   const canonicalUrl = `${SITE_ORIGIN}/creators/${encodeURIComponent(canonicalSlug)}`;
   const title = `${series.title} — Komikumo Creators`;
   const fallbackDesc = `Baca komik orisinal ${series.title} oleh @${series.authorHandle || "kreator"} di Komikumo Creators.`;
+  const resolvedSeriesCover = isHidden
+    ? DEFAULT_OG_IMAGE
+    : safeHttpsImage(series.coverUrl, apiOrigin);
   const jsonLd = isHidden
     ? null
     : {
@@ -459,9 +467,7 @@ async function handleCreatorSeriesRoute(slug, template, apiOrigin, fetchImpl, is
           ? { author: { "@type": "Person", name: series.authorHandle } }
           : {}),
         description: truncateText(series.synopsis || fallbackDesc, 300),
-        ...(typeof series.coverUrl === "string" && /^https:\/\//i.test(series.coverUrl)
-          ? { image: series.coverUrl }
-          : {}),
+        ...(resolvedSeriesCover !== DEFAULT_OG_IMAGE ? { image: resolvedSeriesCover } : {}),
       };
   const bodyHtml =
     `<main style="max-width:720px;margin:0 auto;padding:24px">` +
@@ -478,7 +484,7 @@ async function handleCreatorSeriesRoute(slug, template, apiOrigin, fetchImpl, is
       robots: isHidden ? NOINDEX_ROBOTS : INDEX_ROBOTS,
       canonicalUrl,
       ogType: "article",
-      ogImage: isHidden ? DEFAULT_OG_IMAGE : safeHttpsImage(series.coverUrl),
+      ogImage: resolvedSeriesCover,
       ogImageAlt: title,
       jsonLd,
     },
