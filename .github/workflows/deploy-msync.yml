@@ -1,0 +1,46 @@
+name: Deploy MSync API
+
+# Manual deploy of the production stack (deploy/compose.yaml) on its app host; the work and the rollback are deploy/deploy.sh.
+# Needs, in the `production` environment: secrets DEPLOY_SSH_KEY and DEPLOY_KNOWN_HOSTS, variables DEPLOY_HOST and DEPLOY_USER.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-msync
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    env:
+      DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+    steps:
+      - name: Set up SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 "$RUNNER_TEMP/ssh"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/ssh/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$RUNNER_TEMP/ssh/known_hosts"
+          chmod 600 "$RUNNER_TEMP/ssh/key"
+
+      - name: Deploy (rolls back on the host if unhealthy)
+        run: |
+          ssh -i "$RUNNER_TEMP/ssh/key" -o UserKnownHostsFile="$RUNNER_TEMP/ssh/known_hosts" -o StrictHostKeyChecking=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" "$GITHUB_SHA"
+
+      - name: Check /health from outside
+        run: curl -fsS --retry 5 --retry-all-errors https://msync-api.glcode.id/health | grep -q '"status":"ok"'
+
+      - name: Clean up
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/ssh"
