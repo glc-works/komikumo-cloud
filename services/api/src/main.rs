@@ -2,6 +2,7 @@ mod admin;
 mod anilist;
 mod auth;
 mod creators;
+mod mcp;
 mod media;
 mod metrics;
 mod models;
