@@ -300,3 +300,14 @@ test("/sitemap.xml merges static pages with /v1/sitemap fast path and falls back
   const fallbackXml = await fallbackRes.text();
   assert.ok(fallbackXml.includes("<loc>https://komikumo.com/work/wrk_fallback</loc>"));
 });
+
+test("public/_headers security headers stay in sync with shared worker/sitePolicy.mjs", async () => {
+  const { SECURITY_HEADERS } = await import("../worker/sitePolicy.mjs");
+  const headersFile = fs.readFileSync(path.join(WEB_DIR, "public", "_headers"), "utf8");
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+    assert.ok(
+      headersFile.includes(`${name}: ${value}`),
+      `public/_headers missing or drifted header: ${name}`,
+    );
+  }
+});

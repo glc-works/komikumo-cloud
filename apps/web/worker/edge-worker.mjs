@@ -1,8 +1,13 @@
-const SITE_ORIGIN = "https://komikumo.com";
-const DEFAULT_API_ORIGIN = "https://api.komikumo.com";
-const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/assets/og-card.png`;
-const INDEX_ROBOTS = "index, follow, max-image-preview:large, max-snippet:-1";
-const NOINDEX_ROBOTS = "noindex, nofollow";
+import {
+  DEFAULT_API_ORIGIN,
+  INDEX_ROBOTS,
+  NOINDEX_ROBOTS,
+  OG_IMAGE_ID as DEFAULT_OG_IMAGE,
+  PUBLIC_STATIC_ROUTES,
+  SECURITY_HEADERS,
+  SITE_ORIGIN,
+} from "./sitePolicy.mjs";
+
 const API_TIMEOUT_MS = 4000;
 const SITEMAP_CACHE_SECONDS = 3600;
 const MAX_SITEMAP_URLS = 49000;
@@ -10,25 +15,7 @@ const FALLBACK_WORKS_PAGE_SIZE = 60;
 const FALLBACK_WORKS_MAX_PAGES = 25;
 const FALLBACK_WORKS_CONCURRENCY = 5;
 
-const SECURITY_HEADERS = {
-  "X-Content-Type-Options": "nosniff",
-  "Referrer-Policy": "strict-origin-when-cross-origin",
-  "X-Frame-Options": "DENY",
-  "Content-Security-Policy":
-    "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://account.glcode.id",
-};
-
-const TRAILING_SLASH_STATIC_PAGES = new Set([
-  "/download/",
-  "/docs/",
-  "/faq/",
-  "/creators/",
-  "/lists/",
-  "/plugin-builder/",
-  "/changelogs/",
-  "/support/",
-  "/privacy/",
-]);
+const TRAILING_SLASH_STATIC_PAGES = new Set(PUBLIC_STATIC_ROUTES.map((r) => `${r.path}/`));
 
 const STATIC_REDIRECTS = new Map([
   ["/index.html", "/"],
@@ -47,15 +34,7 @@ const STATIC_REDIRECTS = new Map([
 const NAV_LINKS_HTML =
   `<nav aria-label="Komikumo"><ul>` +
   `<li><a href="/">Katalog Komikumo</a></li>` +
-  `<li><a href="/download">Unduh Komikumo</a></li>` +
-  `<li><a href="/docs">Panduan</a></li>` +
-  `<li><a href="/faq">FAQ</a></li>` +
-  `<li><a href="/lists">List bacaan</a></li>` +
-  `<li><a href="/creators">Komikumo Creators</a></li>` +
-  `<li><a href="/plugin-builder">Plugin Builder</a></li>` +
-  `<li><a href="/changelogs">Changelog</a></li>` +
-  `<li><a href="/support">Dukung Komikumo</a></li>` +
-  `<li><a href="/privacy">Kebijakan Privasi</a></li>` +
+  PUBLIC_STATIC_ROUTES.map((r) => `<li><a href="${r.path}">${r.label}</a></li>`).join("") +
   `</ul></nav>`;
 
 function escapeHtml(value) {

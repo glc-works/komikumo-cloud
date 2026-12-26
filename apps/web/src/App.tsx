@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   clearSession,
   completeOidcCallbackIfPresent,
@@ -14,39 +14,53 @@ import {
   type StartOidcLoginOptions,
 } from "./oidc";
 import { AccountMenu } from "./components/AccountMenu";
-import {
-  CommunityDetail,
-  type CommentRecord,
-  type ReviewRecord,
-  type WorkChapterMetadata,
-  type WorkMetadataDetails,
-  type WorkSummary,
+import type {
+  CommentRecord,
+  ReviewRecord,
+  WorkChapterMetadata,
+  WorkMetadataDetails,
+  WorkSummary,
 } from "./components/CommunityDetail";
-import { AdminPage } from "./components/AdminPage";
-import { DownloadPage } from "./components/DownloadPage";
-import {
-  formatReadingStatus,
-  LibraryPage,
-  type ReadingStatus,
-  type UserLibraryEntry,
-} from "./components/LibraryPage";
-import {
-  ListsPage,
-  type ListVisibility,
-  type MyListsResponse,
-  type UserListSummary,
-} from "./components/ListsPage";
-import { DocsPage } from "./components/DocsPage";
-import { FaqPage } from "./components/FaqPage";
-import { ChangelogsPage } from "./components/ChangelogsPage";
-import { PluginBuilderPage } from "./components/PluginBuilderPage";
-import { CreatorsPage } from "./components/CreatorsPage";
-import { PrivacyPage } from "./components/PrivacyPage";
-import { SupportPage } from "./components/SupportPage";
+import type { UserLibraryEntry } from "./components/LibraryPage";
+import { formatReadingStatus, type ReadingStatus } from "./lib/readingStatus";
+import type { ListVisibility, MyListsResponse, UserListSummary } from "./components/ListsPage";
 import { TopRankingsSection, type GenreCount } from "./components/TopRankingsSection";
 import { UiSelect } from "./components/UiSelect";
 import { WorkCover } from "./components/WorkCover";
 import { CommandPalette } from "./components/CommandPalette";
+
+const CommunityDetail = lazy(() =>
+  import("./components/CommunityDetail").then((m) => ({ default: m.CommunityDetail })),
+);
+const AdminPage = lazy(() =>
+  import("./components/AdminPage").then((m) => ({ default: m.AdminPage })),
+);
+const DownloadPage = lazy(() =>
+  import("./components/DownloadPage").then((m) => ({ default: m.DownloadPage })),
+);
+const LibraryPage = lazy(() =>
+  import("./components/LibraryPage").then((m) => ({ default: m.LibraryPage })),
+);
+const ListsPage = lazy(() =>
+  import("./components/ListsPage").then((m) => ({ default: m.ListsPage })),
+);
+const DocsPage = lazy(() => import("./components/DocsPage").then((m) => ({ default: m.DocsPage })));
+const FaqPage = lazy(() => import("./components/FaqPage").then((m) => ({ default: m.FaqPage })));
+const ChangelogsPage = lazy(() =>
+  import("./components/ChangelogsPage").then((m) => ({ default: m.ChangelogsPage })),
+);
+const PluginBuilderPage = lazy(() =>
+  import("./components/PluginBuilderPage").then((m) => ({ default: m.PluginBuilderPage })),
+);
+const CreatorsPage = lazy(() =>
+  import("./components/CreatorsPage").then((m) => ({ default: m.CreatorsPage })),
+);
+const PrivacyPage = lazy(() =>
+  import("./components/PrivacyPage").then((m) => ({ default: m.PrivacyPage })),
+);
+const SupportPage = lazy(() =>
+  import("./components/SupportPage").then((m) => ({ default: m.SupportPage })),
+);
 import type { HelpTopicId } from "./lib/helpTopics";
 import { formatTagLabel } from "./lib/formatTag";
 import { cleanSynopsisPreview } from "./lib/formatSynopsis";
@@ -2072,169 +2086,181 @@ export function App() {
           </>
         )}
 
-        {page === "lists" && (
-          <ListsPage
-            lang={lang}
-            apiBase={API_BASE}
-            webReaderUrl={WEB_READER_URL}
-            token={token}
-            canSignIn={isOidcConfigured()}
-            listSlug={listSlug}
-            onSelectListSlug={(slug) => navigate("lists", null, null, slug)}
-            onSelectWork={(w) => {
-              setSelected(w);
-              setChapterFilter("");
-            }}
-            onSignIn={() => void startOidcLogin()}
-            onLoadedList={setActiveList}
-            onClonedToLibrary={() => setLibraryRefreshTick((v) => v + 1)}
-          />
+        <Suspense
+          fallback={
+            <div className="container loading-state" role="status">
+              {t.loadingShort}
+            </div>
+          }
+        >
+          {page === "lists" && (
+            <ListsPage
+              lang={lang}
+              apiBase={API_BASE}
+              webReaderUrl={WEB_READER_URL}
+              token={token}
+              canSignIn={isOidcConfigured()}
+              listSlug={listSlug}
+              onSelectListSlug={(slug) => navigate("lists", null, null, slug)}
+              onSelectWork={(w) => {
+                setSelected(w);
+                setChapterFilter("");
+              }}
+              onSignIn={() => void startOidcLogin()}
+              onLoadedList={setActiveList}
+              onClonedToLibrary={() => setLibraryRefreshTick((v) => v + 1)}
+            />
+          )}
+
+          {page === "library" && (
+            <LibraryPage
+              lang={lang}
+              token={token}
+              canSignIn={isOidcConfigured()}
+              apiBase={API_BASE}
+              webReaderUrl={WEB_READER_URL}
+              entries={libraryEntries}
+              loading={libraryLoading}
+              savingWorkId={librarySavingWorkId}
+              selectedWorkId={selected?.workId ?? null}
+              myLists={myLists}
+              onSelectWork={(w) => {
+                setSelected(w);
+                setChapterFilter("");
+              }}
+              onQuickIncrement={(entry) => {
+                const cur = entry.progressChapter ?? 0;
+                void handleSaveLibrary(entry.work.workId, {
+                  progressChapter: Math.floor(cur) + 1,
+                  status: entry.status === "plan_to_read" ? "reading" : entry.status,
+                });
+              }}
+              onSignIn={() => void startOidcLogin()}
+              onBrowseCatalog={() => navigate("community", null)}
+              onOpenList={(slug) => navigate("lists", null, null, slug)}
+              onBrowseLists={() => navigate("lists", null, null, null)}
+              onUpdateList={handleUpdateMyList}
+              labels={t}
+            />
+          )}
+
+          {page === "admin" && (
+            <AdminPage
+              key={token}
+              lang={lang}
+              apiBase={API_BASE}
+              token={token}
+              canSignIn={isOidcConfigured()}
+              onSignIn={() => void startOidcLogin()}
+              onOpenWork={(workId) => navigate("community", workId)}
+            />
+          )}
+
+          {page === "download" && (
+            <DownloadPage
+              lang={lang}
+              channel={releaseChannel}
+              onChannelChange={setReleaseChannel}
+              feed={releaseFeed}
+              stableFeed={stableFeed}
+              msyncReleases={msyncReleases}
+              onNavigateDocs={() => navigate("docs")}
+              onNavigateChangelogs={() => navigate("changelogs")}
+            />
+          )}
+
+          {page === "creators" && (
+            <CreatorsPage
+              lang={lang}
+              apiBase={API_BASE}
+              token={token}
+              creatorSlug={creatorSlug}
+              onSelectSlug={(slug) => navigate("creators", null, slug)}
+              onSignIn={() => void startOidcLogin()}
+            />
+          )}
+
+          {page === "plugin-builder" && <PluginBuilderPage lang={lang} apiBase={API_BASE} />}
+
+          {page === "docs" && (
+            <DocsPage
+              lang={lang}
+              initialTopic={docTopic}
+              onNavigateDownload={() => navigate("download")}
+              onNavigateFaq={() => navigate("faq")}
+            />
+          )}
+
+          {page === "faq" && <FaqPage lang={lang} />}
+
+          {page === "changelogs" && <ChangelogsPage lang={lang} feed={releaseFeed} />}
+
+          {page === "support" && (
+            <SupportPage lang={lang} onNavigateCreators={() => navigate("creators")} />
+          )}
+
+          {page === "privacy" && <PrivacyPage lang={lang} />}
+        </Suspense>
+
+        {selected && (
+          <Suspense fallback={null}>
+            <CommunityDetail
+              selected={selected}
+              onClose={() => {
+                setSelected(null);
+                if (page === "community" && routeWorkId) {
+                  navigate("community", null);
+                }
+              }}
+              onSelectWork={(nextWork) => {
+                setSelected(nextWork);
+                setChapterFilter("");
+                if (page === "community") {
+                  navigate("community", nextWork.workId);
+                }
+              }}
+              fallbackSimilarWorks={fallbackSimilarWorks}
+              details={workDetails}
+              token={token}
+              canSignIn={isOidcConfigured()}
+              onSignIn={() => void startOidcLogin()}
+              libraryEntry={libraryMap.get(selected.workId) ?? null}
+              librarySaving={librarySavingWorkId === selected.workId}
+              onSaveLibrary={(payload) => {
+                void handleSaveLibrary(selected.workId, payload);
+              }}
+              onRemoveLibrary={() => {
+                void handleRemoveLibrary(selected.workId);
+              }}
+              isPreviewMode={apiOffline}
+              webReaderUrl={WEB_READER_URL}
+              apiBase={API_BASE}
+              chapters={chapters}
+              stars={stars}
+              setStars={setStars}
+              reviewText={reviewText}
+              setReviewText={setReviewText}
+              reviews={reviews}
+              comments={comments}
+              commentSort={commentSort}
+              setCommentSort={setCommentSort}
+              onVoteComment={(cid) => void handleVoteComment(cid)}
+              chapterFilter={chapterFilter}
+              setChapterFilter={setChapterFilter}
+              commentBody={commentBody}
+              setCommentBody={setCommentBody}
+              commentChapter={commentChapter}
+              setCommentChapter={setCommentChapter}
+              commentSpoiler={commentSpoiler}
+              setCommentSpoiler={setCommentSpoiler}
+              revealed={revealed}
+              onReveal={(id) => setRevealed((prev) => ({ ...prev, [id]: true }))}
+              onRateSubmit={(e) => void handleRateSubmit(e)}
+              onCommentSubmit={(e) => void handleCommentSubmit(e)}
+              labels={t}
+            />
+          </Suspense>
         )}
-
-        {page === "library" && (
-          <LibraryPage
-            lang={lang}
-            token={token}
-            canSignIn={isOidcConfigured()}
-            apiBase={API_BASE}
-            webReaderUrl={WEB_READER_URL}
-            entries={libraryEntries}
-            loading={libraryLoading}
-            savingWorkId={librarySavingWorkId}
-            selectedWorkId={selected?.workId ?? null}
-            myLists={myLists}
-            onSelectWork={(w) => {
-              setSelected(w);
-              setChapterFilter("");
-            }}
-            onQuickIncrement={(entry) => {
-              const cur = entry.progressChapter ?? 0;
-              void handleSaveLibrary(entry.work.workId, {
-                progressChapter: Math.floor(cur) + 1,
-                status: entry.status === "plan_to_read" ? "reading" : entry.status,
-              });
-            }}
-            onSignIn={() => void startOidcLogin()}
-            onBrowseCatalog={() => navigate("community", null)}
-            onOpenList={(slug) => navigate("lists", null, null, slug)}
-            onBrowseLists={() => navigate("lists", null, null, null)}
-            onUpdateList={handleUpdateMyList}
-            labels={t}
-          />
-        )}
-
-        {page === "admin" && (
-          <AdminPage
-            key={token}
-            lang={lang}
-            apiBase={API_BASE}
-            token={token}
-            canSignIn={isOidcConfigured()}
-            onSignIn={() => void startOidcLogin()}
-            onOpenWork={(workId) => navigate("community", workId)}
-          />
-        )}
-
-        {page === "download" && (
-          <DownloadPage
-            lang={lang}
-            channel={releaseChannel}
-            onChannelChange={setReleaseChannel}
-            feed={releaseFeed}
-            stableFeed={stableFeed}
-            msyncReleases={msyncReleases}
-            onNavigateDocs={() => navigate("docs")}
-            onNavigateChangelogs={() => navigate("changelogs")}
-          />
-        )}
-
-        {page === "creators" && (
-          <CreatorsPage
-            lang={lang}
-            apiBase={API_BASE}
-            token={token}
-            creatorSlug={creatorSlug}
-            onSelectSlug={(slug) => navigate("creators", null, slug)}
-            onSignIn={() => void startOidcLogin()}
-          />
-        )}
-
-        {page === "plugin-builder" && <PluginBuilderPage lang={lang} apiBase={API_BASE} />}
-
-        {page === "docs" && (
-          <DocsPage
-            lang={lang}
-            initialTopic={docTopic}
-            onNavigateDownload={() => navigate("download")}
-            onNavigateFaq={() => navigate("faq")}
-          />
-        )}
-
-        {page === "faq" && <FaqPage lang={lang} />}
-
-        {page === "changelogs" && <ChangelogsPage lang={lang} feed={releaseFeed} />}
-
-        {page === "support" && (
-          <SupportPage lang={lang} onNavigateCreators={() => navigate("creators")} />
-        )}
-
-        {page === "privacy" && <PrivacyPage lang={lang} />}
-
-        <CommunityDetail
-          selected={selected}
-          onClose={() => {
-            setSelected(null);
-            if (page === "community" && routeWorkId) {
-              navigate("community", null);
-            }
-          }}
-          onSelectWork={(nextWork) => {
-            setSelected(nextWork);
-            setChapterFilter("");
-            if (page === "community") {
-              navigate("community", nextWork.workId);
-            }
-          }}
-          fallbackSimilarWorks={fallbackSimilarWorks}
-          details={workDetails}
-          token={token}
-          canSignIn={isOidcConfigured()}
-          onSignIn={() => void startOidcLogin()}
-          libraryEntry={selected ? (libraryMap.get(selected.workId) ?? null) : null}
-          librarySaving={Boolean(selected && librarySavingWorkId === selected.workId)}
-          onSaveLibrary={(payload) => {
-            if (selected) void handleSaveLibrary(selected.workId, payload);
-          }}
-          onRemoveLibrary={() => {
-            if (selected) void handleRemoveLibrary(selected.workId);
-          }}
-          isPreviewMode={apiOffline}
-          webReaderUrl={WEB_READER_URL}
-          apiBase={API_BASE}
-          chapters={chapters}
-          stars={stars}
-          setStars={setStars}
-          reviewText={reviewText}
-          setReviewText={setReviewText}
-          reviews={reviews}
-          comments={comments}
-          commentSort={commentSort}
-          setCommentSort={setCommentSort}
-          onVoteComment={(cid) => void handleVoteComment(cid)}
-          chapterFilter={chapterFilter}
-          setChapterFilter={setChapterFilter}
-          commentBody={commentBody}
-          setCommentBody={setCommentBody}
-          commentChapter={commentChapter}
-          setCommentChapter={setCommentChapter}
-          commentSpoiler={commentSpoiler}
-          setCommentSpoiler={setCommentSpoiler}
-          revealed={revealed}
-          onReveal={(id) => setRevealed((prev) => ({ ...prev, [id]: true }))}
-          onRateSubmit={(e) => void handleRateSubmit(e)}
-          onCommentSubmit={(e) => void handleCommentSubmit(e)}
-          labels={t}
-        />
       </div>
 
       <footer className="site-footer">

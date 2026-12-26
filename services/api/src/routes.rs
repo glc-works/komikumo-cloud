@@ -2316,7 +2316,17 @@ async fn upload_creator_media(
 async fn get_creator_media(
     State(state): State<AppState>,
     Path(asset_id): Path<String>,
-) -> Result<impl IntoResponse, StatusCode> {
+) -> Result<axum::response::Response, StatusCode> {
+    if let Some(cdn_url) = state.media.public_asset_url(&asset_id) {
+        return Ok((
+            StatusCode::FOUND,
+            [
+                (header::LOCATION, cdn_url),
+                (header::CACHE_CONTROL, "public, max-age=86400".to_string()),
+            ],
+        )
+            .into_response());
+    }
     let (content_type, bytes) = state.media.get(&asset_id).await.map_err(|err| match err {
         MediaError::NotFound => StatusCode::NOT_FOUND,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
@@ -2331,13 +2341,24 @@ async fn get_creator_media(
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
         ],
         bytes,
-    ))
+    )
+        .into_response())
 }
 
 async fn get_catalog_cover(
     State(state): State<AppState>,
     Path(cover_id): Path<String>,
-) -> Result<impl IntoResponse, StatusCode> {
+) -> Result<axum::response::Response, StatusCode> {
+    if let Some(cdn_url) = state.media.public_cover_url(&cover_id) {
+        return Ok((
+            StatusCode::FOUND,
+            [
+                (header::LOCATION, cdn_url),
+                (header::CACHE_CONTROL, "public, max-age=86400".to_string()),
+            ],
+        )
+            .into_response());
+    }
     let (content_type, bytes) =
         state
             .media
@@ -2361,7 +2382,8 @@ async fn get_catalog_cover(
             ),
         ],
         bytes,
-    ))
+    )
+        .into_response())
 }
 
 async fn report_creator_series(
@@ -6280,5 +6302,197 @@ mod tests {
             .filter_map(|v| v["slug"].as_str())
             .collect();
         assert_eq!(creator_slugs, vec!["kumo-original"]);
+    }
+
+    #[tokio::test]
+    async fn pg_api_wave2_rollups_gin_tags_and_batched_catalog_check() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let CatalogBackend::Postgres(pg) = store.as_ref() else {
+            panic!("expected postgres backend");
+        };
+        let pool = pg.pool();
+        let now_ms: i64 = 1_766_650_000_000;
+
+        sqlx::query(
+            r#"
+            INSERT INTO canonical_works (
+                work_id, canonical_title, normalized_title, author, synopsis, cover_url,
+                mal_id, canonical_tags, created_at_ms, updated_at_ms
+            )
+            VALUES
+              ('wrk_w2_manhwa', 'Tower of Clouds', 'tower of clouds', 'Author A', 'Desc A', '/v1/media/covers/cov_00000000000000000000000000000001',
+               10001, ARRAY['Slice-of-Life', 'Long_Strip', 'Manhwa'], $1, $1),
+              ('wrk_w2_manga', 'Blade of Wind', 'blade of wind', 'Author B', 'Desc B', '/v1/media/covers/cov_00000000000000000000000000000002',
+               10002, ARRAY['Action', 'Adventure'], $1, $1)
+            "#,
+        )
+        .bind(now_ms)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            r#"
+            INSERT INTO work_aliases (work_id, normalized_alias, raw_title)
+            VALUES ('wrk_w2_manga', 'kaze no yaiba', 'Kaze no Yaiba')
+            "#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // Submit ratings through HTTP API to exercise auth + work_stats trigger end-to-end.
+        for (tok, stars) in [("dev:reader1", 5), ("dev:reader2", 4)] {
+            let rate_res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("PUT")
+                        .uri("/v1/works/wrk_w2_manhwa/rating")
+                        .header("content-type", "application/json")
+                        .header("authorization", format!("Bearer {tok}"))
+                        .body(Body::from(
+                            serde_json::json!({ "stars": stars }).to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(rate_res.status(), StatusCode::OK);
+        }
+
+        sqlx::query(
+            r#"
+            INSERT INTO work_comments (id, work_id, user_sub, author_handle, body, created_at_ms, deleted_at_ms)
+            VALUES
+              ('c_vis', 'wrk_w2_manhwa', 'dev:reader1', 'cid', 'Great!', $1, NULL),
+              ('c_del', 'wrk_w2_manhwa', 'dev:reader2', 'rin', 'Deleted', $1, $1)
+            "#,
+        )
+        .bind(now_ms)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            r#"
+            INSERT INTO work_chapters (work_id, chapter_number, chapter_title, updated_at_ms)
+            VALUES
+              ('wrk_w2_manhwa', 1.0, 'Ch 1', $1),
+              ('wrk_w2_manhwa', 42.5, 'Ch 42.5', $1)
+            "#,
+        )
+        .bind(now_ms)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            r#"
+            INSERT INTO user_reading_list (user_sub, work_id, status, is_favorite, updated_at_ms)
+            VALUES ('dev:reader1', 'wrk_w2_manhwa', 'reading', TRUE, $1)
+            "#,
+        )
+        .bind(now_ms)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // 1. GIN tag + format filter via GET /v1/works
+        let works_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/works?tag=slice%20of%20life&format=manhwa")
+                    .header("authorization", "Bearer dev:reader1")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(works_res.status(), StatusCode::OK);
+        let works_body: serde_json::Value =
+            serde_json::from_slice(&works_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        let items = works_body["works"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["workId"], "wrk_w2_manhwa");
+        assert_eq!(items[0]["averageRating"], 4.5);
+        assert_eq!(items[0]["ratingCount"], 2);
+        assert_eq!(items[0]["commentCount"], 1);
+        assert_eq!(items[0]["chapterCount"], 2);
+        assert_eq!(items[0]["latestChapter"], 42.5);
+        assert_eq!(items[0]["userRating"], 5);
+
+        // 2. Rankings via work_stats rollup + GIN format filter
+        let rank_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/rankings?genre=slice-of-life&format=manhwa")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rank_res.status(), StatusCode::OK);
+        let rank_body: serde_json::Value =
+            serde_json::from_slice(&rank_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        let entries = rank_body["rankings"].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["work"]["workId"], "wrk_w2_manhwa");
+        assert_eq!(entries[0]["readerCount"], 1);
+
+        // 3. Batched POST /v1/catalog/check resolves MAL ID, alias, and unknown in one batch
+        let check_payload = serde_json::json!({
+            "items": [
+                { "key": "k_mal", "normalizedTitle": "tower of clouds", "externalIds": { "mal": 10001 }, "localMaxChapter": 50.0, "localChapterCount": 50 },
+                { "key": "k_alias", "normalizedTitle": "kaze no yaiba", "localMaxChapter": 1.0, "localChapterCount": 1 },
+                { "key": "k_missing", "normalizedTitle": "completely unknown title 99999" }
+            ]
+        });
+        let check_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/works/catalog-check")
+                    .header("content-type", "application/json")
+                    .header("authorization", "Bearer dev:reader1")
+                    .body(Body::from(check_payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(check_res.status(), StatusCode::OK);
+        let check_body: serde_json::Value =
+            serde_json::from_slice(&check_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        let results = check_body["results"].as_array().unwrap();
+        assert_eq!(results.len(), 3);
+        assert_eq!(results[0]["key"], "k_mal");
+        assert_eq!(results[0]["exists"], true);
+        assert_eq!(results[0]["serverChapterCount"], 2);
+        assert_eq!(results[0]["serverLatestChapter"], 42.5);
+        assert_eq!(results[0]["work"]["userRating"], 5);
+        assert_eq!(results[1]["key"], "k_alias");
+        assert_eq!(results[1]["exists"], true);
+        assert_eq!(results[1]["work"]["workId"], "wrk_w2_manga");
+        assert_eq!(results[1]["aliases"][0], "Kaze no Yaiba");
+        assert_eq!(results[2]["key"], "k_missing");
+        assert_eq!(results[2]["exists"], false);
+
+        // 4. Advisory lock mutual exclusion across connections
+        let lock1 = pg.try_acquire_advisory_lock(777_001).await.unwrap();
+        assert!(lock1.is_some());
+        let lock2 = pg.try_acquire_advisory_lock(777_001).await.unwrap();
+        assert!(lock2.is_none());
+        lock1.unwrap().release().await;
+        let lock3 = pg.try_acquire_advisory_lock(777_001).await.unwrap();
+        assert!(lock3.is_some());
+        lock3.unwrap().release().await;
     }
 }

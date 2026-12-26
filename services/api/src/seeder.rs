@@ -201,7 +201,26 @@ pub fn spawn_anilist_catalog_seeder(store: Arc<CatalogBackend>) {
             return;
         };
 
+        const SEEDER_ADVISORY_LOCK_KEY: i64 = 0x4B4D_5345_4544_0001;
+
         loop {
+            let worker_lock = match store
+                .try_acquire_worker_lock(SEEDER_ADVISORY_LOCK_KEY)
+                .await
+            {
+                Ok(Some(guard)) => guard,
+                Ok(None) => {
+                    tracing::debug!("Another replica holds AniList seeder lock; skipping pass");
+                    tokio::time::sleep(Duration::from_secs(600)).await;
+                    continue;
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "Failed to acquire AniList seeder advisory lock");
+                    tokio::time::sleep(Duration::from_secs(300)).await;
+                    continue;
+                }
+            };
+
             let mut total_upserted = 0usize;
             let mut pages_fetched = 0usize;
             let mut hit_transient_error = false;
@@ -340,6 +359,8 @@ pub fn spawn_anilist_catalog_seeder(store: Arc<CatalogBackend>) {
                     "AniList catalog seeder pass finished"
                 );
             }
+
+            worker_lock.release().await;
 
             // Retry sooner after transient errors; otherwise re-check every 6 hours.
             let next_sleep = if hit_transient_error {

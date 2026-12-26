@@ -5,19 +5,11 @@ import { PRIVACY_INTRO, PRIVACY_SECTIONS } from "./privacyPolicy.ts";
 import { FALLBACK_MSYNC_RELEASES, FALLBACK_STABLE_FEED } from "./releases.ts";
 import { type PageRoute, routeToPath } from "./routing.ts";
 import { buildRouteSeo, type RouteSeoMetadata, SITE_ORIGIN } from "./seo.ts";
+import { PUBLIC_STATIC_ROUTES } from "../../worker/sitePolicy.mjs";
 
 /** Public routes that get their own HTML file at build time, with the link text used for them. */
-export const PRERENDERED_PAGES: ReadonlyArray<{ page: PageRoute; label: string }> = [
-  { page: "download", label: "Unduh Komikumo" },
-  { page: "docs", label: "Panduan" },
-  { page: "faq", label: "FAQ" },
-  { page: "lists", label: "List bacaan" },
-  { page: "creators", label: "Komikumo Creators" },
-  { page: "plugin-builder", label: "Plugin Builder" },
-  { page: "changelogs", label: "Changelog" },
-  { page: "support", label: "Dukung Komikumo" },
-  { page: "privacy", label: "Kebijakan Privasi" },
-];
+export const PRERENDERED_PAGES: ReadonlyArray<{ page: PageRoute; label: string }> =
+  PUBLIC_STATIC_ROUTES.map(({ page, label }) => ({ page, label }));
 
 const ROOT_MARKER = '<div id="root"></div>';
 

@@ -149,7 +149,23 @@ fn spawn_cover_backfill_worker(store: Arc<CatalogBackend>, media: Arc<MediaStore
         let mut attempted: HashMap<String, Instant> = HashMap::new();
         let retry_cooldown = Duration::from_secs(12 * 3600);
 
+        const COVER_BACKFILL_LOCK_KEY: i64 = 0x4B4D_434F_5652_0002;
+
         loop {
+            let worker_lock = match store.try_acquire_worker_lock(COVER_BACKFILL_LOCK_KEY).await {
+                Ok(Some(guard)) => guard,
+                Ok(None) => {
+                    tracing::debug!("Another replica holds cover backfill lock; skipping sweep");
+                    tokio::time::sleep(Duration::from_secs(300)).await;
+                    continue;
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "Failed to acquire cover backfill advisory lock");
+                    tokio::time::sleep(Duration::from_secs(300)).await;
+                    continue;
+                }
+            };
+
             let now = Instant::now();
             attempted.retain(|_, ts| now.duration_since(*ts) < retry_cooldown);
 
@@ -213,6 +229,8 @@ fn spawn_cover_backfill_worker(store: Arc<CatalogBackend>, media: Arc<MediaStore
                     tracing::warn!(error = %err, "Cover mirror backfill query failed");
                 }
             }
+
+            worker_lock.release().await;
 
             let sleep_secs = if had_backlog { 60 } else { 1800 };
             tokio::time::sleep(Duration::from_secs(sleep_secs)).await;

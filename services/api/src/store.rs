@@ -2724,6 +2724,19 @@ impl CatalogStore {
     }
 }
 
+pub enum WorkerLockGuard {
+    Noop,
+    Postgres(crate::pg_store::PgAdvisoryLock),
+}
+
+impl WorkerLockGuard {
+    pub async fn release(self) {
+        if let Self::Postgres(lock) = self {
+            lock.release().await;
+        }
+    }
+}
+
 pub enum CatalogBackend {
     Memory(Box<CatalogStore>),
     Postgres(PgCatalogStore),
@@ -2736,6 +2749,19 @@ impl CatalogBackend {
 
     pub fn postgres(pg: PgCatalogStore) -> Self {
         Self::Postgres(pg)
+    }
+
+    pub async fn try_acquire_worker_lock(
+        &self,
+        key: i64,
+    ) -> Result<Option<WorkerLockGuard>, sqlx::Error> {
+        match self {
+            Self::Memory(_) => Ok(Some(WorkerLockGuard::Noop)),
+            Self::Postgres(pg) => Ok(pg
+                .try_acquire_advisory_lock(key)
+                .await?
+                .map(WorkerLockGuard::Postgres)),
+        }
     }
 
     pub async fn resolve_or_create(

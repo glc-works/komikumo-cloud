@@ -14,15 +14,41 @@ const prerenderPages = {
     for (const [file, html] of renderStaticPages(template)) {
       fs.writeFileSync(path.join(outDir, file), html);
     }
-    fs.copyFileSync(
-      path.resolve(import.meta.dirname, "worker/edge-worker.mjs"),
-      path.join(outDir, "_worker.js"),
-    );
+    const policySrc = fs
+      .readFileSync(path.resolve(import.meta.dirname, "worker/sitePolicy.mjs"), "utf8")
+      .replace(/^export\s+/gm, "");
+    const workerSrc = fs
+      .readFileSync(path.resolve(import.meta.dirname, "worker/edge-worker.mjs"), "utf8")
+      .replace(
+        /import\s*\{[\s\S]*?\}\s*from\s*["']\.\/sitePolicy\.mjs["'];?\s*/,
+        `${policySrc}\nconst DEFAULT_OG_IMAGE = OG_IMAGE_ID;\n`,
+      );
+    fs.writeFileSync(path.join(outDir, "_worker.js"), workerSrc);
   },
 };
 
 export default defineConfig({
   plugins: [react(), prerenderPages],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: "react-vendor",
+              test: /node_modules\/(react|react-dom|scheduler)\//,
+              priority: 20,
+            },
+            {
+              name: "ui-sdk",
+              test: /node_modules\/@ui-sdk\//,
+              priority: 15,
+            },
+          ],
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
   },
