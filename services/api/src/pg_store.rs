@@ -6,6 +6,7 @@ use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use crate::anilist::AnilistEnrichment;
+use crate::dedup::{merge_works, redirects, AnilistIdentity};
 use crate::models::{
     AdminChapterRow, AdminChapterSort, AdminOverviewResponse, CanonicalWorkFingerprint,
     CatalogCheckItem, CatalogCheckResult, CatalogProposal, CatalogProposalPayload,
@@ -48,6 +49,7 @@ const MIGRATION_0008: &str = include_str!("../migrations/0008_catalog_seeder_sig
 const MIGRATION_0009: &str = include_str!("../migrations/0009_user_lists.sql");
 const MIGRATION_0010: &str = include_str!("../migrations/0010_catalog_and_library_indexes.sql");
 const MIGRATION_0011: &str = include_str!("../migrations/0011_catalog_proposals.sql");
+const MIGRATION_0012: &str = include_str!("../migrations/0012_work_redirects.sql");
 
 #[derive(Clone)]
 pub struct PgCatalogStore {
@@ -73,6 +75,7 @@ impl PgCatalogStore {
         sqlx::raw_sql(MIGRATION_0009).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0010).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0011).execute(&pool).await?;
+        sqlx::raw_sql(MIGRATION_0012).execute(&pool).await?;
         Ok(Self { pool })
     }
 
@@ -109,7 +112,8 @@ impl PgCatalogStore {
     }
 
     /// `verified` marks AniList data from the seeder, which may merge into the work holding its ID
-    /// under any title. Everyone else merges only when title and IDs agree.
+    /// under any title but never into one whose IDs differ. Everyone else merges only when title and
+    /// IDs agree.
     async fn resolve_or_create_tx(
         &self,
         req: &WorkResolveRequest,
@@ -134,6 +138,7 @@ impl PgCatalogStore {
         } else {
             match match_candidates(&mut tx, &query, &candidates).await? {
                 Some(found) if !found.agrees && !verified => return Ok(found.work_id),
+                Some(found) if !found.agrees => None,
                 found => found.map(|m| m.work_id),
             }
         };
@@ -1364,160 +1369,34 @@ impl PgCatalogStore {
         viewer_sub: Option<&str>,
         touch_updated_at: bool,
     ) -> Result<Option<WorkSummary>, sqlx::Error> {
-        let existing: Option<(String, String, Option<String>, Vec<String>)> = sqlx::query_as(
-            "SELECT canonical_title, normalized_title, cover_url, canonical_tags FROM canonical_works WHERE work_id = $1",
-        )
+        let identity = AnilistIdentity::new(&enrichment);
+        let Some(work) = sqlx::query(&format!(
+            "SELECT {CANDIDATE_COLUMNS} FROM canonical_works w WHERE w.work_id = $1"
+        ))
         .bind(work_id)
         .fetch_optional(&self.pool)
-        .await?;
-        let Some((dup_title, dup_norm_title, mut existing_cover, mut existing_tags)) = existing
+        .await?
+        .map(row_to_candidate)
+        .transpose()?
         else {
             return Ok(None);
         };
+        if !identity.describes(
+            &work.titles[0],
+            work.normalized_author.as_deref(),
+            &work.ids,
+        ) {
+            return self.get_work(work_id, viewer_sub).await;
+        }
 
-        // Auto-dedup: if enrichment's AniList or MAL ID already belongs to another canonical work,
-        // merge this duplicate's aliases, chapters, ratings, comments, trackers, and sources into it.
-        let colliding_primary: Option<String> =
-            if enrichment.external_ids.anilist.is_some() || enrichment.external_ids.mal.is_some() {
-                sqlx::query_scalar(
-                    r#"
-                    SELECT work_id FROM canonical_works
-                    WHERE work_id <> $1
-                      AND (
-                          ($2::BIGINT IS NOT NULL AND anilist_id = $2)
-                          OR ($3::BIGINT IS NOT NULL AND mal_id = $3)
-                      )
-                    ORDER BY created_at_ms ASC
-                    LIMIT 1
-                    "#,
-                )
-                .bind(work_id)
-                .bind(enrichment.external_ids.anilist)
-                .bind(enrichment.external_ids.mal)
-                .fetch_optional(&self.pool)
-                .await?
-            } else {
-                None
-            };
-
-        let target_work_id = if let Some(primary_id) = colliding_primary {
-            let mut tx = self.pool.begin().await?;
-            if !dup_norm_title.is_empty() {
-                let _ = sqlx::query(
-                    r#"
-                    INSERT INTO work_aliases (work_id, normalized_alias, raw_title, source_kind)
-                    VALUES ($1, $2, $3, 'merged')
-                    ON CONFLICT (work_id, normalized_alias) DO NOTHING
-                    "#,
-                )
-                .bind(&primary_id)
-                .bind(&dup_norm_title)
-                .bind(&dup_title)
-                .execute(&mut *tx)
-                .await;
-            }
-            let _ = sqlx::query(
-                r#"
-                INSERT INTO work_aliases (work_id, normalized_alias, raw_title, source_kind)
-                SELECT $1, normalized_alias, raw_title, source_kind
-                FROM work_aliases WHERE work_id = $2
-                ON CONFLICT (work_id, normalized_alias) DO NOTHING
-                "#,
-            )
-            .bind(&primary_id)
-            .bind(work_id)
-            .execute(&mut *tx)
-            .await;
-            let _ = sqlx::query(
-                r#"
-                INSERT INTO work_chapters (work_id, chapter_key, chapter_number, volume_number, chapter_title, published_at_ms, created_at_ms, updated_at_ms)
-                SELECT $1, chapter_key, chapter_number, volume_number, chapter_title, published_at_ms, created_at_ms, updated_at_ms
-                FROM work_chapters WHERE work_id = $2
-                ON CONFLICT (work_id, chapter_key) DO NOTHING
-                "#,
-            )
-            .bind(&primary_id)
-            .bind(work_id)
-            .execute(&mut *tx)
-            .await;
-            let _ = sqlx::query(
-                r#"
-                INSERT INTO work_ratings (work_id, user_sub, author_handle, stars, review, updated_at_ms)
-                SELECT $1, user_sub, author_handle, stars, review, updated_at_ms
-                FROM work_ratings WHERE work_id = $2
-                ON CONFLICT (work_id, user_sub) DO NOTHING
-                "#,
-            )
-            .bind(&primary_id)
-            .bind(work_id)
-            .execute(&mut *tx)
-            .await;
-            let _ = sqlx::query("UPDATE work_comments SET work_id = $1 WHERE work_id = $2")
-                .bind(&primary_id)
-                .bind(work_id)
-                .execute(&mut *tx)
-                .await;
-            let _ = sqlx::query(
-                r#"
-                INSERT INTO work_tracker_listings (work_id, tracker, remote_id, listed_title, url, updated_at_ms)
-                SELECT $1, tracker, remote_id, listed_title, url, updated_at_ms
-                FROM work_tracker_listings WHERE work_id = $2
-                ON CONFLICT (work_id, tracker) DO NOTHING
-                "#,
-            )
-            .bind(&primary_id)
-            .bind(work_id)
-            .execute(&mut *tx)
-            .await;
-            let _ = sqlx::query(
-                r#"
-                INSERT INTO work_official_links (work_id, url, site, lang)
-                SELECT $1, url, site, lang
-                FROM work_official_links WHERE work_id = $2
-                ON CONFLICT (work_id, url) DO NOTHING
-                "#,
-            )
-            .bind(&primary_id)
-            .bind(work_id)
-            .execute(&mut *tx)
-            .await;
-            let _ = sqlx::query(
-                r#"
-                INSERT INTO work_source_availability (work_id, source_key, lang, latest_chapter, report_count, updated_at_ms)
-                SELECT $1, source_key, lang, latest_chapter, report_count, updated_at_ms
-                FROM work_source_availability WHERE work_id = $2
-                ON CONFLICT (work_id, source_key) DO UPDATE SET
-                    report_count = work_source_availability.report_count + EXCLUDED.report_count,
-                    latest_chapter = GREATEST(
-                        COALESCE(work_source_availability.latest_chapter, 0),
-                        COALESCE(EXCLUDED.latest_chapter, 0)
-                    )
-                "#,
-            )
-            .bind(&primary_id)
-            .bind(work_id)
-            .execute(&mut *tx)
-            .await;
-            let _ = sqlx::query("DELETE FROM canonical_works WHERE work_id = $1")
-                .bind(work_id)
-                .execute(&mut *tx)
-                .await;
-            tx.commit().await?;
-            if let Some((cov, tags)) = sqlx::query_as::<_, (Option<String>, Vec<String>)>(
-                "SELECT cover_url, canonical_tags FROM canonical_works WHERE work_id = $1",
-            )
-            .bind(&primary_id)
-            .fetch_optional(&self.pool)
-            .await?
-            {
-                existing_cover = cov;
-                existing_tags = tags;
-            }
-            primary_id
-        } else {
-            work_id.to_string()
-        };
-        let work_id = target_work_id.as_str();
+        let work_id = self.merge_duplicates(work_id, &identity).await?;
+        let work_id = work_id.as_str();
+        let (existing_cover, existing_tags): (Option<String>, Vec<String>) = sqlx::query_as(
+            "SELECT cover_url, canonical_tags FROM canonical_works WHERE work_id = $1",
+        )
+        .bind(work_id)
+        .fetch_one(&self.pool)
+        .await?;
 
         let author = sanitize_author(enrichment.author.as_deref());
         let norm_author = author
@@ -1619,6 +1498,31 @@ impl PgCatalogStore {
             }
         }
 
+        // Removes titles that were attached to this work by mistake: AniList does not list them here,
+        // and a work with another AniList ID carries them as its own title.
+        if let Some(anilist) = identity.ids.anilist {
+            sqlx::query(
+                r#"
+                DELETE FROM work_aliases a
+                USING canonical_works w
+                WHERE w.work_id = $1
+                  AND w.anilist_id = $2
+                  AND a.work_id = w.work_id
+                  AND a.normalized_alias <> w.normalized_title
+                  AND a.normalized_alias <> ALL($3)
+                  AND EXISTS (
+                      SELECT 1 FROM canonical_works o
+                      WHERE o.normalized_title = a.normalized_alias AND o.anilist_id <> $2
+                  )
+                "#,
+            )
+            .bind(work_id)
+            .bind(anilist)
+            .bind(&identity.titles)
+            .execute(&self.pool)
+            .await?;
+        }
+
         for raw_listing in &enrichment.tracker_listings {
             if let Some(listing) = sanitize_tracker_listing(raw_listing) {
                 let _ = sqlx::query(
@@ -1671,6 +1575,75 @@ impl PgCatalogStore {
         }
 
         self.get_work(work_id, viewer_sub).await
+    }
+
+    /// Merges the works that `identity` proves to be the same comic as `work_id`, and returns the
+    /// ID that is left.
+    async fn merge_duplicates(
+        &self,
+        work_id: &str,
+        identity: &AnilistIdentity,
+    ) -> Result<String, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        let rows = sqlx::query(&format!(
+            r#"
+            SELECT {CANDIDATE_COLUMNS}, w.created_at_ms
+            FROM canonical_works w
+            WHERE w.work_id = $1 OR w.anilist_id = $2 OR w.mal_id = $3 OR w.normalized_title = ANY($4)
+            ORDER BY w.work_id
+            FOR UPDATE OF w
+            "#
+        ))
+        .bind(work_id)
+        .bind(identity.ids.anilist)
+        .bind(identity.ids.mal)
+        .bind(&identity.titles)
+        .fetch_all(&mut *tx)
+        .await?;
+        if rows.len() < 2 {
+            return Ok(work_id.to_string());
+        }
+        let mut works: Vec<(i64, WorkCandidate)> = rows
+            .into_iter()
+            .map(|row| Ok((row.try_get("created_at_ms")?, row_to_candidate(row)?)))
+            .collect::<Result<_, sqlx::Error>>()?;
+        works.sort_by_key(|(created_at_ms, _)| *created_at_ms);
+
+        // A creator's own comic may share its title with a published one.
+        let found: Vec<&str> = works.iter().map(|(_, w)| w.work_id.as_str()).collect();
+        let originals: HashSet<String> =
+            sqlx::query_scalar("SELECT work_id FROM creator_series WHERE work_id = ANY($1)")
+                .bind(&found)
+                .fetch_all(&mut *tx)
+                .await?
+                .into_iter()
+                .collect();
+        let works = works
+            .into_iter()
+            .map(|(_, w)| w)
+            .filter(|w| !originals.contains(&w.work_id))
+            .collect();
+
+        let Some((kept, absorbed)) = identity.plan_merge(work_id, works) else {
+            return Ok(work_id.to_string());
+        };
+        for from in &absorbed {
+            merge_works(&mut tx, &kept, from, now_ms()).await?;
+        }
+        tx.commit().await?;
+        tracing::info!(kept = %kept, absorbed = ?absorbed, "Merged duplicate works");
+        Ok(if absorbed.iter().any(|id| id == work_id) {
+            kept
+        } else {
+            work_id.to_string()
+        })
+    }
+
+    pub async fn redirected_work_id(&self, work_id: &str) -> Result<Option<String>, sqlx::Error> {
+        sqlx::query_scalar("SELECT work_id FROM work_redirects WHERE old_work_id = $1")
+            .bind(work_id)
+            .fetch_optional(&self.pool)
+            .await
     }
 
     pub async fn record_tracker_and_source_signals(
@@ -2752,7 +2725,8 @@ impl PgCatalogStore {
         .execute(&mut *tx)
         .await?;
 
-        if let Some(items) = req.items {
+        if let Some(mut items) = req.items {
+            follow_item_redirects(&mut tx, &mut items).await?;
             let mut seen = std::collections::HashSet::new();
             for (idx, item) in items.into_iter().take(MAX_LIST_ITEMS).enumerate() {
                 if !seen.insert(item.work_id.clone()) {
@@ -2852,7 +2826,7 @@ impl PgCatalogStore {
         &self,
         owner_sub: &str,
         list_id: &str,
-        items: Vec<UserListItemInput>,
+        mut items: Vec<UserListItemInput>,
     ) -> Result<Option<UserListDetailResponse>, sqlx::Error> {
         let exists: Option<String> = sqlx::query_scalar(
             "SELECT list_id FROM user_lists WHERE list_id = $1 AND owner_sub = $2",
@@ -2867,6 +2841,7 @@ impl PgCatalogStore {
 
         let now = now_ms();
         let mut tx = self.pool.begin().await?;
+        follow_item_redirects(&mut tx, &mut items).await?;
         sqlx::query("DELETE FROM user_list_items WHERE list_id = $1")
             .bind(list_id)
             .execute(&mut *tx)
@@ -3017,8 +2992,10 @@ impl PgCatalogStore {
                 .execute(&mut *tx)
                 .await?;
 
+            let moved = redirects(&mut tx, &cat.work_ids).await?;
             let mut seen = std::collections::HashSet::new();
             for (idx, wid) in cat.work_ids.into_iter().take(MAX_LIST_ITEMS).enumerate() {
+                let wid = moved.get(&wid).cloned().unwrap_or(wid);
                 if !seen.insert(wid.clone()) {
                     continue;
                 }
@@ -3641,6 +3618,20 @@ fn row_to_list_summary(row: sqlx::postgres::PgRow, viewer_sub: Option<&str>) -> 
         created_at_ms: row.get("created_at_ms"),
         updated_at_ms: row.get("updated_at_ms"),
     }
+}
+
+async fn follow_item_redirects(
+    conn: &mut PgConnection,
+    items: &mut [UserListItemInput],
+) -> Result<(), sqlx::Error> {
+    let ids: Vec<String> = items.iter().map(|i| i.work_id.clone()).collect();
+    let moved = redirects(conn, &ids).await?;
+    for item in items {
+        if let Some(work_id) = moved.get(&item.work_id) {
+            item.work_id = work_id.clone();
+        }
+    }
+    Ok(())
 }
 
 fn is_unique_violation(err: &sqlx::Error) -> bool {

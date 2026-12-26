@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 use crate::anilist::AnilistEnrichment;
+use crate::dedup::AnilistIdentity;
 use crate::models::{
     AdminChapterRow, AdminChapterSort, AdminOverviewResponse, BatchContributeItem,
     CatalogCheckItem, CatalogCheckResult, CatalogProposal, CatalogProposalPayload,
@@ -608,6 +609,7 @@ impl CatalogStore {
                 Some(found) if !found.agrees && !verified => {
                     return summarize(&guard[&found.work_id], viewer_sub);
                 }
+                Some(found) if !found.agrees => None,
                 found => found.map(|m| m.work_id),
             }
         };
@@ -1269,6 +1271,29 @@ impl CatalogStore {
         Some(summarize(record, viewer_sub))
     }
 
+    fn move_library_and_lists(&self, from: &str, into: &str) {
+        let mut library = self.reading_lists.write().expect("reading lists lock");
+        let moved: Vec<(String, String)> = library
+            .keys()
+            .filter(|(_, work_id)| work_id == from)
+            .cloned()
+            .collect();
+        for key in moved {
+            if let Some(entry) = library.remove(&key) {
+                library.entry((key.0, into.to_string())).or_insert(entry);
+            }
+        }
+        drop(library);
+        let mut lists = self.user_lists.write().expect("user lists lock");
+        for list in lists.values_mut() {
+            if list.items.iter().any(|i| i.work_id == into) {
+                list.items.retain(|i| i.work_id != from);
+            } else if let Some(item) = list.items.iter_mut().find(|i| i.work_id == from) {
+                item.work_id = into.to_string();
+            }
+        }
+    }
+
     pub fn enrich_work_metadata(
         &self,
         work_id: &str,
@@ -1276,23 +1301,27 @@ impl CatalogStore {
         viewer_sub: Option<&str>,
     ) -> Option<WorkSummary> {
         let mut guard = self.works.write().expect("catalog lock");
-        if !guard.contains_key(work_id) {
-            return None;
+        let record = guard.get(work_id)?;
+        let identity = AnilistIdentity::new(&enrichment);
+        if !identity.describes(
+            &record.normalized_title,
+            record.normalized_author.as_deref(),
+            &record.external_ids,
+        ) {
+            return Some(summarize(record, viewer_sub));
         }
 
-        // Auto-dedup: if enrichment reveals an AniList/MAL ID already owned by another work,
-        // merge this duplicate into the existing canonical work instead of leaving two entries.
-        let existing_primary = guard
-            .iter()
-            .find(|(other_id, w)| {
-                other_id.as_str() != work_id
-                    && ids_overlap(&w.external_ids, &enrichment.external_ids)
-            })
-            .map(|(id, _)| id.clone());
-
-        let target_id = if let Some(primary_id) = existing_primary {
-            if let Some(dup) = guard.remove(work_id) {
-                if let Some(primary) = guard.get_mut(&primary_id) {
+        let plan = identity.plan_merge(work_id, guard.values().map(to_candidate).collect());
+        let mut target_id = work_id.to_string();
+        if let Some((primary_id, absorbed)) = plan {
+            if absorbed.iter().any(|id| id == work_id) {
+                target_id = primary_id.clone();
+            }
+            for dup_id in &absorbed {
+                self.move_library_and_lists(dup_id, &primary_id);
+                if let (Some(dup), Some(primary)) =
+                    (guard.remove(dup_id), guard.get_mut(&primary_id))
+                {
                     if !dup.normalized_title.is_empty()
                         && dup.normalized_title != primary.normalized_title
                         && !primary.aliases.contains(&dup.normalized_title)
@@ -1345,10 +1374,7 @@ impl CatalogStore {
                     merge_external_ids(&mut primary.external_ids, &dup.external_ids);
                 }
             }
-            primary_id
-        } else {
-            work_id.to_string()
-        };
+        }
 
         let record = guard.get_mut(&target_id)?;
         merge_external_ids(&mut record.external_ids, &enrichment.external_ids);
@@ -2907,6 +2933,14 @@ impl CatalogBackend {
                 pg.enrich_work_metadata(work_id, enrichment, viewer_sub)
                     .await
             }
+        }
+    }
+
+    pub async fn redirected_work_id(&self, work_id: &str) -> Result<Option<String>, sqlx::Error> {
+        match self {
+            // The memory backend is for local runs, where nothing outlives a merge.
+            Self::Memory(_) => Ok(None),
+            Self::Postgres(pg) => pg.redirected_work_id(work_id).await,
         }
     }
 

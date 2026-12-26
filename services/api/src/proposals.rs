@@ -89,7 +89,7 @@ pub fn ids_overlap(a: &WireExternalIds, b: &WireExternalIds) -> bool {
         || (a.mangaupdates.is_some() && a.mangaupdates == b.mangaupdates)
 }
 
-fn ids_conflict(a: &WireExternalIds, b: &WireExternalIds) -> bool {
+pub fn ids_conflict(a: &WireExternalIds, b: &WireExternalIds) -> bool {
     fn differ<T: PartialEq>(a: &Option<T>, b: &Option<T>) -> bool {
         matches!((a, b), (Some(a), Some(b)) if a != b)
     }

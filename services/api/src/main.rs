@@ -2,6 +2,7 @@ mod admin;
 mod anilist;
 mod auth;
 mod creators;
+mod dedup;
 mod media;
 mod models;
 mod normalize;
@@ -195,7 +196,11 @@ fn spawn_cover_backfill_worker(store: Arc<CatalogBackend>, media: Arc<MediaStore
                                     enrichment.cover_url = Some(hosted);
                                 }
                             }
-                            let _ = store.enrich_work_metadata(&work_id, enrichment, None).await;
+                            if let Err(err) =
+                                store.enrich_work_metadata(&work_id, enrichment, None).await
+                            {
+                                tracing::warn!(work_id = %work_id, error = %err, "Enriching work failed");
+                            }
                         }
                         anilist_fetched += 1;
                         tokio::time::sleep(Duration::from_millis(2500)).await;
