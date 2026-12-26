@@ -1680,40 +1680,59 @@ impl CatalogStore {
         }
     }
 
-    pub fn sitemap_index(&self) -> SitemapIndexResponse {
+    pub fn sitemap_index_page(&self, page: usize, page_size: usize) -> SitemapIndexResponse {
+        let clamped_page = page.max(1);
+        let clamped_size = page_size.clamp(1, 25_000);
         let works_guard = self.works.read().expect("catalog lock");
-        let mut works: Vec<SitemapWorkEntry> = works_guard
+        let mut all_works: Vec<SitemapWorkEntry> = works_guard
             .values()
             .map(|w| SitemapWorkEntry {
                 work_id: w.work_id.clone(),
                 updated_at_ms: 0,
             })
             .collect();
-        works.sort_by(|a, b| {
+        all_works.sort_by(|a, b| {
             b.updated_at_ms
                 .cmp(&a.updated_at_ms)
                 .then_with(|| a.work_id.cmp(&b.work_id))
         });
-
-        let lists_guard = self.user_lists.read().expect("user lists lock");
-        let mut lists: Vec<SitemapSlugEntry> = lists_guard
-            .values()
-            .filter(|l| l.visibility == "public" && !l.is_nsfw)
-            .map(|l| SitemapSlugEntry {
-                slug: l.slug.clone(),
-                updated_at_ms: l.updated_at_ms,
-            })
+        let total_works = all_works.len();
+        let total_pages = total_works.div_ceil(clamped_size).max(1);
+        let offset = clamped_page.saturating_sub(1).saturating_mul(clamped_size);
+        let works = all_works
+            .into_iter()
+            .skip(offset)
+            .take(clamped_size)
             .collect();
-        lists.sort_by(|a, b| {
-            b.updated_at_ms
-                .cmp(&a.updated_at_ms)
-                .then_with(|| a.slug.cmp(&b.slug))
-        });
+
+        let lists = if clamped_page == 1 {
+            let lists_guard = self.user_lists.read().expect("user lists lock");
+            let mut lists: Vec<SitemapSlugEntry> = lists_guard
+                .values()
+                .filter(|l| l.visibility == "public" && !l.is_nsfw)
+                .map(|l| SitemapSlugEntry {
+                    slug: l.slug.clone(),
+                    updated_at_ms: l.updated_at_ms,
+                })
+                .collect();
+            lists.sort_by(|a, b| {
+                b.updated_at_ms
+                    .cmp(&a.updated_at_ms)
+                    .then_with(|| a.slug.cmp(&b.slug))
+            });
+            lists
+        } else {
+            Vec::new()
+        };
 
         SitemapIndexResponse {
             works,
             lists,
             creator_series: Vec::new(),
+            page: clamped_page,
+            page_size: clamped_size,
+            total_works,
+            total_pages,
         }
     }
 
@@ -3084,10 +3103,21 @@ impl CatalogBackend {
         }
     }
 
-    pub async fn sitemap_index(&self) -> Result<SitemapIndexResponse, sqlx::Error> {
+    pub fn pool_stats(&self) -> Option<(u32, usize)> {
         match self {
-            Self::Memory(s) => Ok(s.sitemap_index()),
-            Self::Postgres(pg) => pg.sitemap_index().await,
+            Self::Memory(_) => None,
+            Self::Postgres(pg) => Some(pg.pool_stats()),
+        }
+    }
+
+    pub async fn sitemap_index_page(
+        &self,
+        page: usize,
+        page_size: usize,
+    ) -> Result<SitemapIndexResponse, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.sitemap_index_page(page, page_size)),
+            Self::Postgres(pg) => pg.sitemap_index_page(page, page_size).await,
         }
     }
 

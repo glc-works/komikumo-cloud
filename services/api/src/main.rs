@@ -3,10 +3,12 @@ mod anilist;
 mod auth;
 mod creators;
 mod media;
+mod metrics;
 mod models;
 mod normalize;
 mod pg_store;
 mod proposals;
+mod rate_limit;
 mod routes;
 mod seeder;
 mod site_inspect;
@@ -21,6 +23,7 @@ use crate::admin::AdminConfig;
 use crate::auth::{AuthVerifier, OidcConfig};
 use crate::creators::CreatorBackend;
 use crate::media::MediaStore;
+use crate::metrics::ApiMetrics;
 use crate::pg_store::PgCatalogStore;
 use crate::routes::{build_router, AppState, WriteRateLimiter, INSPECT_SITE_MAX_CONCURRENT};
 use crate::site_inspect::InspectSiteCache;
@@ -100,6 +103,7 @@ async fn main() {
         inspect_cache: InspectSiteCache::default(),
         enable_auto_enrich,
         admin: Arc::new(admin),
+        metrics: Arc::new(ApiMetrics::new()),
     };
     let app = build_router(state);
 

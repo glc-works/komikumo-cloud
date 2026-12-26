@@ -2446,15 +2446,35 @@ impl PgCatalogStore {
         })
     }
 
-    pub async fn sitemap_index(&self) -> Result<SitemapIndexResponse, sqlx::Error> {
+    pub fn pool_stats(&self) -> (u32, usize) {
+        (self.pool.size(), self.pool.num_idle())
+    }
+
+    pub async fn sitemap_index_page(
+        &self,
+        page: usize,
+        page_size: usize,
+    ) -> Result<SitemapIndexResponse, sqlx::Error> {
+        let clamped_page = page.max(1);
+        let clamped_size = page_size.clamp(1, 25_000);
+        let offset = clamped_page.saturating_sub(1).saturating_mul(clamped_size) as i64;
+
+        let total_works_i64: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM canonical_works")
+            .fetch_one(&self.pool)
+            .await?;
+        let total_works = total_works_i64.max(0) as usize;
+        let total_pages = total_works.div_ceil(clamped_size).max(1);
+
         let work_rows = sqlx::query(
             r#"
             SELECT work_id, updated_at_ms
             FROM canonical_works
             ORDER BY updated_at_ms DESC, work_id ASC
-            LIMIT 25000
+            LIMIT $1 OFFSET $2
             "#,
         )
+        .bind(clamped_size as i64)
+        .bind(offset)
         .fetch_all(&self.pool)
         .await?;
         let works = work_rows
@@ -2465,48 +2485,59 @@ impl PgCatalogStore {
             })
             .collect();
 
-        let list_rows = sqlx::query(
-            r#"
-            SELECT slug, updated_at_ms
-            FROM user_lists
-            WHERE visibility = 'public' AND is_nsfw = FALSE
-            ORDER BY updated_at_ms DESC, slug ASC
-            LIMIT 10000
-            "#,
-        )
-        .fetch_all(&self.pool)
-        .await?;
-        let lists = list_rows
-            .into_iter()
-            .map(|r| SitemapSlugEntry {
-                slug: r.get("slug"),
-                updated_at_ms: r.get("updated_at_ms"),
-            })
-            .collect();
+        // Lists and creator series are only attached to page 1 so partitioned sitemaps don't duplicate them.
+        let (lists, creator_series) = if clamped_page == 1 {
+            let list_rows = sqlx::query(
+                r#"
+                SELECT slug, updated_at_ms
+                FROM user_lists
+                WHERE visibility = 'public' AND is_nsfw = FALSE
+                ORDER BY updated_at_ms DESC, slug ASC
+                LIMIT 10000
+                "#,
+            )
+            .fetch_all(&self.pool)
+            .await?;
+            let lists = list_rows
+                .into_iter()
+                .map(|r| SitemapSlugEntry {
+                    slug: r.get("slug"),
+                    updated_at_ms: r.get("updated_at_ms"),
+                })
+                .collect();
 
-        let series_rows = sqlx::query(
-            r#"
-            SELECT slug, updated_at_ms
-            FROM creator_series
-            WHERE visibility = 'published' AND is_nsfw = FALSE
-            ORDER BY updated_at_ms DESC, slug ASC
-            LIMIT 10000
-            "#,
-        )
-        .fetch_all(&self.pool)
-        .await?;
-        let creator_series = series_rows
-            .into_iter()
-            .map(|r| SitemapSlugEntry {
-                slug: r.get("slug"),
-                updated_at_ms: r.get("updated_at_ms"),
-            })
-            .collect();
+            let series_rows = sqlx::query(
+                r#"
+                SELECT slug, updated_at_ms
+                FROM creator_series
+                WHERE visibility = 'published' AND is_nsfw = FALSE
+                ORDER BY updated_at_ms DESC, slug ASC
+                LIMIT 10000
+                "#,
+            )
+            .fetch_all(&self.pool)
+            .await?;
+            let creator_series = series_rows
+                .into_iter()
+                .map(|r| SitemapSlugEntry {
+                    slug: r.get("slug"),
+                    updated_at_ms: r.get("updated_at_ms"),
+                })
+                .collect();
+
+            (lists, creator_series)
+        } else {
+            (Vec::new(), Vec::new())
+        };
 
         Ok(SitemapIndexResponse {
             works,
             lists,
             creator_series,
+            page: clamped_page,
+            page_size: clamped_size,
+            total_works,
+            total_pages,
         })
     }
 

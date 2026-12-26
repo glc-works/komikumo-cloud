@@ -1,6 +1,5 @@
-use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 
 use axum::{
     body::Bytes,
@@ -24,6 +23,7 @@ use crate::creators::{
     UpdateSeriesRequest,
 };
 use crate::media::{detect_image_mime, MediaError, MediaStore, MAX_MEDIA_BYTES};
+use crate::metrics::{is_metrics_authorized, track_http_metrics, ApiMetrics};
 use crate::models::{
     AdminChapterSort, AdminDeniedResponse, BatchContributeItem, BatchContributeRequest,
     BatchContributeResponse, CanonicalWorkFingerprint, CatalogCheckRequest, CatalogCheckResponse,
@@ -37,6 +37,8 @@ use crate::models::{
 };
 use crate::normalize::normalize_text;
 use crate::proposals::{WorkMatch, WorkQuery};
+use crate::rate_limit::client_ip_key;
+pub use crate::rate_limit::WriteRateLimiter;
 use crate::store::{is_self_hosted_cover_url, CatalogBackend, DeleteCommentOutcome};
 
 const COMMENT_RATE_WINDOW: Duration = Duration::from_secs(60);
@@ -63,7 +65,6 @@ const WRITE_RATE_MAX_PER_WINDOW: usize = 60;
 const INSPECT_SITE_RATE_WINDOW: Duration = Duration::from_secs(60);
 const INSPECT_SITE_RATE_MAX_PER_WINDOW: usize = 12;
 pub const INSPECT_SITE_MAX_CONCURRENT: usize = 8;
-const RATE_LIMITER_MAX_BUCKETS: usize = 10_000;
 const LIST_WORKS_MAX_LIMIT: usize = 60;
 const LIST_WORKS_ANON_MAX_OFFSET: usize = 1_800;
 const LIST_WORKS_AUTH_MAX_OFFSET: usize = 10_000;
@@ -72,35 +73,6 @@ const ADMIN_CHAPTERS_MAX_LIMIT: usize = 100;
 const ADMIN_CHAPTERS_MAX_OFFSET: usize = 1_000_000;
 const ADMIN_PROPOSALS_LIMIT: usize = 25;
 const ADMIN_TELEMETRY_MAX_DAYS: u16 = 365;
-
-fn client_ip_key(headers: &HeaderMap) -> String {
-    if let Some(ip) = headers
-        .get("cf-connecting-ip")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        return ip.chars().take(64).collect();
-    }
-    if let Some(ip) = headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.split(',').next())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        return ip.chars().take(64).collect();
-    }
-    if let Some(ip) = headers
-        .get("x-real-ip")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        return ip.chars().take(64).collect();
-    }
-    "direct".to_string()
-}
 
 fn check_read_rate(state: &AppState, headers: &HeaderMap, viewer_sub: Option<&str>) -> bool {
     match viewer_sub {
@@ -149,76 +121,6 @@ fn has_private_index_tag(tags: Option<&[String]>) -> bool {
     })
 }
 
-struct RateBucket {
-    timestamps: VecDeque<Instant>,
-    window: Duration,
-}
-
-#[derive(Clone)]
-pub struct WriteRateLimiter {
-    buckets: Arc<Mutex<HashMap<String, RateBucket>>>,
-    max_buckets: usize,
-}
-
-impl Default for WriteRateLimiter {
-    fn default() -> Self {
-        Self::with_max_buckets(RATE_LIMITER_MAX_BUCKETS)
-    }
-}
-
-impl WriteRateLimiter {
-    pub fn with_max_buckets(max_buckets: usize) -> Self {
-        Self {
-            buckets: Arc::new(Mutex::new(HashMap::new())),
-            max_buckets: max_buckets.max(1),
-        }
-    }
-
-    pub fn allow(&self, key: &str, max_in_window: usize, window: Duration) -> bool {
-        self.allow_at(key, max_in_window, window, Instant::now())
-    }
-
-    fn allow_at(&self, key: &str, max_in_window: usize, window: Duration, now: Instant) -> bool {
-        let mut guard = self.buckets.lock().expect("rate limiter lock");
-        if guard.len() >= self.max_buckets && !guard.contains_key(key) {
-            // Evict only buckets expired under their own configured window.
-            guard.retain(|_, b| {
-                b.timestamps
-                    .back()
-                    .is_some_and(|t| now.saturating_duration_since(*t) < b.window)
-            });
-            if guard.len() >= self.max_buckets {
-                let target_drop = (self.max_buckets / 10).max(1);
-                let mut by_age: Vec<(String, Option<Instant>)> = guard
-                    .iter()
-                    .map(|(k, b)| (k.clone(), b.timestamps.back().copied()))
-                    .collect();
-                by_age.sort_by_key(|(_, last)| *last);
-                for (old_key, _) in by_age.into_iter().take(target_drop) {
-                    guard.remove(&old_key);
-                }
-            }
-        }
-        let bucket = guard.entry(key.to_string()).or_insert_with(|| RateBucket {
-            timestamps: VecDeque::new(),
-            window,
-        });
-        bucket.window = window;
-        while bucket
-            .timestamps
-            .front()
-            .is_some_and(|t| now.saturating_duration_since(*t) >= window)
-        {
-            bucket.timestamps.pop_front();
-        }
-        if bucket.timestamps.len() >= max_in_window {
-            return false;
-        }
-        bucket.timestamps.push_back(now);
-        true
-    }
-}
-
 #[derive(Clone)]
 pub struct AppState {
     pub store: Arc<CatalogBackend>,
@@ -230,6 +132,13 @@ pub struct AppState {
     pub inspect_cache: crate::site_inspect::InspectSiteCache,
     pub enable_auto_enrich: bool,
     pub admin: Arc<AdminConfig>,
+    pub metrics: Arc<ApiMetrics>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SitemapQuery {
+    pub page: Option<usize>,
+    pub limit: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -327,6 +236,7 @@ fn cors_layer(origins: Option<String>) -> CorsLayer {
 
 pub fn build_router(state: AppState) -> Router {
     let cors = cors_layer(std::env::var("CORS_ALLOWED_ORIGIN").ok());
+    let metrics_handle = Arc::clone(&state.metrics);
 
     let media_upload_route = Router::new()
         .route("/v1/creators/media", post(upload_creator_media))
@@ -338,6 +248,7 @@ pub fn build_router(state: AppState) -> Router {
 
     Router::new()
         .route("/health", get(health))
+        .route("/metrics", get(get_metrics))
         .route("/robots.txt", get(api_robots_txt))
         .route("/v1/stats", get(get_stats))
         .route("/v1/sitemap", get(get_sitemap))
@@ -439,6 +350,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/plugins/inspect-site", post(inspect_plugin_site))
         .merge(media_upload_route)
         .merge(batch_contribute_route)
+        .layer(axum::middleware::from_fn_with_state(
+            metrics_handle,
+            track_http_metrics,
+        ))
         .layer(TraceLayer::new_for_http())
         .layer(cors)
         .with_state(state)
@@ -1048,17 +963,49 @@ async fn get_stats(
         .into_response())
 }
 
+async fn get_metrics(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> axum::response::Response {
+    let expected = std::env::var("METRICS_BEARER_TOKEN").ok();
+    if !is_metrics_authorized(&headers, expected.as_deref()) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let body = state
+        .metrics
+        .render_prometheus(state.store.pool_stats(), state.rate_limiter.bucket_count());
+    (
+        StatusCode::OK,
+        [
+            (
+                header::CONTENT_TYPE,
+                "text/plain; version=0.0.4; charset=utf-8",
+            ),
+            (header::CACHE_CONTROL, "private, no-store"),
+        ],
+        body,
+    )
+        .into_response()
+}
+
 async fn get_sitemap(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Query(query): Query<SitemapQuery>,
 ) -> Result<axum::response::Response, StatusCode> {
     if !check_read_rate(&state, &headers, None) {
         return Ok(rate_limited_response());
     }
-    let sitemap = state.store.sitemap_index().await.map_err(|err| {
-        tracing::error!(error = %err, "get_sitemap failed");
-        StatusCode::INTERNAL_SERVER_ERROR
-    })?;
+    let page = query.page.unwrap_or(1).max(1);
+    let page_size = query.limit.unwrap_or(25_000).clamp(1, 25_000);
+    let sitemap = state
+        .store
+        .sitemap_index_page(page, page_size)
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "get_sitemap failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
     Ok((
         [(header::CACHE_CONTROL, "public, max-age=300, s-maxage=3600")],
         Json(sitemap),
@@ -2455,6 +2402,7 @@ mod tests {
             inspect_cache: crate::site_inspect::InspectSiteCache::default(),
             enable_auto_enrich: false,
             admin: Arc::new(AdminConfig::default()),
+            metrics: Arc::new(ApiMetrics::new()),
         }
     }
 
@@ -4811,6 +4759,7 @@ mod tests {
             inspect_cache: crate::site_inspect::InspectSiteCache::default(),
             enable_auto_enrich: false,
             admin: Arc::new(AdminConfig::new(&dev_sub("dev:admin").await, None)),
+            metrics: Arc::new(ApiMetrics::new()),
         };
         Some((build_router(state), store, guard))
     }
@@ -5940,7 +5889,7 @@ mod tests {
     #[test]
     fn rate_limiter_preserves_longer_window_buckets_on_eviction_and_caps_size() {
         let limiter = WriteRateLimiter::with_max_buckets(4);
-        let t0 = Instant::now();
+        let t0 = std::time::Instant::now();
 
         // Fill a long-window bucket (300s, max 2)
         assert!(limiter.allow_at("media:alice", 2, Duration::from_secs(300), t0));
@@ -5965,7 +5914,7 @@ mod tests {
         for i in 0..20 {
             let _ = limiter.allow_at(&format!("flood:{i}"), 5, Duration::from_secs(300), t1);
         }
-        let len = limiter.buckets.lock().unwrap().len();
+        let len = limiter.bucket_count();
         assert!(
             len <= 4,
             "rate limiter bucket count {len} exceeded hard cap 4"
@@ -6494,5 +6443,99 @@ mod tests {
         let lock3 = pg.try_acquire_advisory_lock(777_001).await.unwrap();
         assert!(lock3.is_some());
         lock3.unwrap().release().await;
+    }
+
+    #[tokio::test]
+    async fn pg_api_metrics_and_paginated_sitemap() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let CatalogBackend::Postgres(pg) = store.as_ref() else {
+            panic!("expected postgres backend");
+        };
+        let pool = pg.pool();
+
+        for idx in 1..=3 {
+            sqlx::query(
+                r#"
+                INSERT INTO canonical_works (work_id, canonical_title, normalized_title, created_at_ms, updated_at_ms)
+                VALUES ($1, $2, $3, $4, $4)
+                "#,
+            )
+            .bind(format!("wrk_sm_{idx}"))
+            .bind(format!("Sitemap Title {idx}"))
+            .bind(format!("sitemap title {idx}"))
+            .bind(1_795_867_200_000i64 + idx * 1_000)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        // Page 1 with limit=2 should return 2 works and totalPages=2
+        let p1_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/sitemap?page=1&limit=2")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(p1_res.status(), StatusCode::OK);
+        let p1: serde_json::Value =
+            serde_json::from_slice(&p1_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(p1["page"], 1);
+        assert_eq!(p1["pageSize"], 2);
+        assert_eq!(p1["totalWorks"], 3);
+        assert_eq!(p1["totalPages"], 2);
+        assert_eq!(p1["works"].as_array().unwrap().len(), 2);
+
+        // Page 2 with limit=2 returns remaining 1 work and empty lists/series
+        let p2_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/sitemap?page=2&limit=2")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(p2_res.status(), StatusCode::OK);
+        let p2: serde_json::Value =
+            serde_json::from_slice(&p2_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(p2["page"], 2);
+        assert_eq!(p2["works"].as_array().unwrap().len(), 1);
+        assert!(p2["lists"].as_array().unwrap().is_empty());
+
+        // GET /metrics exports Prometheus counters + PostgreSQL pool gauges
+        let metrics_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/metrics")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(metrics_res.status(), StatusCode::OK);
+        let metrics_text = String::from_utf8(
+            metrics_res
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(metrics_text.contains("komikumo_api_http_requests_total "));
+        assert!(metrics_text.contains("komikumo_api_db_pool_connections "));
+        assert!(metrics_text.contains("komikumo_api_db_pool_idle_connections "));
+        assert!(metrics_text.contains("komikumo_api_rate_limiter_buckets "));
     }
 }

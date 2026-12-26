@@ -311,3 +311,114 @@ test("public/_headers security headers stay in sync with shared worker/sitePolic
     );
   }
 });
+
+test("multi-page catalog switches /sitemap.xml to <sitemapindex> with /sitemap-static.xml and /sitemap-works-{n}.xml", async () => {
+  const mockFetch = async (url) => {
+    if (url.endsWith("/v1/sitemap")) {
+      return new Response(
+        JSON.stringify({
+          page: 1,
+          pageSize: 25000,
+          totalWorks: 42000,
+          totalPages: 2,
+          works: [{ workId: "wrk_p1", updatedAtMs: 1798156800000 }],
+          lists: [{ slug: "top-lists", updatedAtMs: 1798156800000 }],
+          creatorSeries: [{ slug: "origin-1", updatedAtMs: 1798156800000 }],
+        }),
+        { status: 200 },
+      );
+    }
+    if (url.endsWith("/v1/sitemap?page=2")) {
+      return new Response(
+        JSON.stringify({
+          page: 2,
+          pageSize: 25000,
+          totalWorks: 42000,
+          totalPages: 2,
+          works: [{ workId: "wrk_p2", updatedAtMs: 1798156800000 }],
+          lists: [],
+          creatorSeries: [],
+        }),
+        { status: 200 },
+      );
+    }
+    if (url.endsWith("/v1/sitemap?page=3")) {
+      return new Response(
+        JSON.stringify({
+          page: 3,
+          pageSize: 25000,
+          totalWorks: 42000,
+          totalPages: 2,
+          works: [],
+          lists: [],
+          creatorSeries: [],
+        }),
+        { status: 200 },
+      );
+    }
+    return new Response("", { status: 404 });
+  };
+
+  const idxRes = await handleEdgeRequest(
+    new Request("https://komikumo.com/sitemap.xml"),
+    makeEnv(),
+    {},
+    mockFetch,
+  );
+  assert.equal(idxRes.status, 200);
+  const idxXml = await idxRes.text();
+  assert.ok(idxXml.includes("<sitemapindex"));
+  assert.ok(idxXml.includes("<loc>https://komikumo.com/sitemap-static.xml</loc>"));
+  assert.ok(idxXml.includes("<loc>https://komikumo.com/sitemap-works-1.xml</loc>"));
+  assert.ok(idxXml.includes("<loc>https://komikumo.com/sitemap-works-2.xml</loc>"));
+
+  const staticRes = await handleEdgeRequest(
+    new Request("https://komikumo.com/sitemap-static.xml"),
+    makeEnv(),
+    {},
+    mockFetch,
+  );
+  assert.equal(staticRes.status, 200);
+  const staticXml = await staticRes.text();
+  assert.ok(staticXml.includes("<loc>https://komikumo.com/l/top-lists</loc>"));
+  assert.ok(staticXml.includes("<loc>https://komikumo.com/creators/origin-1</loc>"));
+
+  const page2Res = await handleEdgeRequest(
+    new Request("https://komikumo.com/sitemap-works-2.xml"),
+    makeEnv(),
+    {},
+    mockFetch,
+  );
+  assert.equal(page2Res.status, 200);
+  const page2Xml = await page2Res.text();
+  assert.ok(page2Xml.includes("<loc>https://komikumo.com/work/wrk_p2</loc>"));
+
+  const oobRes = await handleEdgeRequest(
+    new Request("https://komikumo.com/sitemap-works-3.xml"),
+    makeEnv(),
+    {},
+    mockFetch,
+  );
+  assert.equal(oobRes.status, 404);
+});
+
+test("upstream 5xx failures emit structured JSON error logs instead of silent drops", async () => {
+  const logged = [];
+  const origError = console.error;
+  console.error = (msg) => logged.push(String(msg));
+  try {
+    await handleEdgeRequest(
+      new Request("https://komikumo.com/work/wrk_fail"),
+      makeEnv(),
+      {},
+      async () => new Response("Internal error", { status: 503 }),
+    );
+  } finally {
+    console.error = origError;
+  }
+  assert.ok(logged.length >= 1);
+  const parsed = JSON.parse(logged[0]);
+  assert.equal(parsed.service, "komikumo-edge");
+  assert.equal(parsed.event, "upstream_http_error");
+  assert.equal(parsed.status, 503);
+});

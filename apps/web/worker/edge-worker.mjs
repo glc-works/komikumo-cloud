@@ -172,6 +172,21 @@ function makeRedirectResponse(locationPath, status = 301) {
   });
 }
 
+function logEdgeError(event, details) {
+  try {
+    console.error(
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        service: "komikumo-edge",
+        event,
+        ...details,
+      }),
+    );
+  } catch {
+    // ignore logger serialization failures
+  }
+}
+
 async function fetchJsonWithTimeout(url, fetchImpl, timeoutMs = API_TIMEOUT_MS) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -185,10 +200,15 @@ async function fetchJsonWithTimeout(url, fetchImpl, timeoutMs = API_TIMEOUT_MS) 
       return { status: 404, data: null };
     }
     if (!res.ok) {
+      logEdgeError("upstream_http_error", { url, status: res.status });
       return { status: res.status, data: null };
     }
     return { status: 200, data: await res.json() };
-  } catch {
+  } catch (err) {
+    logEdgeError("upstream_fetch_failed", {
+      url,
+      error: err && typeof err.message === "string" ? err.message : String(err),
+    });
     return { status: 0, data: null };
   } finally {
     clearTimeout(timer);
@@ -479,15 +499,20 @@ async function handleCreatorSeriesRoute(slug, template, apiOrigin, fetchImpl, is
   });
 }
 
-async function fetchDynamicSitemapEntries(apiOrigin, fetchImpl) {
+async function fetchDynamicSitemapEntries(apiOrigin, fetchImpl, page = 1) {
   // Fast path: single-query backend sitemap index when deployed.
-  const fast = await fetchJsonWithTimeout(`${apiOrigin}/v1/sitemap`, fetchImpl, 5000);
+  const endpoint = page > 1 ? `${apiOrigin}/v1/sitemap?page=${page}` : `${apiOrigin}/v1/sitemap`;
+  const fast = await fetchJsonWithTimeout(endpoint, fetchImpl, 5000);
   if (fast.status === 200 && fast.data && Array.isArray(fast.data.works)) {
     return {
       works: fast.data.works,
       lists: Array.isArray(fast.data.lists) ? fast.data.lists : [],
       creatorSeries: Array.isArray(fast.data.creatorSeries) ? fast.data.creatorSeries : [],
+      totalPages: Math.max(1, Number(fast.data.totalPages) || 1),
     };
+  }
+  if (page > 1) {
+    return { works: [], lists: [], creatorSeries: [], totalPages: 1 };
   }
 
   // Zero-downtime fallback before /v1/sitemap deploys: paginate /v1/works in bounded parallel batches.
@@ -515,17 +540,17 @@ async function fetchDynamicSitemapEntries(apiOrigin, fetchImpl) {
       ),
     );
     let reachedEnd = false;
-    for (const page of pages) {
-      if (page.status !== 200 || !page.data || !Array.isArray(page.data.works)) {
+    for (const p of pages) {
+      if (p.status !== 200 || !p.data || !Array.isArray(p.data.works)) {
         reachedEnd = true;
         break;
       }
-      for (const item of page.data.works) {
+      for (const item of p.data.works) {
         if (item && typeof item.workId === "string" && item.workId.trim()) {
           works.push({ workId: item.workId.trim(), updatedAtMs: item.updatedAtMs ?? null });
         }
       }
-      if (page.data.works.length < FALLBACK_WORKS_PAGE_SIZE) {
+      if (p.data.works.length < FALLBACK_WORKS_PAGE_SIZE) {
         reachedEnd = true;
         break;
       }
@@ -550,7 +575,7 @@ async function fetchDynamicSitemapEntries(apiOrigin, fetchImpl) {
           .map((s) => ({ slug: s.slug, updatedAtMs: s.updatedAtMs ?? null }))
       : [];
 
-  return { works, lists, creatorSeries };
+  return { works, lists, creatorSeries, totalPages: 1 };
 }
 
 function buildSitemapEntryXml(loc, lastmod, changefreq, priority) {
@@ -562,6 +587,91 @@ function buildSitemapEntryXml(loc, lastmod, changefreq, priority) {
     `    <priority>${priority}</priority>\n` +
     `  </url>`
   );
+}
+
+function makeXmlResponse(xml, isHead) {
+  const headers = {
+    "Content-Type": "application/xml; charset=utf-8",
+    "Cache-Control": `public, max-age=${SITEMAP_CACHE_SECONDS}, s-maxage=${SITEMAP_CACHE_SECONDS}`,
+    "X-Content-Type-Options": "nosniff",
+  };
+  return new Response(isHead ? null : xml, { status: 200, headers });
+}
+
+function buildSitemapIndexXml(totalPages) {
+  const entries = [`  <sitemap>\n    <loc>${SITE_ORIGIN}/sitemap-static.xml</loc>\n  </sitemap>`];
+  for (let p = 1; p <= totalPages; p += 1) {
+    entries.push(`  <sitemap>\n    <loc>${SITE_ORIGIN}/sitemap-works-${p}.xml</loc>\n  </sitemap>`);
+  }
+  return (
+    `<?xml version="1.0" encoding="UTF-8"?>\n` +
+    `<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+    `${entries.join("\n")}\n</sitemapindex>\n`
+  );
+}
+
+async function handleStaticSitemapRoute(request, env, apiOrigin, fetchImpl, isHead) {
+  const staticRes = await env.ASSETS.fetch(
+    new Request(new URL("/sitemap.xml", request.url).toString(), { method: "GET" }),
+  );
+  const staticXml = staticRes.ok ? await staticRes.text() : "";
+  const seen = new Set();
+  for (const match of staticXml.matchAll(/<loc>([^<]+)<\/loc>/g)) {
+    seen.add(match[1]);
+  }
+  const dynamic = await fetchDynamicSitemapEntries(apiOrigin, fetchImpl, 1);
+  const extraBlocks = [];
+  for (const list of dynamic.lists) {
+    if (seen.size >= MAX_SITEMAP_URLS) break;
+    if (!list || !list.slug) continue;
+    const loc = `${SITE_ORIGIN}/l/${encodeURIComponent(list.slug)}`;
+    if (seen.has(loc)) continue;
+    seen.add(loc);
+    extraBlocks.push(buildSitemapEntryXml(loc, formatIsoDate(list.updatedAtMs), "weekly", "0.7"));
+  }
+  for (const series of dynamic.creatorSeries) {
+    if (seen.size >= MAX_SITEMAP_URLS) break;
+    if (!series || !series.slug) continue;
+    const loc = `${SITE_ORIGIN}/creators/${encodeURIComponent(series.slug)}`;
+    if (seen.has(loc)) continue;
+    seen.add(loc);
+    extraBlocks.push(buildSitemapEntryXml(loc, formatIsoDate(series.updatedAtMs), "weekly", "0.8"));
+  }
+  let finalXml = staticXml;
+  if (extraBlocks.length > 0 && /<\/urlset>\s*$/i.test(staticXml)) {
+    finalXml = staticXml.replace(/<\/urlset>\s*$/i, `${extraBlocks.join("\n")}\n</urlset>\n`);
+  } else if (!finalXml) {
+    finalXml =
+      `<?xml version="1.0" encoding="UTF-8"?>\n` +
+      `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+      `${extraBlocks.join("\n")}\n</urlset>\n`;
+  }
+  return makeXmlResponse(finalXml, isHead);
+}
+
+async function handleWorksSitemapPageRoute(page, apiOrigin, fetchImpl, isHead) {
+  const dynamic = await fetchDynamicSitemapEntries(apiOrigin, fetchImpl, page);
+  if (page < 1 || page > dynamic.totalPages || dynamic.works.length === 0) {
+    return new Response(isHead ? null : "Not Found", {
+      status: 404,
+      headers: { "Content-Type": "text/plain; charset=utf-8", "X-Robots-Tag": NOINDEX_ROBOTS },
+    });
+  }
+  const seen = new Set();
+  const blocks = [];
+  for (const work of dynamic.works) {
+    if (seen.size >= MAX_SITEMAP_URLS) break;
+    if (!work || !work.workId) continue;
+    const loc = `${SITE_ORIGIN}/work/${encodeURIComponent(work.workId)}`;
+    if (seen.has(loc)) continue;
+    seen.add(loc);
+    blocks.push(buildSitemapEntryXml(loc, formatIsoDate(work.updatedAtMs), "weekly", "0.75"));
+  }
+  const xml =
+    `<?xml version="1.0" encoding="UTF-8"?>\n` +
+    `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+    `${blocks.join("\n")}\n</urlset>\n`;
+  return makeXmlResponse(xml, isHead);
 }
 
 async function handleSitemapRoute(request, env, ctx, apiOrigin, fetchImpl, isHead) {
@@ -576,6 +686,21 @@ async function handleSitemapRoute(request, env, ctx, apiOrigin, fetchImpl, isHea
     }
   }
 
+  const dynamic = await fetchDynamicSitemapEntries(apiOrigin, fetchImpl, 1);
+  if (dynamic.totalPages > 1) {
+    const indexXml = buildSitemapIndexXml(dynamic.totalPages);
+    const response = makeXmlResponse(indexXml, false);
+    if (cache) {
+      const putPromise = cache.put(cacheKey, response.clone());
+      if (ctx && typeof ctx.waitUntil === "function") {
+        ctx.waitUntil(putPromise);
+      } else {
+        await putPromise;
+      }
+    }
+    return isHead ? new Response(null, { status: 200, headers: response.headers }) : response;
+  }
+
   const staticRes = await env.ASSETS.fetch(
     new Request(new URL("/sitemap.xml", request.url).toString(), { method: "GET" }),
   );
@@ -585,7 +710,6 @@ async function handleSitemapRoute(request, env, ctx, apiOrigin, fetchImpl, isHea
     seen.add(match[1]);
   }
 
-  const dynamic = await fetchDynamicSitemapEntries(apiOrigin, fetchImpl);
   const extraBlocks = [];
 
   for (const work of dynamic.works) {
@@ -623,14 +747,7 @@ async function handleSitemapRoute(request, env, ctx, apiOrigin, fetchImpl, isHea
       `${extraBlocks.join("\n")}\n</urlset>\n`;
   }
 
-  const response = new Response(finalXml, {
-    status: 200,
-    headers: {
-      "Content-Type": "application/xml; charset=utf-8",
-      "Cache-Control": `public, max-age=${SITEMAP_CACHE_SECONDS}, s-maxage=${SITEMAP_CACHE_SECONDS}`,
-      "X-Content-Type-Options": "nosniff",
-    },
-  });
+  const response = makeXmlResponse(finalXml, false);
 
   if (cache && extraBlocks.length > 0) {
     const putPromise = cache.put(cacheKey, response.clone());
@@ -655,6 +772,14 @@ export async function handleEdgeRequest(request, env, ctx, fetchImpl = fetch) {
 
   if (pathname === "/sitemap.xml") {
     return handleSitemapRoute(request, env, ctx, apiOrigin, fetchImpl, isHead);
+  }
+  if (pathname === "/sitemap-static.xml") {
+    return handleStaticSitemapRoute(request, env, apiOrigin, fetchImpl, isHead);
+  }
+  const sitemapWorksMatch = pathname.match(/^\/sitemap-works-(\d+)\.xml$/);
+  if (sitemapWorksMatch) {
+    const page = Number.parseInt(sitemapWorksMatch[1], 10);
+    return handleWorksSitemapPageRoute(page, apiOrigin, fetchImpl, isHead);
   }
 
   if (TRAILING_SLASH_STATIC_PAGES.has(pathname)) {
