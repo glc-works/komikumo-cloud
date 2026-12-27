@@ -592,7 +592,11 @@ async fn get_metrics(
 ) -> axum::response::Response {
     let expected = std::env::var("METRICS_BEARER_TOKEN").ok();
     if !is_metrics_authorized(&headers, expected.as_deref()) {
-        return StatusCode::UNAUTHORIZED.into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            [(header::WWW_AUTHENTICATE, "Bearer")],
+        )
+            .into_response();
     }
     let body = state
         .metrics
@@ -5596,5 +5600,23 @@ mod tests {
         assert!(metrics_text.contains("komikumo_api_db_pool_connections "));
         assert!(metrics_text.contains("komikumo_api_db_pool_idle_connections "));
         assert!(metrics_text.contains("komikumo_api_rate_limiter_buckets "));
+
+        // Cloudflare-proxied requests to /metrics fail closed when METRICS_BEARER_TOKEN is unset
+        let proxied_metrics_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/metrics")
+                    .header("cf-connecting-ip", "203.0.113.10")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(proxied_metrics_res.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            proxied_metrics_res.headers().get(header::WWW_AUTHENTICATE),
+            Some(&axum::http::HeaderValue::from_static("Bearer"))
+        );
     }
 }
