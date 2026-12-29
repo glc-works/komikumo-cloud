@@ -276,12 +276,16 @@ impl AuthVerifier {
                 validation.set_required_spec_claims(&["exp", "aud"]);
             }
             TokenUse::Rest => {
-                let mut audiences = parse_audiences(self.config.audience.as_deref());
-                if audiences.is_empty() {
+                if self.config.audience.is_none() {
                     validation.validate_aud = false;
                 } else {
+                    let mut audiences = parse_audiences(self.config.audience.as_deref());
                     // Tokens a user grants to an MCP client must not open the rest of the API.
                     audiences.retain(|aud| *aud != self.mcp_resource());
+                    if audiences.is_empty() {
+                        tracing::warn!("GLC_OIDC_AUDIENCE lists no REST audience; rejecting token");
+                        return None;
+                    }
                     validation.set_audience(&audiences);
                 }
             }
@@ -625,6 +629,12 @@ mod tests {
             (Some(MCP), Some(serde_json::json!(MCP)), false, true),
             (None, Some(serde_json::json!(USERINFO)), true, false),
             (None, None, true, false),
+            (
+                Some(","),
+                Some(serde_json::json!("https://other.example")),
+                false,
+                false,
+            ),
         ] {
             let verifier = verifier(configured).await;
             let headers = token(aud.clone());

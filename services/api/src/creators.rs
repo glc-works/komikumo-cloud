@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
+use crate::store::sanitize_chapter_number;
 use crate::store::AUTO_HIDE_REPORT_THRESHOLD;
 
 pub const MAX_SERIES_TITLE_CHARS: usize = 140;
@@ -1167,7 +1168,7 @@ impl CreatorBackend {
                 "originalWorkAttested must be true",
             ));
         }
-        if !req.chapter_number.is_finite() || req.chapter_number < 0.0 {
+        if sanitize_chapter_number(req.chapter_number).is_none() {
             return Err(CreatorError::BadRequest("invalid chapterNumber"));
         }
         let title = req.title.trim().to_string();

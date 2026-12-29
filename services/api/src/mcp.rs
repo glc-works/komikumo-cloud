@@ -595,6 +595,14 @@ async fn dispatch_tool(
                     "originalWorkAttested must be true to publish an original series.".into(),
                 );
             }
+            // The catalog has no visibility, so it would show a draft's title, synopsis and cover.
+            if req.visibility.trim().eq_ignore_ascii_case("draft") {
+                return ToolDispatch::ToolError(
+                    "Draft series can't be created here yet: the public catalog would show them. \
+                     Nothing was created. Draft chapters are supported."
+                        .into(),
+                );
+            }
             let norm_title = normalize_text(&req.title);
             if norm_title.is_empty() {
                 return ToolDispatch::ToolError("title must not be empty.".into());
@@ -606,7 +614,8 @@ async fn dispatch_tool(
             let cover_url = req
                 .cover_asset_id
                 .as_deref()
-                .filter(|s| !s.trim().is_empty())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
                 .map(media_url_for);
             let work = match state
                 .store
@@ -714,13 +723,15 @@ async fn dispatch_tool(
                 Ok(ch) => ch,
                 Err(err) => return ToolDispatch::ToolError(map_creator_error_message(err)),
             };
+            let mut catalog_synced = true;
             if ch.visibility == "published" {
+                catalog_synced = false;
                 if let Ok(detail) = state
                     .creators
                     .get_series_detail(&series_id, Some(&actor.sub))
                     .await
                 {
-                    let _ = state
+                    catalog_synced = state
                         .store
                         .sync_work_chapters(
                             &detail.series.work_id,
@@ -731,11 +742,21 @@ async fn dispatch_tool(
                                 published_at_ms: Some(ch.created_at_ms),
                             }],
                         )
-                        .await;
+                        .await
+                        .is_ok_and(|synced| synced.is_some());
                 }
             }
             match serde_json::to_value(ch) {
-                Ok(v) => ToolDispatch::Ok(v),
+                Ok(mut v) => {
+                    if !catalog_synced {
+                        // The chapter exists, so an error would invite a retry that duplicates it.
+                        tracing::error!(series_id, "MCP chapter published but catalog sync failed");
+                        v["warning"] = json!(
+                            "The chapter is published, but its catalog entry could not be updated. Do not publish it again."
+                        );
+                    }
+                    ToolDispatch::Ok(v)
+                }
                 Err(_) => ToolDispatch::ToolError("Failed to serialize published chapter.".into()),
             }
         }
@@ -1001,7 +1022,7 @@ fn tool_definitions() -> Value {
                         "type": "boolean",
                         "description": "Must be true to confirm the series is an original work you have rights to publish."
                     },
-                    "visibility": { "type": "string", "enum": ["published", "draft"], "default": "published" }
+                    "visibility": { "type": "string", "enum": ["published"], "default": "published" }
                 },
                 "required": ["title", "originalWorkAttested"],
                 "additionalProperties": false
@@ -1053,7 +1074,7 @@ fn tool_definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "seriesId": { "type": "string" },
-                    "chapterNumber": { "type": "number", "minimum": 0 },
+                    "chapterNumber": { "type": "number", "minimum": 0, "maximum": 100000 },
                     "title": { "type": "string", "minLength": 1, "maxLength": 140 },
                     "pageAssetIds": {
                         "type": "array",

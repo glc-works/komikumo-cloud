@@ -6688,6 +6688,27 @@ mod tests {
         assert_eq!(stolen_json["result"]["isError"], true);
         assert_eq!(store.stats().await.unwrap().work_count, works_before);
 
+        // The catalog would show a draft to everyone, so it is refused before anything is written.
+        let draft_series = mcp_post(
+            &app,
+            Some(alice),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 101,
+                "method": "tools/call",
+                "params": {
+                    "name": "komikumo_create_series",
+                    "arguments": { "title": "Komik Rahasia", "originalWorkAttested": true, "visibility": "draft" }
+                }
+            }),
+        )
+        .await;
+        let draft_series: serde_json::Value =
+            serde_json::from_slice(&draft_series.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(draft_series["result"]["isError"], true);
+        assert_eq!(store.stats().await.unwrap().work_count, works_before);
+
         let create_res = mcp_post(
             &app,
             Some(alice),
@@ -6703,7 +6724,7 @@ mod tests {
                         "lang": "id",
                         "status": "ongoing",
                         "tags": ["Tutorial", "Slice of Life"],
-                        "coverAssetId": cover_asset_id,
+                        "coverAssetId": format!(" {cover_asset_id} "),
                         "originalWorkAttested": true,
                         "visibility": "published"
                     }
@@ -6727,6 +6748,9 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
+
+        let created_work = store.get_work(&work_id, None).await.unwrap().unwrap();
+        assert!(created_work.cover_url.is_some());
 
         // 4. Cross-user update must be rejected (Forbidden), owner update succeeds
         let bob_update = mcp_post(
@@ -6829,6 +6853,27 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
+
+        assert!(pub_json["result"]["structuredContent"]["warning"].is_null());
+
+        let too_high = mcp_post(
+            &app,
+            Some(alice),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 102,
+                "method": "tools/call",
+                "params": {
+                    "name": "komikumo_publish_chapter",
+                    "arguments": { "seriesId": series_id, "chapterNumber": 100001, "title": "Terlalu tinggi", "pageAssetIds": [page_asset_id], "originalWorkAttested": true }
+                }
+            }),
+        )
+        .await;
+        let too_high: serde_json::Value =
+            serde_json::from_slice(&too_high.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(too_high["result"]["isError"], true);
 
         let work_ch_res = app
             .clone()
