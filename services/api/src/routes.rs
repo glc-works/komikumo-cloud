@@ -5048,6 +5048,70 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pg_api_lists_keep_an_item_whose_work_is_being_merged_again() {
+        async fn merging(
+            pool: &sqlx::PgPool,
+            from: &str,
+            into: &str,
+        ) -> sqlx::PgTransaction<'static> {
+            let mut tx = pool.begin().await.unwrap();
+            sqlx::query("SELECT 1 FROM canonical_works WHERE work_id IN ($1, $2) FOR UPDATE")
+                .bind(from)
+                .bind(into)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            crate::dedup::merge_works(&mut tx, into, from, 1)
+                .await
+                .unwrap();
+            tx
+        }
+        let Some((app, _store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let pool = raw_pg_pool().await;
+        let mut works = Vec::new();
+        for title in ["Akira", "Berserk", "Claymore", "Dorohedoro"] {
+            works.push(submit_title(&app, title, serde_json::json!({})).await);
+        }
+        let old = works[0].clone();
+        merging(&pool, &old, &works[1])
+            .await
+            .commit()
+            .await
+            .unwrap();
+
+        let mut list_id = String::new();
+        for (step, method) in ["POST", "PUT"].into_iter().enumerate() {
+            let uri = match method {
+                "POST" => "/v1/me/lists".to_string(),
+                _ => format!("/v1/me/lists/{list_id}/items"),
+            };
+            let body = serde_json::json!({ "title": "Favorit", "items": [{ "workId": old }] });
+            let merge = merging(&pool, &works[step + 1], &works[step + 2]).await;
+            let request = tokio::spawn({
+                let app = app.clone();
+                async move { send(&app, method, &uri, Some("dev:alice"), body).await }
+            });
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            assert!(!request.is_finished());
+            merge.commit().await.unwrap();
+            let (status, saved) = request.await.unwrap();
+            assert!(status.is_success(), "{saved}");
+            if method == "POST" {
+                list_id = saved["listId"].as_str().unwrap().to_string();
+            }
+            let items: Vec<String> =
+                sqlx::query_scalar("SELECT work_id FROM user_list_items WHERE list_id = $1")
+                    .bind(&list_id)
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(items, [works[step + 2].clone()], "{method}");
+        }
+    }
+
+    #[tokio::test]
     async fn pg_api_duplicates_stay_until_merging_is_turned_on() {
         let Some((app, _store, _guard)) = pg_test_router().await else {
             return;

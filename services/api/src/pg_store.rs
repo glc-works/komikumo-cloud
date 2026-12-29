@@ -3958,21 +3958,26 @@ async fn follow_item_redirects(
     conn: &mut PgConnection,
     items: &mut [UserListItemInput],
 ) -> Result<(), sqlx::Error> {
-    let ids: Vec<String> = items.iter().map(|i| i.work_id.clone()).collect();
-    // Waits for a merge in progress and holds off new ones, so the IDs stay valid until commit.
-    sqlx::query(
-        "SELECT 1 FROM canonical_works WHERE work_id = ANY($1) ORDER BY work_id FOR KEY SHARE",
-    )
-    .bind(&ids)
-    .execute(&mut *conn)
-    .await?;
-    let moved = redirects(conn, &ids).await?;
-    for item in items {
-        if let Some(work_id) = moved.get(&item.work_id) {
-            item.work_id = work_id.clone();
+    // Locking waits for a merge in progress and holds off new ones until commit. The replacement can
+    // be merged away before it is locked, so this repeats until every locked ID is current.
+    loop {
+        let ids: Vec<String> = items.iter().map(|i| i.work_id.clone()).collect();
+        sqlx::query(
+            "SELECT 1 FROM canonical_works WHERE work_id = ANY($1) ORDER BY work_id FOR KEY SHARE",
+        )
+        .bind(&ids)
+        .execute(&mut *conn)
+        .await?;
+        let moved = redirects(conn, &ids).await?;
+        if moved.is_empty() {
+            return Ok(());
+        }
+        for item in items.iter_mut() {
+            if let Some(work_id) = moved.get(&item.work_id) {
+                item.work_id = work_id.clone();
+            }
         }
     }
-    Ok(())
 }
 
 fn is_unique_violation(err: &sqlx::Error) -> bool {
