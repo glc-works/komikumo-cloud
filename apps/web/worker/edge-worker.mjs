@@ -14,6 +14,7 @@ const MAX_SITEMAP_URLS = 49000;
 const FALLBACK_WORKS_PAGE_SIZE = 60;
 const FALLBACK_WORKS_MAX_PAGES = 25;
 const FALLBACK_WORKS_CONCURRENCY = 5;
+const UPSTREAM_RETRY_SECONDS = 120;
 
 const TRAILING_SLASH_STATIC_PAGES = new Set(PUBLIC_STATIC_ROUTES.map((r) => `${r.path}/`));
 
@@ -137,6 +138,10 @@ function applySeoToHtml(template, seo, bodyHtml) {
     const safeJson = JSON.stringify(seo.jsonLd).replace(/</g, "\\u003c");
     headInject += `    <script id="msync-route-jsonld" type="application/ld+json">${safeJson}</script>\n`;
   }
+  if (seo.routeWork) {
+    const safeJson = JSON.stringify(seo.routeWork).replace(/</g, "\\u003c");
+    headInject += `    <script id="komikumo-route-work" type="application/json">${safeJson}</script>\n`;
+  }
   if (headInject) {
     html = html.replace(/<\/head>/i, () => `${headInject}  </head>`);
   }
@@ -160,6 +165,16 @@ function makeHtmlResponse(
     headers.set("X-Robots-Tag", NOINDEX_ROBOTS);
   }
   return new Response(isHead ? null : html, { status, headers });
+}
+
+/**
+ * The app shell for when the API is down or rate limits us. Browsers still run it and retry, while
+ * 503 tells crawlers to come back later instead of indexing every such page as the homepage.
+ */
+function makeUpstreamErrorResponse(template, isHead) {
+  const response = makeHtmlResponse(template, { status: 503, cacheControl: "no-store", isHead });
+  response.headers.set("Retry-After", String(UPSTREAM_RETRY_SECONDS));
+  return response;
 }
 
 function makeRedirectResponse(locationPath, status = 301) {
@@ -333,12 +348,7 @@ async function handleWorkRoute(workId, template, apiOrigin, fetchImpl, isHead) {
     return renderNotFoundResponse(template, `/work/${workId}`, isHead);
   }
   if (status !== 200 || !data || !data.canonicalTitle) {
-    // Upstream API unavailable: fail open with SPA shell so the browser can retry client-side.
-    return makeHtmlResponse(template, {
-      status: 200,
-      cacheControl: "public, max-age=0, must-revalidate",
-      isHead,
-    });
+    return makeUpstreamErrorResponse(template, isHead);
   }
   const canonicalId = data.workId || workId;
   const canonicalUrl = `${SITE_ORIGIN}/work/${encodeURIComponent(canonicalId)}`;
@@ -354,6 +364,7 @@ async function handleWorkRoute(workId, template, apiOrigin, fetchImpl, isHead) {
       ogImage: safeHttpsImage(data.coverUrl, apiOrigin),
       ogImageAlt: `${data.canonicalTitle} — Komikumo`,
       jsonLd: buildWorkJsonLd(data, canonicalUrl, apiOrigin),
+      routeWork: data,
     },
     buildWorkBodyHtml(data),
   );
@@ -373,11 +384,7 @@ async function handleListRoute(slug, template, apiOrigin, fetchImpl, isHead) {
     return renderNotFoundResponse(template, `/l/${slug}`, isHead);
   }
   if (status !== 200 || !data || !data.list) {
-    return makeHtmlResponse(template, {
-      status: 200,
-      cacheControl: "public, max-age=0, must-revalidate",
-      isHead,
-    });
+    return makeUpstreamErrorResponse(template, isHead);
   }
   const list = data.list;
   const items = Array.isArray(data.items) ? data.items : [];
@@ -440,11 +447,7 @@ async function handleCreatorSeriesRoute(slug, template, apiOrigin, fetchImpl, is
     return renderNotFoundResponse(template, `/creators/${slug}`, isHead);
   }
   if (status !== 200 || !data || !data.series) {
-    return makeHtmlResponse(template, {
-      status: 200,
-      cacheControl: "public, max-age=0, must-revalidate",
-      isHead,
-    });
+    return makeUpstreamErrorResponse(template, isHead);
   }
   const series = data.series;
   const isHidden = Boolean(series.isNsfw || series.visibility !== "published");

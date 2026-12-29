@@ -25,6 +25,7 @@ import type {
 } from "./components/CommunityDetail";
 import type { UserLibraryEntry } from "./components/LibraryPage";
 import { formatReadingStatus, type ReadingStatus } from "./lib/readingStatus";
+import { fetchWork, readEmbeddedWork } from "./lib/routeWork";
 import type { ListVisibility, MyListsResponse, UserListSummary } from "./components/ListsPage";
 import { TopRankingsSection, type GenreCount } from "./components/TopRankingsSection";
 import { UiSelect } from "./components/UiSelect";
@@ -177,7 +178,12 @@ export function App() {
   const [hoveredCard, setHoveredCard] = useState<{ key: string; side: "left" | "right" } | null>(
     null,
   );
-  const [selected, setSelected] = useState<WorkSummary | null>(null);
+  // The embedded copy has no personal rating, so signed-in readers load the work from the API.
+  const [selected, setSelected] = useState<WorkSummary | null>(() =>
+    initialRoute.workId && !token ? readEmbeddedWork() : null,
+  );
+  // Route ID whose work is already loaded. A merged work answers under a new ID, so IDs can differ.
+  const loadedRouteWorkIdRef = useRef<string | null>(selected ? initialRoute.workId : null);
   const [reviews, setReviews] = useState<ReviewRecord[]>([]);
   const [comments, setComments] = useState<CommentRecord[]>([]);
   const [commentSort, setCommentSort] = useState<"new" | "top">("new");
@@ -244,6 +250,8 @@ export function App() {
   }, [theme, lang]);
 
   useEffect(() => {
+    // Until the work loads, keep the head the edge worker sent instead of claiming to be the homepage.
+    if (page === "community" && routeWorkId && !selected) return;
     const seo = buildRouteSeo({
       page,
       lang,
@@ -274,7 +282,7 @@ export function App() {
         : null,
     });
     applyDocumentSeo(seo);
-  }, [page, lang, creatorSlug, listSlug, activeList, selected]);
+  }, [page, lang, routeWorkId, creatorSlug, listSlug, activeList, selected]);
 
   useEffect(() => {
     countPage(countedPath(page, { work: Boolean(routeWorkId), list: Boolean(listSlug) }));
@@ -762,6 +770,7 @@ export function App() {
   // Keep selected work in sync with deep link (/work/:workId) — default to pure grid view
   useEffect(() => {
     if (!routeWorkId) {
+      loadedRouteWorkIdRef.current = null;
       setSelected(null);
       return;
     }
@@ -770,9 +779,27 @@ export function App() {
       trendingShelf.find((w) => w.workId === routeWorkId) ||
       updatedShelf.find((w) => w.workId === routeWorkId);
     if (found) {
+      loadedRouteWorkIdRef.current = routeWorkId;
       setSelected(found);
     }
   }, [sortedWorks, trendingShelf, updatedShelf, routeWorkId]);
+
+  // The catalog only holds its first page, so a direct link to any other title loads that title itself.
+  useEffect(() => {
+    if (!routeWorkId || !worksInitialized) return;
+    if (loadedRouteWorkIdRef.current === routeWorkId || selected?.workId === routeWorkId) return;
+    const controller = new AbortController();
+    fetchWork(API_BASE, routeWorkId, { headers: authHeaders, signal: controller.signal })
+      .then((work) => {
+        if (!work) return;
+        loadedRouteWorkIdRef.current = routeWorkId;
+        setSelected(work);
+      })
+      .catch(() => {
+        // Aborted or offline: the catalog stays open behind the link.
+      });
+    return () => controller.abort();
+  }, [routeWorkId, worksInitialized, selected?.workId, authHeaders]);
 
   const loadWorkDetails = (
     work: WorkSummary,

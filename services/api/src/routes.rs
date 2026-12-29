@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use axum::{
     extract::{DefaultBodyLimit, Path, Query, Request, State},
-    http::{header, HeaderMap, StatusCode},
-    middleware::{from_fn_with_state, Next},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    middleware::{from_fn, from_fn_with_state, Next},
     response::IntoResponse,
     routing::{delete, get, patch, post, put},
     Json, Router,
@@ -373,6 +373,20 @@ pub fn build_router(state: AppState) -> Router {
     Router::new()
         .fallback_service(api)
         .layer(from_fn_with_state(state, follow_work_redirect))
+        .layer(from_fn(keep_api_out_of_search))
+}
+
+/// Keeps raw API answers out of search results. Images stay eligible, since pages show them.
+async fn keep_api_out_of_search(req: Request, next: Next) -> axum::response::Response {
+    let path = req.uri().path();
+    let is_image = path.starts_with("/v1/media/covers/") || path.starts_with("/v1/creators/media/");
+    let mut response = next.run(req).await;
+    if !is_image {
+        response
+            .headers_mut()
+            .insert("x-robots-tag", HeaderValue::from_static("noindex"));
+    }
+    response
 }
 
 /// Serves a request for a merged work from the work that replaced it.
@@ -590,13 +604,35 @@ async fn health(State(state): State<AppState>) -> (StatusCode, Json<serde_json::
     }
 }
 
+/// Search engines run the site's JavaScript, so they must be able to fetch what public pages load.
+/// Everyone else stays out. `keep_api_out_of_search` stops these answers from being listed.
+const API_ROBOTS_TXT: &str = "\
+User-agent: Googlebot
+User-agent: Bingbot
+User-agent: Applebot
+User-agent: DuckDuckBot
+Allow: /v1/works
+Allow: /v1/lists
+Allow: /v1/creators/series
+Allow: /v1/creators/chapters/
+Allow: /v1/creators/media/
+Allow: /v1/media/covers/
+Allow: /v1/genres
+Allow: /v1/rankings
+Allow: /v1/stats
+Disallow: /
+
+User-agent: *
+Disallow: /
+";
+
 async fn api_robots_txt() -> impl IntoResponse {
     (
         [
             (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
             (header::CACHE_CONTROL, "public, max-age=86400"),
         ],
-        "User-agent: *\nDisallow: /\n",
+        API_ROBOTS_TXT,
     )
 }
 
@@ -3218,7 +3254,7 @@ mod tests {
     async fn anti_crawl_rate_limit_offset_cap_and_robots_txt() {
         let app = build_router(test_state(OidcConfig::dev_only()));
 
-        // 1. API /robots.txt blocks indexing of raw JSON endpoints
+        // 1. API /robots.txt lets search engines load public page data and blocks everyone else
         let robots_resp = app
             .clone()
             .oneshot(
@@ -3241,7 +3277,35 @@ mod tests {
                 .to_vec(),
         )
         .unwrap();
-        assert!(robots_body.contains("Disallow: /"));
+        assert!(robots_body.contains("User-agent: Googlebot\n"));
+        assert!(robots_body.contains("Allow: /v1/works\n"));
+        assert!(!robots_body.contains("/v1/me"));
+        assert!(!robots_body.contains("/v1/admin"));
+        assert!(robots_body.ends_with("User-agent: *\nDisallow: /\n"));
+
+        // JSON answers are never listed in search results; cover images may be
+        for (uri, expected) in [
+            ("/v1/works", Some("noindex")),
+            ("/v1/media/covers/cov_missing", None),
+        ] {
+            let resp = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("GET")
+                        .uri(uri)
+                        .header("cf-connecting-ip", "203.0.113.9")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let tag = resp
+                .headers()
+                .get("x-robots-tag")
+                .and_then(|v| v.to_str().ok());
+            assert_eq!(tag, expected, "{uri}");
+        }
 
         // 2. Anonymous deep offset scraping is rejected with 400
         let deep_anon = app

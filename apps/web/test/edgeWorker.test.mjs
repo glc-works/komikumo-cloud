@@ -110,6 +110,11 @@ test("/work/:id renders work title, synopsis, canonical, CreativeWorkSeries JSON
   assert.ok(html.includes('"ratingCount":42'));
   assert.ok(html.includes("<h1>BERSERK</h1>"));
   assert.ok(html.includes("His name is Guts, the Black Swordsman."));
+  const embedded = html.match(
+    /<script id="komikumo-route-work" type="application\/json">([^<]*)<\/script>/,
+  );
+  assert.ok(embedded, "the app needs the work in the page to show it without the API");
+  assert.equal(JSON.parse(embedded[1]).canonicalTitle, "BERSERK");
 
   const missingRes = await handleEdgeRequest(
     new Request("https://komikumo.com/work/wrk_missing"),
@@ -421,4 +426,42 @@ test("upstream 5xx failures emit structured JSON error logs instead of silent dr
   assert.equal(parsed.service, "komikumo-edge");
   assert.equal(parsed.event, "upstream_http_error");
   assert.equal(parsed.status, 503);
+});
+
+test("API outages and rate limits answer 503 with the app shell, never an indexable copy of the homepage", async () => {
+  const origError = console.error;
+  console.error = () => {};
+  try {
+    for (const path of ["/work/wrk_busy", "/l/busy-list", "/creators/busy-series"]) {
+      for (const upstream of [429, 500]) {
+        const res = await handleEdgeRequest(
+          new Request(`https://komikumo.com${path}`),
+          makeEnv(),
+          {},
+          async () => new Response("", { status: upstream }),
+        );
+        assert.equal(res.status, 503, `${path} on ${upstream}`);
+        assert.equal(res.headers.get("retry-after"), "120");
+        assert.equal(res.headers.get("cache-control"), "no-store");
+        assert.ok((await res.text()).includes('<div id="root">'));
+      }
+    }
+  } finally {
+    console.error = origError;
+  }
+});
+
+test("work data embedded in the page cannot close its script tag", async () => {
+  const res = await handleEdgeRequest(
+    new Request("https://komikumo.com/work/wrk_xss"),
+    makeEnv(),
+    {},
+    async () =>
+      Response.json({
+        workId: "wrk_xss",
+        canonicalTitle: "Title",
+        synopsis: "</script><script>alert(1)</script>",
+      }),
+  );
+  assert.ok(!(await res.text()).includes("<script>alert(1)"));
 });
