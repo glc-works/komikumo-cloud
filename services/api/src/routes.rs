@@ -6,8 +6,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::{
-    extract::{DefaultBodyLimit, Path, Query, State},
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{header, HeaderMap, StatusCode},
+    middleware::{from_fn_with_state, Next},
     response::IntoResponse,
     routing::{delete, get, patch, post, put},
     Json, Router,
@@ -19,6 +20,7 @@ use tower_http::trace::TraceLayer;
 use crate::admin::AdminConfig;
 use crate::auth::AuthVerifier;
 use crate::creators::{CreatorBackend, CreatorError};
+use crate::dedup::AnilistIdentity;
 use crate::media::{MediaStore, MAX_MEDIA_BYTES};
 use crate::metrics::{is_metrics_authorized, track_http_metrics, ApiMetrics};
 use crate::models::{
@@ -256,7 +258,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/works/contribute-batch", post(contribute_works_batch))
         .layer(DefaultBodyLimit::max(MAX_BATCH_CONTRIBUTE_BODY_BYTES));
 
-    Router::new()
+    let api = Router::new()
         .route("/health", get(health))
         .route("/metrics", get(get_metrics))
         .route("/robots.txt", get(api_robots_txt))
@@ -366,7 +368,37 @@ pub fn build_router(state: AppState) -> Router {
         ))
         .layer(TraceLayer::new_for_http())
         .layer(cors)
-        .with_state(state)
+        .with_state(state.clone());
+    // Wraps the finished router because a layer inside it runs after the path is matched.
+    Router::new()
+        .fallback_service(api)
+        .layer(from_fn_with_state(state, follow_work_redirect))
+}
+
+/// Serves a request for a merged work from the work that replaced it.
+async fn follow_work_redirect(
+    State(state): State<AppState>,
+    mut req: Request,
+    next: Next,
+) -> axum::response::Response {
+    let path = req.uri().path();
+    let old_id = ["/v1/works/", "/v1/me/library/"]
+        .iter()
+        .find_map(|prefix| path.strip_prefix(prefix))
+        .and_then(|rest| rest.split('/').next())
+        .filter(|id| id.starts_with("wrk_"));
+    if let Some(old_id) = old_id {
+        match state.store.redirected_work_id(old_id).await {
+            Ok(Some(new_id)) => {
+                if let Ok(uri) = req.uri().to_string().replacen(old_id, &new_id, 1).parse() {
+                    *req.uri_mut() = uri;
+                }
+            }
+            Ok(None) => {}
+            Err(err) => tracing::error!(error = %err, "work redirect lookup failed"),
+        }
+    }
+    next.run(req).await
 }
 
 async fn inspect_plugin_site(
@@ -719,7 +751,9 @@ fn spawn_enrich_and_mirror(
                     enrichment.cover_url = Some(hosted);
                 }
             }
-            let _ = store.enrich_work_metadata(&work_id, enrichment, None).await;
+            if let Err(err) = store.enrich_work_metadata(&work_id, enrichment, None).await {
+                tracing::warn!(work_id = %work_id, error = %err, "Enriching work failed");
+            }
         }
     });
 }
@@ -1168,6 +1202,17 @@ async fn enrich_work(
             enriched: false,
         }));
     };
+
+    if !AnilistIdentity::new(&enrichment).describes(
+        &normalize_text(&existing.canonical_title),
+        existing.author.as_deref().map(normalize_text).as_deref(),
+        &existing.external_ids.clone().unwrap_or_default(),
+    ) {
+        return Ok(Json(EnrichWorkResponse {
+            work: existing,
+            enriched: false,
+        }));
+    }
 
     if let Some(raw_cover) = enrichment.cover_url.as_deref() {
         if let Some(hosted) = state.media.mirror_cover_from_trusted_url(raw_cover).await {
@@ -2668,6 +2713,7 @@ mod tests {
             .enrich_work_metadata(
                 &w2.work_id,
                 crate::anilist::AnilistEnrichment {
+                    canonical_title: Some("Omniscient Reader".into()),
                     author: None,
                     synopsis: None,
                     status: None,
@@ -2823,6 +2869,7 @@ mod tests {
             .enrich_work_metadata(
                 &created.work_id,
                 crate::anilist::AnilistEnrichment {
+                    canonical_title: Some("Tower of God".into()),
                     cover_url: Some(hosted_path.clone()),
                     ..Default::default()
                 },
@@ -2842,6 +2889,7 @@ mod tests {
             .enrich_work_metadata(
                 &created.work_id,
                 crate::anilist::AnilistEnrichment {
+                    canonical_title: Some("Tower of God".into()),
                     cover_url: Some(upstream.into()),
                     ..Default::default()
                 },
@@ -3107,10 +3155,13 @@ mod tests {
                         anilist: Some(105398),
                         ..Default::default()
                     },
-                    aliases: vec![crate::models::WorkAliasRecord {
-                        title: "Ore dake Level Up na Ken".into(),
-                        kind: "romaji".into(),
-                    }],
+                    canonical_title: Some("Solo Leveling".into()),
+                    aliases: ["Ore dake Level Up na Ken", "Na Honjaman Level Up"]
+                        .map(|title| crate::models::WorkAliasRecord {
+                            title: title.into(),
+                            kind: "anilist_romaji".into(),
+                        })
+                        .to_vec(),
                     tracker_listings: vec![],
                     official_links: vec![],
                     ..Default::default()
@@ -3802,7 +3853,8 @@ mod tests {
 
         let pg = crate::pg_store::PgCatalogStore::connect(&url)
             .await
-            .expect("connect test postgres");
+            .expect("connect test postgres")
+            .with_duplicate_merging(true);
         let pool = pg.pool();
         sqlx::query(
             "TRUNCATE TABLE user_list_follows, user_list_items, user_lists, user_reading_list, work_source_availability, work_official_links, work_tracker_listings, work_chapters, comment_reports, comment_votes, work_comments, work_ratings, work_aliases, canonical_works, creator_reports, creator_follows, creator_chapters, creator_series, creator_media, catalog_seed_state RESTART IDENTITY CASCADE",
@@ -4646,6 +4698,568 @@ mod tests {
             serde_json::from_slice(&batch_res.into_body().collect().await.unwrap().to_bytes())
                 .unwrap();
         assert_eq!(batch.processed, 1);
+    }
+
+    fn anilist_record(
+        anilist: i64,
+        title: &str,
+        author: &str,
+        aliases: &[&str],
+    ) -> crate::anilist::AnilistEnrichment {
+        crate::anilist::AnilistEnrichment {
+            canonical_title: Some(title.into()),
+            author: Some(author.into()),
+            external_ids: crate::models::WireExternalIds {
+                anilist: Some(anilist),
+                ..Default::default()
+            },
+            aliases: aliases
+                .iter()
+                .map(|t| crate::models::WorkAliasRecord {
+                    title: (*t).into(),
+                    kind: "anilist_romaji".into(),
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    /// Submits a title as a signed-in reader and returns its work ID.
+    async fn submit_title(app: &Router, title: &str, extra: serde_json::Value) -> String {
+        let mut item = serde_json::json!({
+            "title": title,
+            "fingerprint": { "normalizedTitle": normalize_text(title) },
+        });
+        item.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().cloned().unwrap_or_default());
+        let (status, body) = send(
+            app,
+            "POST",
+            "/v1/works/contribute-batch",
+            Some("dev:contributor"),
+            serde_json::json!({ "items": [item] }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        body["workIds"][0].as_str().unwrap().to_string()
+    }
+
+    async fn raw_pg_pool() -> sqlx::PgPool {
+        sqlx::PgPool::connect(&std::env::var("TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn pg_api_merging_duplicate_works_keeps_reader_data_and_old_links() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let null = serde_json::Value::Null;
+        let kept = submit_title(
+            &app,
+            "Solo Leveling",
+            serde_json::json!({ "chapters": [{ "chapterNumber": 1.0 }] }),
+        )
+        .await;
+        let old = submit_title(
+            &app,
+            "Na Honjaman Level Up",
+            serde_json::json!({
+                "synopsis": "Weakest hunter rises.",
+                "chapters": [
+                    { "chapterNumber": 1.0, "chapterTitle": "Awakening" },
+                    { "chapterNumber": 179.0, "chapterTitle": "Finale" }
+                ],
+                "sourceSignals": [{ "sourceKey": "mihon:111", "latestChapter": 179.0 }]
+            }),
+        )
+        .await;
+        assert_ne!(kept, old);
+
+        let alice = Some("dev:alice");
+        let bob = Some("dev:bob-reader");
+        for (work, user, body) in [
+            (
+                &kept,
+                alice,
+                serde_json::json!({ "status": "reading", "progressChapter": 5.0 }),
+            ),
+            (
+                &old,
+                alice,
+                serde_json::json!({ "status": "completed", "progressChapter": 179.0, "isFavorite": true }),
+            ),
+            (
+                &old,
+                bob,
+                serde_json::json!({ "status": "reading", "progressChapter": 20.0 }),
+            ),
+        ] {
+            let (status, _) =
+                send(&app, "PUT", &format!("/v1/me/library/{work}"), user, body).await;
+            assert_eq!(status, StatusCode::OK);
+        }
+        let (status, _) = send(
+            &app,
+            "PUT",
+            &format!("/v1/works/{old}/rating"),
+            bob,
+            serde_json::json!({ "stars": 5 }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        post_chapter_comment(&app, &old, "dev:bob-reader", Some(179.0)).await;
+        let sync = serde_json::json!({ "categories": [{
+            "sourceCategoryKey": "default:fav", "title": "Favorit", "workIds": [old]
+        }]});
+        let (_, synced) = send(
+            &app,
+            "POST",
+            "/v1/me/lists/sync-categories",
+            alice,
+            sync.clone(),
+        )
+        .await;
+        let list_uri = format!("/v1/lists/{}", synced["lists"][0]["slug"].as_str().unwrap());
+
+        let merged = store
+            .upsert_seeded_work(anilist_record(
+                105_398,
+                "Solo Leveling",
+                "Chugong",
+                &["Na Honjaman Level Up"],
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(merged, kept);
+
+        // Triggers maintain `work_stats`: chapters, readers, ratings, comments and sources, no double counting.
+        let stats: Vec<(String, i64, i64, i64, i64, i64)> = sqlx::query_as(
+            "SELECT work_id, chapter_count, reader_count, rating_count, comment_count, source_count FROM work_stats",
+        )
+        .fetch_all(&raw_pg_pool().await)
+        .await
+        .unwrap();
+        assert_eq!(stats, [(kept.clone(), 2, 2, 1, 1, 1)]);
+
+        let (_, works) = send(&app, "GET", "/v1/works", None, null.clone()).await;
+        assert_eq!(works["works"].as_array().unwrap().len(), 1);
+        // A link to the merged work opens the one that is left.
+        let (status, work) =
+            send(&app, "GET", &format!("/v1/works/{old}"), bob, null.clone()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(work["workId"], kept.as_str());
+        assert_eq!(work["synopsis"], "Weakest hunter rises.");
+        assert_eq!(work["chapterCount"], 2);
+        assert_eq!(work["commentCount"], 1);
+        assert_eq!(work["userRating"], 5);
+        let (_, chapters) = send(
+            &app,
+            "GET",
+            &format!("/v1/works/{old}/chapters?x={old}"),
+            None,
+            null.clone(),
+        )
+        .await;
+        assert_eq!(chapters["chapters"][1]["chapterTitle"], "Awakening");
+        let (_, details) = send(
+            &app,
+            "GET",
+            &format!("/v1/works/{old}/details"),
+            bob,
+            null.clone(),
+        )
+        .await;
+        assert_eq!(details["sourceAvailability"][0]["sourceKey"], "mihon:111");
+
+        let (_, library) = send(&app, "GET", "/v1/me/library", alice, null.clone()).await;
+        assert_eq!(library["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(library["entries"][0]["status"], "completed");
+        assert_eq!(library["entries"][0]["progressChapter"], 179.0);
+        assert_eq!(library["entries"][0]["isFavorite"], true);
+        let (_, library) = send(&app, "GET", "/v1/me/library", bob, null.clone()).await;
+        assert_eq!(library["entries"][0]["work"]["workId"], kept.as_str());
+        assert_eq!(library["entries"][0]["progressChapter"], 20.0);
+
+        // An app that still sends the old ID keeps the title in its list.
+        for _ in 0..2 {
+            let (_, list) = send(&app, "GET", &list_uri, alice, null.clone()).await;
+            assert_eq!(list["items"].as_array().unwrap().len(), 1);
+            assert_eq!(list["items"][0]["work"]["workId"], kept.as_str());
+            let (status, _) = send(
+                &app,
+                "POST",
+                "/v1/me/lists/sync-categories",
+                alice,
+                sync.clone(),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+        }
+        let (status, _) = send(
+            &app,
+            "DELETE",
+            &format!("/v1/me/library/{old}"),
+            bob,
+            null.clone(),
+        )
+        .await;
+        assert!(status.is_success());
+        let (_, library) = send(&app, "GET", "/v1/me/library", bob, null).await;
+        assert!(library["entries"].as_array().unwrap().is_empty());
+
+        // Deleting a work cascades, so `merge_works` must move every table that references it.
+        let tables: Vec<String> = sqlx::query_scalar(
+            "SELECT conrelid::regclass::text FROM pg_constraint WHERE contype = 'f' AND confrelid = 'canonical_works'::regclass ORDER BY 1",
+        )
+        .fetch_all(&raw_pg_pool().await)
+        .await
+        .unwrap();
+        assert_eq!(
+            tables,
+            [
+                "catalog_proposals",
+                "creator_series",
+                "user_list_items",
+                "user_reading_list",
+                "work_aliases",
+                "work_chapters",
+                "work_comments",
+                "work_official_links",
+                "work_ratings",
+                "work_redirects",
+                "work_source_availability",
+                "work_stats",
+                "work_tracker_listings",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn pg_api_merging_combines_what_both_works_hold() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let pool = raw_pg_pool().await;
+        let null = serde_json::Value::Null;
+        let alice = Some("dev:alice");
+        let none = serde_json::json!({});
+        let kept = submit_title(&app, "Solo Leveling", none.clone()).await;
+        let old = submit_title(&app, "Na Honjaman Level Up", none.clone()).await;
+        let other = submit_title(&app, "Only I Level Up", none).await;
+        for (work, kitsu) in [(&old, 1_i64), (&other, 2)] {
+            sqlx::query("UPDATE canonical_works SET kitsu_id = $2 WHERE work_id = $1")
+                .bind(work)
+                .bind(kitsu)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        for (work, count) in [(&kept, 2_i64), (&old, 3)] {
+            sqlx::query(
+                "INSERT INTO catalog_proposals (id, work_id, dedupe_key, payload, submit_count, created_at_ms, updated_at_ms) VALUES ($1, $1, 'work:' || $1 || ':00ff', '{}', $2, 1, 1)",
+            )
+            .bind(work)
+            .bind(count)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let list = |first: &str, second: &str| {
+            serde_json::json!({ "title": "Favorit", "items": [
+                { "workId": first, "note": "first note" },
+                { "workId": second, "note": "second note" }
+            ]})
+        };
+        let (status, created) = send(&app, "POST", "/v1/me/lists", alice, list(&kept, &old)).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let list_uri = format!("/v1/lists/{}", created["slug"].as_str().unwrap());
+        let (status, _) = send(
+            &app,
+            "PUT",
+            &format!("/v1/works/{old}/rating"),
+            alice,
+            serde_json::json!({ "stars": 5 }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        // An edit that has not committed yet when the merge starts.
+        let mut edit = pool.begin().await.unwrap();
+        sqlx::query("UPDATE work_ratings SET stars = 2 WHERE work_id = $1")
+            .bind(&old)
+            .execute(&mut *edit)
+            .await
+            .unwrap();
+        let merge = tokio::spawn(async move {
+            let record = anilist_record(
+                105_398,
+                "Solo Leveling",
+                "Chugong",
+                &["Na Honjaman Level Up", "Only I Level Up"],
+            );
+            store.upsert_seeded_work(record).await.unwrap()
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(!merge.is_finished());
+        edit.commit().await.unwrap();
+        assert_eq!(merge.await.unwrap(), Some(kept.clone()));
+
+        let (_, work) = send(
+            &app,
+            "GET",
+            &format!("/v1/works/{old}"),
+            alice,
+            null.clone(),
+        )
+        .await;
+        assert_eq!(work["workId"], kept.as_str());
+        assert_eq!(work["userRating"], 2);
+        // Its Kitsu ID differs from the one the kept work just took over.
+        let (_, work) = send(
+            &app,
+            "GET",
+            &format!("/v1/works/{other}"),
+            None,
+            null.clone(),
+        )
+        .await;
+        assert_eq!(work["workId"], other.as_str());
+        let proposals: Vec<(String, i64)> =
+            sqlx::query_as("SELECT work_id, submit_count FROM catalog_proposals")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(proposals, [(kept.clone(), 5)]);
+        let (_, detail) = send(&app, "GET", &list_uri, alice, null.clone()).await;
+        assert_eq!(detail["items"].as_array().unwrap().len(), 1);
+        assert_eq!(detail["items"][0]["note"], "first note\nsecond note");
+
+        // An app that still knows both IDs gets one item.
+        let (_, created) = send(&app, "POST", "/v1/me/lists", alice, list(&old, &kept)).await;
+        let list_uri = format!("/v1/lists/{}", created["slug"].as_str().unwrap());
+        let (_, detail) = send(&app, "GET", &list_uri, alice, null).await;
+        assert_eq!(detail["items"].as_array().unwrap().len(), 1);
+        assert_eq!(detail["items"][0]["work"]["workId"], kept.as_str());
+        assert_eq!(detail["items"][0]["note"], "first note");
+    }
+
+    #[tokio::test]
+    async fn pg_api_lists_keep_an_item_whose_work_is_being_merged_again() {
+        async fn merging(
+            pool: &sqlx::PgPool,
+            from: &str,
+            into: &str,
+        ) -> sqlx::PgTransaction<'static> {
+            let mut tx = pool.begin().await.unwrap();
+            sqlx::query("SELECT 1 FROM canonical_works WHERE work_id IN ($1, $2) FOR UPDATE")
+                .bind(from)
+                .bind(into)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            crate::dedup::merge_works(&mut tx, into, from, 1)
+                .await
+                .unwrap();
+            tx
+        }
+        let Some((app, _store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let pool = raw_pg_pool().await;
+        let mut works = Vec::new();
+        for title in ["Akira", "Berserk", "Claymore", "Dorohedoro"] {
+            works.push(submit_title(&app, title, serde_json::json!({})).await);
+        }
+        let old = works[0].clone();
+        merging(&pool, &old, &works[1])
+            .await
+            .commit()
+            .await
+            .unwrap();
+
+        let mut list_id = String::new();
+        for (step, method) in ["POST", "PUT"].into_iter().enumerate() {
+            let uri = match method {
+                "POST" => "/v1/me/lists".to_string(),
+                _ => format!("/v1/me/lists/{list_id}/items"),
+            };
+            let body = serde_json::json!({ "title": "Favorit", "items": [{ "workId": old }] });
+            let merge = merging(&pool, &works[step + 1], &works[step + 2]).await;
+            let request = tokio::spawn({
+                let app = app.clone();
+                async move { send(&app, method, &uri, Some("dev:alice"), body).await }
+            });
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            assert!(!request.is_finished());
+            merge.commit().await.unwrap();
+            let (status, saved) = request.await.unwrap();
+            assert!(status.is_success(), "{saved}");
+            if method == "POST" {
+                list_id = saved["listId"].as_str().unwrap().to_string();
+            }
+            let items: Vec<String> =
+                sqlx::query_scalar("SELECT work_id FROM user_list_items WHERE list_id = $1")
+                    .bind(&list_id)
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(items, [works[step + 2].clone()], "{method}");
+        }
+    }
+
+    #[tokio::test]
+    async fn pg_api_duplicates_stay_until_merging_is_turned_on() {
+        let Some((app, _store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let url = std::env::var("TEST_DATABASE_URL").unwrap();
+        let pg = crate::pg_store::PgCatalogStore::connect(&url)
+            .await
+            .unwrap();
+        let kept = submit_title(&app, "Solo Leveling", serde_json::json!({})).await;
+        let old = submit_title(&app, "Na Honjaman Level Up", serde_json::json!({})).await;
+
+        for (merging, expected) in [(false, &old), (true, &kept)] {
+            pg.clone()
+                .with_duplicate_merging(merging)
+                .upsert_seeded_work(anilist_record(
+                    105_398,
+                    "Solo Leveling",
+                    "Chugong",
+                    &["Na Honjaman Level Up"],
+                ))
+                .await
+                .unwrap();
+            let (_, work) = send(
+                &app,
+                "GET",
+                &format!("/v1/works/{old}"),
+                None,
+                serde_json::Value::Null,
+            )
+            .await;
+            assert_eq!(work["workId"], expected.as_str());
+        }
+    }
+
+    #[tokio::test]
+    async fn pg_api_different_comics_are_never_merged() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let monster = anilist_record(30_001, "Monster", "Naoki Urasawa", &[]);
+        let first = store.upsert_seeded_work(monster).await.unwrap().unwrap();
+        // Another comic with the same name keeps its own entry.
+        let second = store
+            .upsert_seeded_work(anilist_record(99_001, "Monster", "Someone Else", &[]))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(first, second);
+
+        // AniList's search answered with a different comic: nothing is attached.
+        let naruto = submit_title(&app, "Naruto", serde_json::json!({})).await;
+        let work = store
+            .enrich_work_metadata(
+                &naruto,
+                anilist_record(30_001, "Monster", "Naoki Urasawa", &[]),
+                None,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(work.work_id, naruto);
+        assert_eq!(work.author, None);
+
+        // A creator's own comic stays theirs, even under the same title.
+        let (status, series) = send(
+            &app,
+            "POST",
+            "/v1/creators/series",
+            Some("dev:creator"),
+            serde_json::json!({
+                "title": "Moon Garden", "synopsis": "", "lang": "id", "status": "ongoing",
+                "tags": [], "isNsfw": false, "originalWorkAttested": true
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{series}");
+        let own = series["workId"].as_str().unwrap().to_string();
+        let pool = raw_pg_pool().await;
+        sqlx::query("UPDATE canonical_works SET normalized_author = NULL WHERE work_id = $1")
+            .bind(&own)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let holder: String = sqlx::query_scalar(
+            "INSERT INTO canonical_works (work_id, canonical_title, normalized_title, anilist_id, created_at_ms, updated_at_ms) VALUES ('wrk_holder', 'Moon Garden', 'moon garden', 77, 1, 1) RETURNING work_id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        store
+            .upsert_seeded_work(anilist_record(77, "Moon Garden", "Other", &[]))
+            .await
+            .unwrap();
+        for id in [&own, &holder, &first, &second, &naruto] {
+            let (_, work) = send(
+                &app,
+                "GET",
+                &format!("/v1/works/{id}"),
+                None,
+                serde_json::Value::Null,
+            )
+            .await;
+            assert_eq!(work["workId"], id.as_str());
+        }
+    }
+
+    #[tokio::test]
+    async fn pg_api_seeding_removes_titles_attached_to_the_wrong_comic() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let one_piece = || anilist_record(30_013, "One Piece", "Eiichiro Oda", &["Wan Pisu"]);
+        let id = store
+            .upsert_seeded_work(one_piece())
+            .await
+            .unwrap()
+            .unwrap();
+        store
+            .upsert_seeded_work(anilist_record(30_011, "Naruto", "Masashi Kishimoto", &[]))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO work_aliases (work_id, normalized_alias, raw_title) VALUES ($1, 'naruto', 'Naruto'), ($1, 'bajak laut topi jerami', 'Bajak Laut Topi Jerami')",
+        )
+        .bind(&id)
+        .execute(&raw_pg_pool().await)
+        .await
+        .unwrap();
+
+        store.upsert_seeded_work(one_piece()).await.unwrap();
+        let (_, details) = send(
+            &app,
+            "GET",
+            &format!("/v1/works/{id}/details"),
+            None,
+            serde_json::Value::Null,
+        )
+        .await;
+        let titles: Vec<&str> = details["aliases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["title"].as_str().unwrap())
+            .collect();
+        assert!(!titles.contains(&"Naruto"), "{titles:?}");
+        // A translated title that no other comic claims is kept.
+        assert!(titles.contains(&"Bajak Laut Topi Jerami"), "{titles:?}");
+        assert!(titles.contains(&"Wan Pisu"), "{titles:?}");
     }
 
     #[tokio::test]
