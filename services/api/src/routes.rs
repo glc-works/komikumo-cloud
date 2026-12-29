@@ -1,10 +1,14 @@
+mod admin;
+mod creators;
+mod lists;
+
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::{
-    body::Bytes,
-    extract::{DefaultBodyLimit, Path, Query, State},
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{header, HeaderMap, StatusCode},
+    middleware::{from_fn_with_state, Next},
     response::IntoResponse,
     routing::{delete, get, patch, post, put},
     Json, Router,
@@ -12,34 +16,42 @@ use axum::{
 use serde::Deserialize;
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::trace::TraceLayer;
-use uuid::Uuid;
 
 use crate::admin::AdminConfig;
 use crate::auth::AuthVerifier;
-use crate::creators::{
-    media_url_for, CreateChapterRequest, CreateSeriesRequest, CreatorBackend,
-    CreatorChapterSummary, CreatorError, CreatorSeriesListResponse, CreatorSeriesSummary,
-    FollowCreatorResponse, MediaUploadResponse, ReportSeriesRequest, ReportSeriesResponse,
-    UpdateSeriesRequest,
-};
-use crate::media::{detect_image_mime, MediaError, MediaStore, MAX_MEDIA_BYTES};
+use crate::creators::{CreatorBackend, CreatorError};
+use crate::dedup::AnilistIdentity;
+use crate::media::{MediaStore, MAX_MEDIA_BYTES};
 use crate::metrics::{is_metrics_authorized, track_http_metrics, ApiMetrics};
 use crate::models::{
-    AdminChapterSort, AdminDeniedResponse, BatchContributeItem, BatchContributeRequest,
-    BatchContributeResponse, CanonicalWorkFingerprint, CatalogCheckRequest, CatalogCheckResponse,
-    ChapterCountsResponse, ChapterMetadataInput, CloneListRequest, CommentRecord, CommentSort,
-    CommentVoteResponse, CommentsResponse, CreateUserListRequest, EnrichWorkResponse,
-    GenreListResponse, PostCommentRequest, RankingsResponse, RateRequest,
-    ReplaceUserListItemsRequest, ReportCommentRequest, ReportCommentResponse, ReviewsResponse,
-    SyncCategoriesRequest, SyncCategoriesResponse, SyncChaptersRequest, SyncChaptersResponse,
-    UpdateUserListRequest, UpdateWorkMetadataRequest, UpsertUserLibraryRequest,
-    UserLibraryResponse, WorkChaptersResponse, WorkListResponse, WorkResolveRequest, WorkSummary,
+    AdminChapterSort, BatchContributeItem, BatchContributeRequest, BatchContributeResponse,
+    CatalogCheckRequest, CatalogCheckResponse, ChapterCountsResponse, CommentRecord, CommentSort,
+    CommentVoteResponse, CommentsResponse, EnrichWorkResponse, GenreListResponse,
+    PostCommentRequest, RankingsResponse, RateRequest, ReportCommentRequest, ReportCommentResponse,
+    ReviewsResponse, SyncChaptersRequest, SyncChaptersResponse, UpdateWorkMetadataRequest,
+    WorkChaptersResponse, WorkListResponse, WorkResolveRequest, WorkSummary,
 };
 use crate::normalize::normalize_text;
 use crate::proposals::{WorkMatch, WorkQuery};
 use crate::rate_limit::client_ip_key;
 pub use crate::rate_limit::WriteRateLimiter;
 use crate::store::{is_self_hosted_cover_url, CatalogBackend, DeleteCommentOutcome};
+
+use self::admin::{
+    approve_proposal, deny_non_admin, get_admin_overview, get_admin_telemetry,
+    list_admin_proposals, reject_proposal,
+};
+use self::creators::{
+    create_creator_chapter, create_creator_series, delete_creator_chapter, delete_creator_series,
+    get_catalog_cover, get_creator_chapter_pages, get_creator_media, get_creator_series,
+    list_creator_series, report_creator_series, toggle_follow_creator, update_creator_series,
+    upload_creator_media,
+};
+use self::lists::{
+    clone_user_list, create_my_list, delete_my_library, delete_my_list, get_user_list,
+    list_my_library, list_my_lists, list_public_lists, replace_my_list_items,
+    sync_my_category_lists, toggle_follow_list, update_my_list, upsert_my_library,
+};
 
 const COMMENT_RATE_WINDOW: Duration = Duration::from_secs(60);
 const COMMENT_RATE_MAX_PER_WINDOW: usize = 5;
@@ -214,8 +226,8 @@ pub struct ListCreatorSeriesQuery {
 }
 
 // CORS_ALLOWED_ORIGIN is a comma-separated list; unset or blank means any origin (local dev); deploy/compose.yaml sets it.
-fn cors_layer(origins: Option<String>) -> CorsLayer {
-    let parsed: Vec<header::HeaderValue> = origins
+fn parse_origins(origins: Option<String>) -> Vec<header::HeaderValue> {
+    origins
         .map(|list| {
             list.split(',')
                 .map(str::trim)
@@ -226,11 +238,14 @@ fn cors_layer(origins: Option<String>) -> CorsLayer {
                 })
                 .collect()
         })
-        .unwrap_or_default();
-    let allow = if parsed.is_empty() {
+        .unwrap_or_default()
+}
+
+fn cors_layer(origins: Vec<header::HeaderValue>) -> CorsLayer {
+    let allow = if origins.is_empty() {
         AllowOrigin::any()
     } else {
-        AllowOrigin::list(parsed)
+        AllowOrigin::list(origins)
     };
     CorsLayer::new()
         .allow_origin(allow)
@@ -239,7 +254,8 @@ fn cors_layer(origins: Option<String>) -> CorsLayer {
 }
 
 pub fn build_router(state: AppState) -> Router {
-    let cors = cors_layer(std::env::var("CORS_ALLOWED_ORIGIN").ok());
+    let origins = parse_origins(std::env::var("CORS_ALLOWED_ORIGIN").ok());
+    let cors = cors_layer(origins.clone());
     let metrics_handle = Arc::clone(&state.metrics);
 
     let media_upload_route = Router::new()
@@ -257,9 +273,10 @@ pub fn build_router(state: AppState) -> Router {
                 .get(crate::mcp::mcp_method_not_allowed)
                 .delete(crate::mcp::mcp_method_not_allowed),
         )
-        .layer(DefaultBodyLimit::max(crate::mcp::MCP_MAX_BODY_BYTES));
+        .layer(DefaultBodyLimit::max(crate::mcp::MCP_MAX_BODY_BYTES))
+        .layer(from_fn_with_state(origins.into(), crate::mcp::check_origin));
 
-    Router::new()
+    let api = Router::new()
         .route("/health", get(health))
         .route("/metrics", get(get_metrics))
         .route("/robots.txt", get(api_robots_txt))
@@ -378,7 +395,37 @@ pub fn build_router(state: AppState) -> Router {
         ))
         .layer(TraceLayer::new_for_http())
         .layer(cors)
-        .with_state(state)
+        .with_state(state.clone());
+    // Wraps the finished router because a layer inside it runs after the path is matched.
+    Router::new()
+        .fallback_service(api)
+        .layer(from_fn_with_state(state, follow_work_redirect))
+}
+
+/// Serves a request for a merged work from the work that replaced it.
+async fn follow_work_redirect(
+    State(state): State<AppState>,
+    mut req: Request,
+    next: Next,
+) -> axum::response::Response {
+    let path = req.uri().path();
+    let old_id = ["/v1/works/", "/v1/me/library/"]
+        .iter()
+        .find_map(|prefix| path.strip_prefix(prefix))
+        .and_then(|rest| rest.split('/').next())
+        .filter(|id| id.starts_with("wrk_"));
+    if let Some(old_id) = old_id {
+        match state.store.redirected_work_id(old_id).await {
+            Ok(Some(new_id)) => {
+                if let Ok(uri) = req.uri().to_string().replacen(old_id, &new_id, 1).parse() {
+                    *req.uri_mut() = uri;
+                }
+            }
+            Ok(None) => {}
+            Err(err) => tracing::error!(error = %err, "work redirect lookup failed"),
+        }
+    }
+    next.run(req).await
 }
 
 async fn inspect_plugin_site(
@@ -529,393 +576,6 @@ async fn list_rankings(
         .into_response())
 }
 
-async fn list_my_library(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(q): Query<ListUserLibraryQuery>,
-) -> Result<axum::response::Response, StatusCode> {
-    let actor = state
-        .auth
-        .authenticate(&headers)
-        .await
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    if !check_read_rate(&state, &headers, Some(&actor.sub)) {
-        return Ok(rate_limited_response());
-    }
-    let entries = state
-        .store
-        .list_user_library(&actor.sub, q.status.as_deref())
-        .await
-        .map_err(|err| {
-            tracing::error!(error = %err, "list_my_library failed");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?;
-    Ok((
-        [(header::CACHE_CONTROL, "private, no-store")],
-        Json(UserLibraryResponse { entries }),
-    )
-        .into_response())
-}
-
-async fn upsert_my_library(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(work_id): Path<String>,
-    Json(req): Json<UpsertUserLibraryRequest>,
-) -> Result<axum::response::Response, StatusCode> {
-    let actor = state
-        .auth
-        .authenticate(&headers)
-        .await
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    if !check_write_rate(&state, &actor.sub, "library") {
-        return Ok(rate_limited_response());
-    }
-    let entry = state
-        .store
-        .upsert_user_library(&actor.sub, &work_id, req)
-        .await
-        .map_err(|err| {
-            tracing::error!(error = %err, "upsert_my_library failed");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?
-        .ok_or(StatusCode::NOT_FOUND)?;
-    Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(entry)).into_response())
-}
-
-async fn delete_my_library(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(work_id): Path<String>,
-) -> Result<StatusCode, StatusCode> {
-    let actor = state
-        .auth
-        .authenticate(&headers)
-        .await
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    if !check_write_rate(&state, &actor.sub, "library") {
-        return Err(StatusCode::TOO_MANY_REQUESTS);
-    }
-    let deleted = state
-        .store
-        .delete_user_library(&actor.sub, &work_id)
-        .await
-        .map_err(|err| {
-            tracing::error!(error = %err, "delete_my_library failed");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?;
-    if deleted {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(StatusCode::NOT_FOUND)
-    }
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ListPublicListsQuery {
-    q: Option<String>,
-    sort: Option<String>,
-    include_nsfw: Option<bool>,
-    limit: Option<usize>,
-    offset: Option<usize>,
-}
-
-async fn list_public_lists(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(q): Query<ListPublicListsQuery>,
-) -> Result<axum::response::Response, StatusCode> {
-    let actor = state.auth.authenticate(&headers).await;
-    let viewer_sub = actor.as_ref().map(|a| a.sub.as_str());
-    if !check_read_rate(&state, &headers, viewer_sub) {
-        return Ok(rate_limited_response());
-    }
-    let query_text =
-        q.q.as_deref()
-            .map(|s| {
-                s.trim()
-                    .chars()
-                    .take(MAX_SEARCH_QUERY_CHARS)
-                    .collect::<String>()
-            })
-            .filter(|s| !s.is_empty());
-    let sort = match q.sort.as_deref() {
-        Some("recent") => "recent",
-        _ => "popular",
-    };
-    let include_nsfw = q.include_nsfw.unwrap_or(false);
-    let limit = q.limit.unwrap_or(24).clamp(1, 60);
-    let offset = q.offset.unwrap_or(0).min(2000);
-
-    let res = state
-        .store
-        .list_public_lists(
-            query_text.as_deref(),
-            sort,
-            include_nsfw,
-            limit,
-            offset,
-            viewer_sub,
-        )
-        .await
-        .map_err(|err| {
-            tracing::error!(error = %err, "list_public_lists failed");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?;
-    let cache_ctrl = if viewer_sub.is_some() {
-        "private, no-store"
-    } else {
-        "public, max-age=30, stale-while-revalidate=60"
-    };
-    Ok(([(header::CACHE_CONTROL, cache_ctrl)], Json(res)).into_response())
-}
-
-async fn get_user_list(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id_or_slug): Path<String>,
-) -> Result<axum::response::Response, StatusCode> {
-    let actor = state.auth.authenticate(&headers).await;
-    let viewer_sub = actor.as_ref().map(|a| a.sub.as_str());
-    if !check_read_rate(&state, &headers, viewer_sub) {
-        return Ok(rate_limited_response());
-    }
-    let detail = state
-        .store
-        .get_user_list(&id_or_slug, viewer_sub)
-        .await
-        .map_err(|err| {
-            tracing::error!(error = %err, "get_user_list failed");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?
-        .ok_or(StatusCode::NOT_FOUND)?;
-    let cache_ctrl = if detail.list.visibility == "public" && viewer_sub.is_none() {
-        "public, max-age=30, stale-while-revalidate=60"
-    } else {
-        "private, no-store"
-    };
-    Ok(([(header::CACHE_CONTROL, cache_ctrl)], Json(detail)).into_response())
-}
-
-async fn list_my_lists(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Result<axum::response::Response, StatusCode> {
-    let actor = state
-        .auth
-        .authenticate(&headers)
-        .await
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    if !check_read_rate(&state, &headers, Some(&actor.sub)) {
-        return Ok(rate_limited_response());
-    }
-    let res = state.store.list_my_lists(&actor.sub).await.map_err(|err| {
-        tracing::error!(error = %err, "list_my_lists failed");
-        StatusCode::INTERNAL_SERVER_ERROR
-    })?;
-    Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(res)).into_response())
-}
-
-async fn create_my_list(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(req): Json<CreateUserListRequest>,
-) -> Result<axum::response::Response, StatusCode> {
-    let actor = state
-        .auth
-        .authenticate(&headers)
-        .await
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    if !check_write_rate(&state, &actor.sub, "lists") {
-        return Ok(rate_limited_response());
-    }
-    let created = state
-        .store
-        .create_user_list(&actor.sub, &actor.handle, req)
-        .await
-        .map_err(|err| {
-            tracing::error!(error = %err, "create_my_list failed");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?
-        .ok_or(StatusCode::BAD_REQUEST)?;
-    Ok((
-        StatusCode::CREATED,
-        [(header::CACHE_CONTROL, "private, no-store")],
-        Json(created),
-    )
-        .into_response())
-}
-
-async fn update_my_list(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(list_id): Path<String>,
-    Json(req): Json<UpdateUserListRequest>,
-) -> Result<axum::response::Response, StatusCode> {
-    let actor = state
-        .auth
-        .authenticate(&headers)
-        .await
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    if !check_write_rate(&state, &actor.sub, "lists") {
-        return Ok(rate_limited_response());
-    }
-    let updated = state
-        .store
-        .update_user_list(&actor.sub, &list_id, req)
-        .await
-        .map_err(|err| {
-            tracing::error!(error = %err, "update_my_list failed");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?
-        .ok_or(StatusCode::NOT_FOUND)?;
-    Ok((
-        [(header::CACHE_CONTROL, "private, no-store")],
-        Json(updated),
-    )
-        .into_response())
-}
-
-async fn delete_my_list(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(list_id): Path<String>,
-) -> Result<StatusCode, StatusCode> {
-    let actor = state
-        .auth
-        .authenticate(&headers)
-        .await
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    if !check_write_rate(&state, &actor.sub, "lists") {
-        return Err(StatusCode::TOO_MANY_REQUESTS);
-    }
-    let deleted = state
-        .store
-        .delete_user_list(&actor.sub, &list_id)
-        .await
-        .map_err(|err| {
-            tracing::error!(error = %err, "delete_my_list failed");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?;
-    if deleted {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(StatusCode::NOT_FOUND)
-    }
-}
-
-async fn replace_my_list_items(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(list_id): Path<String>,
-    Json(req): Json<ReplaceUserListItemsRequest>,
-) -> Result<axum::response::Response, StatusCode> {
-    let actor = state
-        .auth
-        .authenticate(&headers)
-        .await
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    if !check_write_rate(&state, &actor.sub, "lists") {
-        return Ok(rate_limited_response());
-    }
-    let detail = state
-        .store
-        .replace_user_list_items(&actor.sub, &list_id, req.items)
-        .await
-        .map_err(|err| {
-            tracing::error!(error = %err, "replace_my_list_items failed");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?
-        .ok_or(StatusCode::NOT_FOUND)?;
-    Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(detail)).into_response())
-}
-
-async fn sync_my_category_lists(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(req): Json<SyncCategoriesRequest>,
-) -> Result<axum::response::Response, StatusCode> {
-    let actor = state
-        .auth
-        .authenticate(&headers)
-        .await
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    if !check_write_rate(&state, &actor.sub, "lists") {
-        return Ok(rate_limited_response());
-    }
-    let lists = state
-        .store
-        .sync_category_lists(&actor.sub, &actor.handle, req.categories)
-        .await
-        .map_err(|err| {
-            tracing::error!(error = %err, "sync_my_category_lists failed");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?;
-    Ok((
-        [(header::CACHE_CONTROL, "private, no-store")],
-        Json(SyncCategoriesResponse { lists }),
-    )
-        .into_response())
-}
-
-async fn toggle_follow_list(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id_or_slug): Path<String>,
-) -> Result<axum::response::Response, StatusCode> {
-    let actor = state
-        .auth
-        .authenticate(&headers)
-        .await
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    if !check_write_rate(&state, &actor.sub, "lists") {
-        return Ok(rate_limited_response());
-    }
-    let res = state
-        .store
-        .toggle_follow_list(&id_or_slug, &actor.sub)
-        .await
-        .map_err(|err| {
-            tracing::error!(error = %err, "toggle_follow_list failed");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?
-        .ok_or(StatusCode::NOT_FOUND)?;
-    Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(res)).into_response())
-}
-
-async fn clone_user_list(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id_or_slug): Path<String>,
-    body: Option<Json<CloneListRequest>>,
-) -> Result<axum::response::Response, StatusCode> {
-    let actor = state
-        .auth
-        .authenticate(&headers)
-        .await
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    if !check_write_rate(&state, &actor.sub, "lists") {
-        return Ok(rate_limited_response());
-    }
-    let req = body.map(|b| b.0).unwrap_or_default();
-    let res = state
-        .store
-        .clone_list(&id_or_slug, &actor.sub, &actor.handle, req)
-        .await
-        .map_err(|err| {
-            tracing::error!(error = %err, "clone_user_list failed");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?
-        .ok_or(StatusCode::NOT_FOUND)?;
-    Ok((
-        StatusCode::CREATED,
-        [(header::CACHE_CONTROL, "private, no-store")],
-        Json(res),
-    )
-        .into_response())
-}
-
 async fn health(State(state): State<AppState>) -> (StatusCode, Json<serde_json::Value>) {
     match state.store.as_ref() {
         CatalogBackend::Memory(_) => (
@@ -991,7 +651,11 @@ async fn get_metrics(
 ) -> axum::response::Response {
     let expected = std::env::var("METRICS_BEARER_TOKEN").ok();
     if !is_metrics_authorized(&headers, expected.as_deref()) {
-        return StatusCode::UNAUTHORIZED.into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            [(header::WWW_AUTHENTICATE, "Bearer")],
+        )
+            .into_response();
     }
     let body = state
         .metrics
@@ -1035,171 +699,11 @@ async fn get_sitemap(
         .into_response())
 }
 
-/// Returns the refusal to send, or `None` when the caller is on the admin allowlist.
-async fn deny_non_admin(state: &AppState, headers: &HeaderMap) -> Option<axum::response::Response> {
-    let Some(actor) = state.auth.authenticate(headers).await else {
-        return Some(StatusCode::UNAUTHORIZED.into_response());
-    };
-    if !check_read_rate(state, headers, Some(&actor.sub)) {
-        return Some(rate_limited_response());
-    }
-    if state.admin.is_admin(&actor.sub) {
-        return None;
-    }
-    Some(
-        (
-            StatusCode::FORBIDDEN,
-            [(header::CACHE_CONTROL, "private, no-store")],
-            Json(AdminDeniedResponse {
-                account_id: actor.sub,
-            }),
-        )
-            .into_response(),
-    )
-}
-
-async fn get_admin_overview(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(q): Query<AdminOverviewQuery>,
-) -> Result<axum::response::Response, StatusCode> {
-    if let Some(denied) = deny_non_admin(&state, &headers).await {
-        return Ok(denied);
-    }
-    let limit = q.limit.unwrap_or(25).clamp(1, ADMIN_CHAPTERS_MAX_LIMIT);
-    let offset = q.offset.unwrap_or(0).min(ADMIN_CHAPTERS_MAX_OFFSET);
-    let overview = state
-        .store
-        .admin_overview(q.sort, limit, offset)
-        .await
-        .map_err(|err| {
-            tracing::error!(error = %err, "get_admin_overview failed");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?;
-    Ok((
-        [(header::CACHE_CONTROL, "private, no-store")],
-        Json(overview),
-    )
-        .into_response())
-}
-
-async fn get_admin_telemetry(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(q): Query<AdminTelemetryQuery>,
-) -> axum::response::Response {
-    if let Some(denied) = deny_non_admin(&state, &headers).await {
-        return denied;
-    }
-    let days = q.days.unwrap_or(30).clamp(1, ADMIN_TELEMETRY_MAX_DAYS);
-    (
-        [(header::CACHE_CONTROL, "private, no-store")],
-        Json(state.admin.telemetry(days).await),
-    )
-        .into_response()
-}
-
 fn internal_error(context: &'static str) -> impl Fn(sqlx::Error) -> StatusCode {
     move |err| {
         tracing::error!(error = %err, "{context} failed");
         StatusCode::INTERNAL_SERVER_ERROR
     }
-}
-
-async fn list_admin_proposals(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Result<axum::response::Response, StatusCode> {
-    if let Some(denied) = deny_non_admin(&state, &headers).await {
-        return Ok(denied);
-    }
-    let proposals = state
-        .store
-        .list_proposals(ADMIN_PROPOSALS_LIMIT)
-        .await
-        .map_err(internal_error("list_proposals"))?;
-    Ok((
-        [(header::CACHE_CONTROL, "private, no-store")],
-        Json(proposals),
-    )
-        .into_response())
-}
-
-async fn approve_proposal(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(proposal_id): Path<String>,
-) -> Result<axum::response::Response, StatusCode> {
-    if let Some(denied) = deny_non_admin(&state, &headers).await {
-        return Ok(denied);
-    }
-    let proposal = state
-        .store
-        .get_proposal(&proposal_id)
-        .await
-        .map_err(internal_error("get_proposal"))?
-        .ok_or(StatusCode::NOT_FOUND)?;
-    let changes = proposal.changes;
-
-    let work_id = match proposal.work_id {
-        Some(work_id) => work_id,
-        None => {
-            let title = changes.titles.first().cloned().unwrap_or_default();
-            let req = WorkResolveRequest {
-                fingerprint: CanonicalWorkFingerprint {
-                    external_ids: changes.external_ids.clone(),
-                    ..Default::default()
-                },
-                title,
-                author: changes.author.clone(),
-                synopsis: None,
-                status: None,
-                release_year: None,
-                cover_url: None,
-            };
-            let found = state
-                .store
-                .find_work(&WorkQuery::from_request(&req))
-                .await
-                .map_err(internal_error("find_work"))?;
-            if found.is_some_and(|m| !m.agrees) {
-                return Err(StatusCode::CONFLICT);
-            }
-            state
-                .store
-                .resolve_or_create(req, None)
-                .await
-                .map_err(internal_error("approve_proposal resolve"))?
-                .work_id
-        }
-    };
-    state
-        .store
-        .apply_proposal(&proposal_id, &work_id, &changes)
-        .await
-        .map_err(internal_error("apply_proposal"))?;
-    Ok(StatusCode::NO_CONTENT.into_response())
-}
-
-async fn reject_proposal(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(proposal_id): Path<String>,
-) -> Result<axum::response::Response, StatusCode> {
-    if let Some(denied) = deny_non_admin(&state, &headers).await {
-        return Ok(denied);
-    }
-    let rejected = state
-        .store
-        .reject_proposal(&proposal_id)
-        .await
-        .map_err(internal_error("reject_proposal"))?;
-    Ok(if rejected {
-        StatusCode::NO_CONTENT
-    } else {
-        StatusCode::NOT_FOUND
-    }
-    .into_response())
 }
 
 async fn list_works(
@@ -1274,7 +778,9 @@ fn spawn_enrich_and_mirror(
                     enrichment.cover_url = Some(hosted);
                 }
             }
-            let _ = store.enrich_work_metadata(&work_id, enrichment, None).await;
+            if let Err(err) = store.enrich_work_metadata(&work_id, enrichment, None).await {
+                tracing::warn!(work_id = %work_id, error = %err, "Enriching work failed");
+            }
         }
     });
 }
@@ -1724,6 +1230,17 @@ async fn enrich_work(
         }));
     };
 
+    if !AnilistIdentity::new(&enrichment).describes(
+        &normalize_text(&existing.canonical_title),
+        existing.author.as_deref().map(normalize_text).as_deref(),
+        &existing.external_ids.clone().unwrap_or_default(),
+    ) {
+        return Ok(Json(EnrichWorkResponse {
+            work: existing,
+            enriched: false,
+        }));
+    }
+
     if let Some(raw_cover) = enrichment.cover_url.as_deref() {
         if let Some(hosted) = state.media.mirror_cover_from_trusted_url(raw_cover).await {
             enrichment.cover_url = Some(hosted);
@@ -1990,423 +1507,19 @@ fn map_creator_err(err: CreatorError) -> StatusCode {
     }
 }
 
-async fn list_creator_series(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(query): Query<ListCreatorSeriesQuery>,
-) -> Result<axum::response::Response, StatusCode> {
-    let viewer = state.auth.authenticate(&headers).await;
-    let viewer_sub = viewer.as_ref().map(|v| v.sub.as_str());
-    if !check_read_rate(&state, &headers, viewer_sub) {
-        return Ok(rate_limited_response());
-    }
-    if (query.mine || query.following) && viewer.is_none() {
-        return Err(StatusCode::UNAUTHORIZED);
-    }
-    let sort = query.sort.as_deref().unwrap_or("latest");
-    let series = state
-        .creators
-        .list_series(
-            query.q.as_deref(),
-            query.lang.as_deref(),
-            query.nsfw,
-            sort,
-            query.mine,
-            query.following,
-            viewer_sub,
-        )
-        .await
-        .map_err(map_creator_err)?;
-    let cache_control = if viewer.is_some() || query.mine || query.following {
-        "private, max-age=30"
-    } else {
-        "public, max-age=30, s-maxage=120"
-    };
-    Ok((
-        [
-            (header::CACHE_CONTROL, cache_control),
-            (header::VARY, "Authorization"),
-        ],
-        Json(CreatorSeriesListResponse { series }),
-    )
-        .into_response())
-}
-
-async fn create_creator_series(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(req): Json<CreateSeriesRequest>,
-) -> Result<(StatusCode, Json<CreatorSeriesSummary>), StatusCode> {
-    let actor = state
-        .auth
-        .authenticate(&headers)
-        .await
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    if !check_write_rate(&state, &actor.sub, "creator_series") {
-        return Err(StatusCode::TOO_MANY_REQUESTS);
-    }
-
-    let norm_title = normalize_text(&req.title);
-    if norm_title.is_empty() {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    let cover_url = req
-        .cover_asset_id
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .map(media_url_for);
-    let work = state
-        .store
-        .resolve_or_create(
-            WorkResolveRequest {
-                title: req.title.trim().to_string(),
-                author: Some(actor.handle.clone()),
-                fingerprint: CanonicalWorkFingerprint {
-                    normalized_title: norm_title,
-                    normalized_author: Some(normalize_text(&actor.handle)),
-                    external_ids: None,
-                    canonical_tags: Some(req.tags.clone()),
-                },
-                synopsis: Some(req.synopsis.clone()),
-                status: Some(req.status.clone()),
-                release_year: None,
-                cover_url,
-            },
-            Some(&actor.sub),
-        )
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    let summary = state
-        .creators
-        .create_series(work.work_id, &actor.sub, &actor.handle, req)
-        .await
-        .map_err(map_creator_err)?;
-    Ok((StatusCode::CREATED, Json(summary)))
-}
-
-async fn get_creator_series(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id_or_slug): Path<String>,
-) -> Result<axum::response::Response, StatusCode> {
-    let viewer = state.auth.authenticate(&headers).await;
-    let viewer_sub = viewer.as_ref().map(|v| v.sub.as_str());
-    if !check_read_rate(&state, &headers, viewer_sub) {
-        return Ok(rate_limited_response());
-    }
-    let detail = state
-        .creators
-        .get_series_detail(&id_or_slug, viewer_sub)
-        .await
-        .map_err(map_creator_err)?;
-    Ok(Json(detail).into_response())
-}
-
-async fn update_creator_series(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(series_id): Path<String>,
-    Json(req): Json<UpdateSeriesRequest>,
-) -> Result<Json<CreatorSeriesSummary>, StatusCode> {
-    let actor = state
-        .auth
-        .authenticate(&headers)
-        .await
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    if !check_write_rate(&state, &actor.sub, "creator_series") {
-        return Err(StatusCode::TOO_MANY_REQUESTS);
-    }
-    let summary = state
-        .creators
-        .update_series(&series_id, &actor.sub, req)
-        .await
-        .map_err(map_creator_err)?;
-    Ok(Json(summary))
-}
-
-async fn delete_creator_series(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(series_id): Path<String>,
-) -> Result<StatusCode, StatusCode> {
-    let actor = state
-        .auth
-        .authenticate(&headers)
-        .await
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    if !check_write_rate(&state, &actor.sub, "creator_series") {
-        return Err(StatusCode::TOO_MANY_REQUESTS);
-    }
-    state
-        .creators
-        .delete_series(&series_id, &actor.sub)
-        .await
-        .map_err(map_creator_err)?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn create_creator_chapter(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(series_id): Path<String>,
-    Json(req): Json<CreateChapterRequest>,
-) -> Result<(StatusCode, Json<CreatorChapterSummary>), StatusCode> {
-    let actor = state
-        .auth
-        .authenticate(&headers)
-        .await
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    if !check_write_rate(&state, &actor.sub, "creator_chapter") {
-        return Err(StatusCode::TOO_MANY_REQUESTS);
-    }
-    let ch = state
-        .creators
-        .create_chapter(&series_id, &actor.sub, req)
-        .await
-        .map_err(map_creator_err)?;
-
-    if ch.visibility == "published" {
-        if let Ok(detail) = state
-            .creators
-            .get_series_detail(&series_id, Some(&actor.sub))
-            .await
-        {
-            let _ = state
-                .store
-                .sync_work_chapters(
-                    &detail.series.work_id,
-                    vec![ChapterMetadataInput {
-                        chapter_number: ch.chapter_number,
-                        volume_number: None,
-                        chapter_title: Some(ch.title.clone()),
-                        published_at_ms: Some(ch.created_at_ms),
-                    }],
-                )
-                .await;
-        }
-    }
-
-    Ok((StatusCode::CREATED, Json(ch)))
-}
-
-async fn delete_creator_chapter(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((series_id, chapter_id)): Path<(String, String)>,
-) -> Result<StatusCode, StatusCode> {
-    let actor = state
-        .auth
-        .authenticate(&headers)
-        .await
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    if !check_write_rate(&state, &actor.sub, "creator_chapter") {
-        return Err(StatusCode::TOO_MANY_REQUESTS);
-    }
-    state
-        .creators
-        .delete_chapter(&series_id, &chapter_id, &actor.sub)
-        .await
-        .map_err(map_creator_err)?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn get_creator_chapter_pages(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(chapter_id): Path<String>,
-) -> Result<axum::response::Response, StatusCode> {
-    let viewer = state.auth.authenticate(&headers).await;
-    let viewer_sub = viewer.as_ref().map(|v| v.sub.as_str());
-    if !check_read_rate(&state, &headers, viewer_sub) {
-        return Ok(rate_limited_response());
-    }
-    let pages = state
-        .creators
-        .get_chapter_pages(&chapter_id, viewer_sub)
-        .await
-        .map_err(map_creator_err)?;
-    Ok(Json(pages).into_response())
-}
-
-async fn upload_creator_media(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Result<(StatusCode, Json<MediaUploadResponse>), StatusCode> {
-    let actor = state
-        .auth
-        .authenticate(&headers)
-        .await
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    if !state.rate_limiter.allow(
-        &format!("media:{}", actor.sub),
-        MEDIA_RATE_MAX_PER_WINDOW,
-        MEDIA_RATE_WINDOW,
-    ) {
-        return Err(StatusCode::TOO_MANY_REQUESTS);
-    }
-    if body.is_empty() {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    if body.len() > MAX_MEDIA_BYTES {
-        return Err(StatusCode::PAYLOAD_TOO_LARGE);
-    }
-    let mime = detect_image_mime(&body).ok_or(StatusCode::UNSUPPORTED_MEDIA_TYPE)?;
-    let asset_id = format!("ast_{}", Uuid::new_v4().simple());
-    let size_bytes = body.len();
-
-    state
-        .media
-        .put(&asset_id, mime, body.to_vec())
-        .await
-        .map_err(|err| match err {
-            MediaError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-            MediaError::NotFound => StatusCode::NOT_FOUND,
-            MediaError::Io => StatusCode::INTERNAL_SERVER_ERROR,
-        })?;
-    state
-        .creators
-        .record_media(&asset_id, &actor.sub, mime, size_bytes as i64)
-        .await
-        .map_err(map_creator_err)?;
-
-    Ok((
-        StatusCode::CREATED,
-        Json(MediaUploadResponse {
-            url: media_url_for(&asset_id),
-            asset_id,
-            content_type: mime.to_string(),
-            size_bytes,
-        }),
-    ))
-}
-
-async fn get_creator_media(
-    State(state): State<AppState>,
-    Path(asset_id): Path<String>,
-) -> Result<axum::response::Response, StatusCode> {
-    if let Some(cdn_url) = state.media.public_asset_url(&asset_id) {
-        return Ok((
-            StatusCode::FOUND,
-            [
-                (header::LOCATION, cdn_url),
-                (header::CACHE_CONTROL, "public, max-age=86400".to_string()),
-            ],
-        )
-            .into_response());
-    }
-    let (content_type, bytes) = state.media.get(&asset_id).await.map_err(|err| match err {
-        MediaError::NotFound => StatusCode::NOT_FOUND,
-        _ => StatusCode::INTERNAL_SERVER_ERROR,
-    })?;
-    Ok((
-        [
-            (header::CONTENT_TYPE, content_type),
-            (
-                header::CACHE_CONTROL,
-                "public, max-age=31536000, immutable".to_string(),
-            ),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
-        ],
-        bytes,
-    )
-        .into_response())
-}
-
-async fn get_catalog_cover(
-    State(state): State<AppState>,
-    Path(cover_id): Path<String>,
-) -> Result<axum::response::Response, StatusCode> {
-    if let Some(cdn_url) = state.media.public_cover_url(&cover_id) {
-        return Ok((
-            StatusCode::FOUND,
-            [
-                (header::LOCATION, cdn_url),
-                (header::CACHE_CONTROL, "public, max-age=86400".to_string()),
-            ],
-        )
-            .into_response());
-    }
-    let (content_type, bytes) =
-        state
-            .media
-            .get_cover(&cover_id)
-            .await
-            .map_err(|err| match err {
-                MediaError::NotFound => StatusCode::NOT_FOUND,
-                _ => StatusCode::INTERNAL_SERVER_ERROR,
-            })?;
-    Ok((
-        [
-            (header::CONTENT_TYPE, content_type),
-            (
-                header::CACHE_CONTROL,
-                "public, max-age=31536000, immutable".to_string(),
-            ),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
-            (
-                header::HeaderName::from_static("cross-origin-resource-policy"),
-                "cross-origin".to_string(),
-            ),
-        ],
-        bytes,
-    )
-        .into_response())
-}
-
-async fn report_creator_series(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(series_id): Path<String>,
-    body: Option<Json<ReportSeriesRequest>>,
-) -> Result<Json<ReportSeriesResponse>, StatusCode> {
-    let actor = state
-        .auth
-        .authenticate(&headers)
-        .await
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    if !check_write_rate(&state, &actor.sub, "report") {
-        return Err(StatusCode::TOO_MANY_REQUESTS);
-    }
-    let reason = body.and_then(|Json(r)| r.reason);
-    let resp = state
-        .creators
-        .report_series(&series_id, &actor.sub, reason.as_deref())
-        .await
-        .map_err(map_creator_err)?;
-    Ok(Json(resp))
-}
-
-async fn toggle_follow_creator(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(series_id): Path<String>,
-) -> Result<Json<FollowCreatorResponse>, StatusCode> {
-    let actor = state
-        .auth
-        .authenticate(&headers)
-        .await
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    if !check_write_rate(&state, &actor.sub, "creator_follow") {
-        return Err(StatusCode::TOO_MANY_REQUESTS);
-    }
-    let resp = state
-        .creators
-        .toggle_follow_series(&series_id, &actor.sub)
-        .await
-        .map_err(map_creator_err)?;
-    Ok(Json(resp))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::auth::OidcConfig;
-    use crate::creators::{CreatorChapterPagesResponse, CreatorSeriesDetailResponse};
+    use crate::creators::{
+        CreatorChapterPagesResponse, CreatorChapterSummary, CreatorSeriesDetailResponse,
+        CreatorSeriesListResponse, CreatorSeriesSummary, FollowCreatorResponse,
+        MediaUploadResponse, ReportSeriesResponse,
+    };
     use crate::models::{
-        AdminOverviewResponse, AdminTelemetryResponse, CatalogStatsResponse,
-        WorkMetadataDetailsResponse,
+        AdminDeniedResponse, AdminOverviewResponse, AdminTelemetryResponse,
+        CanonicalWorkFingerprint, CatalogStatsResponse, SyncCategoriesResponse,
+        UserLibraryResponse, WorkMetadataDetailsResponse,
     };
     use axum::body::Body;
     use axum::http::Request;
@@ -2432,9 +1545,9 @@ mod tests {
     async fn cors_allows_only_the_configured_origins() {
         let app: Router = Router::new()
             .route("/", get(|| async {}))
-            .layer(cors_layer(Some(
+            .layer(cors_layer(parse_origins(Some(
                 "https://komikumo.com, https://app.komikumo.com, https://msync.glcode.id, https://msync-app.glcode.id".into(),
-            )));
+            ))));
         for (origin, allowed) in [
             ("https://komikumo.com", true),
             ("https://app.komikumo.com", true),
@@ -2598,6 +1711,7 @@ mod tests {
             issuer: Some("https://accounts.example.invalid".into()),
             audience: None,
             userinfo_url: None,
+            mcp_resource: crate::auth::mcp_resource_for(None),
             allow_dev_bearer: false,
         };
         let app = build_router(test_state(strict_cfg));
@@ -3627,6 +2741,7 @@ mod tests {
             .enrich_work_metadata(
                 &w2.work_id,
                 crate::anilist::AnilistEnrichment {
+                    canonical_title: Some("Omniscient Reader".into()),
                     author: None,
                     synopsis: None,
                     status: None,
@@ -3782,6 +2897,7 @@ mod tests {
             .enrich_work_metadata(
                 &created.work_id,
                 crate::anilist::AnilistEnrichment {
+                    canonical_title: Some("Tower of God".into()),
                     cover_url: Some(hosted_path.clone()),
                     ..Default::default()
                 },
@@ -3801,6 +2917,7 @@ mod tests {
             .enrich_work_metadata(
                 &created.work_id,
                 crate::anilist::AnilistEnrichment {
+                    canonical_title: Some("Tower of God".into()),
                     cover_url: Some(upstream.into()),
                     ..Default::default()
                 },
@@ -4066,10 +3183,13 @@ mod tests {
                         anilist: Some(105398),
                         ..Default::default()
                     },
-                    aliases: vec![crate::models::WorkAliasRecord {
-                        title: "Ore dake Level Up na Ken".into(),
-                        kind: "romaji".into(),
-                    }],
+                    canonical_title: Some("Solo Leveling".into()),
+                    aliases: ["Ore dake Level Up na Ken", "Na Honjaman Level Up"]
+                        .map(|title| crate::models::WorkAliasRecord {
+                            title: title.into(),
+                            kind: "anilist_romaji".into(),
+                        })
+                        .to_vec(),
                     tracker_listings: vec![],
                     official_links: vec![],
                     ..Default::default()
@@ -4761,7 +3881,8 @@ mod tests {
 
         let pg = crate::pg_store::PgCatalogStore::connect(&url)
             .await
-            .expect("connect test postgres");
+            .expect("connect test postgres")
+            .with_duplicate_merging(true);
         let pool = pg.pool();
         sqlx::query(
             "TRUNCATE TABLE user_list_follows, user_list_items, user_lists, user_reading_list, work_source_availability, work_official_links, work_tracker_listings, work_chapters, comment_reports, comment_votes, work_comments, work_ratings, work_aliases, canonical_works, creator_reports, creator_follows, creator_chapters, creator_series, creator_media, catalog_seed_state RESTART IDENTITY CASCADE",
@@ -5607,6 +4728,568 @@ mod tests {
         assert_eq!(batch.processed, 1);
     }
 
+    fn anilist_record(
+        anilist: i64,
+        title: &str,
+        author: &str,
+        aliases: &[&str],
+    ) -> crate::anilist::AnilistEnrichment {
+        crate::anilist::AnilistEnrichment {
+            canonical_title: Some(title.into()),
+            author: Some(author.into()),
+            external_ids: crate::models::WireExternalIds {
+                anilist: Some(anilist),
+                ..Default::default()
+            },
+            aliases: aliases
+                .iter()
+                .map(|t| crate::models::WorkAliasRecord {
+                    title: (*t).into(),
+                    kind: "anilist_romaji".into(),
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    /// Submits a title as a signed-in reader and returns its work ID.
+    async fn submit_title(app: &Router, title: &str, extra: serde_json::Value) -> String {
+        let mut item = serde_json::json!({
+            "title": title,
+            "fingerprint": { "normalizedTitle": normalize_text(title) },
+        });
+        item.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().cloned().unwrap_or_default());
+        let (status, body) = send(
+            app,
+            "POST",
+            "/v1/works/contribute-batch",
+            Some("dev:contributor"),
+            serde_json::json!({ "items": [item] }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        body["workIds"][0].as_str().unwrap().to_string()
+    }
+
+    async fn raw_pg_pool() -> sqlx::PgPool {
+        sqlx::PgPool::connect(&std::env::var("TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn pg_api_merging_duplicate_works_keeps_reader_data_and_old_links() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let null = serde_json::Value::Null;
+        let kept = submit_title(
+            &app,
+            "Solo Leveling",
+            serde_json::json!({ "chapters": [{ "chapterNumber": 1.0 }] }),
+        )
+        .await;
+        let old = submit_title(
+            &app,
+            "Na Honjaman Level Up",
+            serde_json::json!({
+                "synopsis": "Weakest hunter rises.",
+                "chapters": [
+                    { "chapterNumber": 1.0, "chapterTitle": "Awakening" },
+                    { "chapterNumber": 179.0, "chapterTitle": "Finale" }
+                ],
+                "sourceSignals": [{ "sourceKey": "mihon:111", "latestChapter": 179.0 }]
+            }),
+        )
+        .await;
+        assert_ne!(kept, old);
+
+        let alice = Some("dev:alice");
+        let bob = Some("dev:bob-reader");
+        for (work, user, body) in [
+            (
+                &kept,
+                alice,
+                serde_json::json!({ "status": "reading", "progressChapter": 5.0 }),
+            ),
+            (
+                &old,
+                alice,
+                serde_json::json!({ "status": "completed", "progressChapter": 179.0, "isFavorite": true }),
+            ),
+            (
+                &old,
+                bob,
+                serde_json::json!({ "status": "reading", "progressChapter": 20.0 }),
+            ),
+        ] {
+            let (status, _) =
+                send(&app, "PUT", &format!("/v1/me/library/{work}"), user, body).await;
+            assert_eq!(status, StatusCode::OK);
+        }
+        let (status, _) = send(
+            &app,
+            "PUT",
+            &format!("/v1/works/{old}/rating"),
+            bob,
+            serde_json::json!({ "stars": 5 }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        post_chapter_comment(&app, &old, "dev:bob-reader", Some(179.0)).await;
+        let sync = serde_json::json!({ "categories": [{
+            "sourceCategoryKey": "default:fav", "title": "Favorit", "workIds": [old]
+        }]});
+        let (_, synced) = send(
+            &app,
+            "POST",
+            "/v1/me/lists/sync-categories",
+            alice,
+            sync.clone(),
+        )
+        .await;
+        let list_uri = format!("/v1/lists/{}", synced["lists"][0]["slug"].as_str().unwrap());
+
+        let merged = store
+            .upsert_seeded_work(anilist_record(
+                105_398,
+                "Solo Leveling",
+                "Chugong",
+                &["Na Honjaman Level Up"],
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(merged, kept);
+
+        // Triggers maintain `work_stats`: chapters, readers, ratings, comments and sources, no double counting.
+        let stats: Vec<(String, i64, i64, i64, i64, i64)> = sqlx::query_as(
+            "SELECT work_id, chapter_count, reader_count, rating_count, comment_count, source_count FROM work_stats",
+        )
+        .fetch_all(&raw_pg_pool().await)
+        .await
+        .unwrap();
+        assert_eq!(stats, [(kept.clone(), 2, 2, 1, 1, 1)]);
+
+        let (_, works) = send(&app, "GET", "/v1/works", None, null.clone()).await;
+        assert_eq!(works["works"].as_array().unwrap().len(), 1);
+        // A link to the merged work opens the one that is left.
+        let (status, work) =
+            send(&app, "GET", &format!("/v1/works/{old}"), bob, null.clone()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(work["workId"], kept.as_str());
+        assert_eq!(work["synopsis"], "Weakest hunter rises.");
+        assert_eq!(work["chapterCount"], 2);
+        assert_eq!(work["commentCount"], 1);
+        assert_eq!(work["userRating"], 5);
+        let (_, chapters) = send(
+            &app,
+            "GET",
+            &format!("/v1/works/{old}/chapters?x={old}"),
+            None,
+            null.clone(),
+        )
+        .await;
+        assert_eq!(chapters["chapters"][1]["chapterTitle"], "Awakening");
+        let (_, details) = send(
+            &app,
+            "GET",
+            &format!("/v1/works/{old}/details"),
+            bob,
+            null.clone(),
+        )
+        .await;
+        assert_eq!(details["sourceAvailability"][0]["sourceKey"], "mihon:111");
+
+        let (_, library) = send(&app, "GET", "/v1/me/library", alice, null.clone()).await;
+        assert_eq!(library["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(library["entries"][0]["status"], "completed");
+        assert_eq!(library["entries"][0]["progressChapter"], 179.0);
+        assert_eq!(library["entries"][0]["isFavorite"], true);
+        let (_, library) = send(&app, "GET", "/v1/me/library", bob, null.clone()).await;
+        assert_eq!(library["entries"][0]["work"]["workId"], kept.as_str());
+        assert_eq!(library["entries"][0]["progressChapter"], 20.0);
+
+        // An app that still sends the old ID keeps the title in its list.
+        for _ in 0..2 {
+            let (_, list) = send(&app, "GET", &list_uri, alice, null.clone()).await;
+            assert_eq!(list["items"].as_array().unwrap().len(), 1);
+            assert_eq!(list["items"][0]["work"]["workId"], kept.as_str());
+            let (status, _) = send(
+                &app,
+                "POST",
+                "/v1/me/lists/sync-categories",
+                alice,
+                sync.clone(),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+        }
+        let (status, _) = send(
+            &app,
+            "DELETE",
+            &format!("/v1/me/library/{old}"),
+            bob,
+            null.clone(),
+        )
+        .await;
+        assert!(status.is_success());
+        let (_, library) = send(&app, "GET", "/v1/me/library", bob, null).await;
+        assert!(library["entries"].as_array().unwrap().is_empty());
+
+        // Deleting a work cascades, so `merge_works` must move every table that references it.
+        let tables: Vec<String> = sqlx::query_scalar(
+            "SELECT conrelid::regclass::text FROM pg_constraint WHERE contype = 'f' AND confrelid = 'canonical_works'::regclass ORDER BY 1",
+        )
+        .fetch_all(&raw_pg_pool().await)
+        .await
+        .unwrap();
+        assert_eq!(
+            tables,
+            [
+                "catalog_proposals",
+                "creator_series",
+                "user_list_items",
+                "user_reading_list",
+                "work_aliases",
+                "work_chapters",
+                "work_comments",
+                "work_official_links",
+                "work_ratings",
+                "work_redirects",
+                "work_source_availability",
+                "work_stats",
+                "work_tracker_listings",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn pg_api_merging_combines_what_both_works_hold() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let pool = raw_pg_pool().await;
+        let null = serde_json::Value::Null;
+        let alice = Some("dev:alice");
+        let none = serde_json::json!({});
+        let kept = submit_title(&app, "Solo Leveling", none.clone()).await;
+        let old = submit_title(&app, "Na Honjaman Level Up", none.clone()).await;
+        let other = submit_title(&app, "Only I Level Up", none).await;
+        for (work, kitsu) in [(&old, 1_i64), (&other, 2)] {
+            sqlx::query("UPDATE canonical_works SET kitsu_id = $2 WHERE work_id = $1")
+                .bind(work)
+                .bind(kitsu)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        for (work, count) in [(&kept, 2_i64), (&old, 3)] {
+            sqlx::query(
+                "INSERT INTO catalog_proposals (id, work_id, dedupe_key, payload, submit_count, created_at_ms, updated_at_ms) VALUES ($1, $1, 'work:' || $1 || ':00ff', '{}', $2, 1, 1)",
+            )
+            .bind(work)
+            .bind(count)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let list = |first: &str, second: &str| {
+            serde_json::json!({ "title": "Favorit", "items": [
+                { "workId": first, "note": "first note" },
+                { "workId": second, "note": "second note" }
+            ]})
+        };
+        let (status, created) = send(&app, "POST", "/v1/me/lists", alice, list(&kept, &old)).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let list_uri = format!("/v1/lists/{}", created["slug"].as_str().unwrap());
+        let (status, _) = send(
+            &app,
+            "PUT",
+            &format!("/v1/works/{old}/rating"),
+            alice,
+            serde_json::json!({ "stars": 5 }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        // An edit that has not committed yet when the merge starts.
+        let mut edit = pool.begin().await.unwrap();
+        sqlx::query("UPDATE work_ratings SET stars = 2 WHERE work_id = $1")
+            .bind(&old)
+            .execute(&mut *edit)
+            .await
+            .unwrap();
+        let merge = tokio::spawn(async move {
+            let record = anilist_record(
+                105_398,
+                "Solo Leveling",
+                "Chugong",
+                &["Na Honjaman Level Up", "Only I Level Up"],
+            );
+            store.upsert_seeded_work(record).await.unwrap()
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(!merge.is_finished());
+        edit.commit().await.unwrap();
+        assert_eq!(merge.await.unwrap(), Some(kept.clone()));
+
+        let (_, work) = send(
+            &app,
+            "GET",
+            &format!("/v1/works/{old}"),
+            alice,
+            null.clone(),
+        )
+        .await;
+        assert_eq!(work["workId"], kept.as_str());
+        assert_eq!(work["userRating"], 2);
+        // Its Kitsu ID differs from the one the kept work just took over.
+        let (_, work) = send(
+            &app,
+            "GET",
+            &format!("/v1/works/{other}"),
+            None,
+            null.clone(),
+        )
+        .await;
+        assert_eq!(work["workId"], other.as_str());
+        let proposals: Vec<(String, i64)> =
+            sqlx::query_as("SELECT work_id, submit_count FROM catalog_proposals")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(proposals, [(kept.clone(), 5)]);
+        let (_, detail) = send(&app, "GET", &list_uri, alice, null.clone()).await;
+        assert_eq!(detail["items"].as_array().unwrap().len(), 1);
+        assert_eq!(detail["items"][0]["note"], "first note\nsecond note");
+
+        // An app that still knows both IDs gets one item.
+        let (_, created) = send(&app, "POST", "/v1/me/lists", alice, list(&old, &kept)).await;
+        let list_uri = format!("/v1/lists/{}", created["slug"].as_str().unwrap());
+        let (_, detail) = send(&app, "GET", &list_uri, alice, null).await;
+        assert_eq!(detail["items"].as_array().unwrap().len(), 1);
+        assert_eq!(detail["items"][0]["work"]["workId"], kept.as_str());
+        assert_eq!(detail["items"][0]["note"], "first note");
+    }
+
+    #[tokio::test]
+    async fn pg_api_lists_keep_an_item_whose_work_is_being_merged_again() {
+        async fn merging(
+            pool: &sqlx::PgPool,
+            from: &str,
+            into: &str,
+        ) -> sqlx::PgTransaction<'static> {
+            let mut tx = pool.begin().await.unwrap();
+            sqlx::query("SELECT 1 FROM canonical_works WHERE work_id IN ($1, $2) FOR UPDATE")
+                .bind(from)
+                .bind(into)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            crate::dedup::merge_works(&mut tx, into, from, 1)
+                .await
+                .unwrap();
+            tx
+        }
+        let Some((app, _store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let pool = raw_pg_pool().await;
+        let mut works = Vec::new();
+        for title in ["Akira", "Berserk", "Claymore", "Dorohedoro"] {
+            works.push(submit_title(&app, title, serde_json::json!({})).await);
+        }
+        let old = works[0].clone();
+        merging(&pool, &old, &works[1])
+            .await
+            .commit()
+            .await
+            .unwrap();
+
+        let mut list_id = String::new();
+        for (step, method) in ["POST", "PUT"].into_iter().enumerate() {
+            let uri = match method {
+                "POST" => "/v1/me/lists".to_string(),
+                _ => format!("/v1/me/lists/{list_id}/items"),
+            };
+            let body = serde_json::json!({ "title": "Favorit", "items": [{ "workId": old }] });
+            let merge = merging(&pool, &works[step + 1], &works[step + 2]).await;
+            let request = tokio::spawn({
+                let app = app.clone();
+                async move { send(&app, method, &uri, Some("dev:alice"), body).await }
+            });
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            assert!(!request.is_finished());
+            merge.commit().await.unwrap();
+            let (status, saved) = request.await.unwrap();
+            assert!(status.is_success(), "{saved}");
+            if method == "POST" {
+                list_id = saved["listId"].as_str().unwrap().to_string();
+            }
+            let items: Vec<String> =
+                sqlx::query_scalar("SELECT work_id FROM user_list_items WHERE list_id = $1")
+                    .bind(&list_id)
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(items, [works[step + 2].clone()], "{method}");
+        }
+    }
+
+    #[tokio::test]
+    async fn pg_api_duplicates_stay_until_merging_is_turned_on() {
+        let Some((app, _store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let url = std::env::var("TEST_DATABASE_URL").unwrap();
+        let pg = crate::pg_store::PgCatalogStore::connect(&url)
+            .await
+            .unwrap();
+        let kept = submit_title(&app, "Solo Leveling", serde_json::json!({})).await;
+        let old = submit_title(&app, "Na Honjaman Level Up", serde_json::json!({})).await;
+
+        for (merging, expected) in [(false, &old), (true, &kept)] {
+            pg.clone()
+                .with_duplicate_merging(merging)
+                .upsert_seeded_work(anilist_record(
+                    105_398,
+                    "Solo Leveling",
+                    "Chugong",
+                    &["Na Honjaman Level Up"],
+                ))
+                .await
+                .unwrap();
+            let (_, work) = send(
+                &app,
+                "GET",
+                &format!("/v1/works/{old}"),
+                None,
+                serde_json::Value::Null,
+            )
+            .await;
+            assert_eq!(work["workId"], expected.as_str());
+        }
+    }
+
+    #[tokio::test]
+    async fn pg_api_different_comics_are_never_merged() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let monster = anilist_record(30_001, "Monster", "Naoki Urasawa", &[]);
+        let first = store.upsert_seeded_work(monster).await.unwrap().unwrap();
+        // Another comic with the same name keeps its own entry.
+        let second = store
+            .upsert_seeded_work(anilist_record(99_001, "Monster", "Someone Else", &[]))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(first, second);
+
+        // AniList's search answered with a different comic: nothing is attached.
+        let naruto = submit_title(&app, "Naruto", serde_json::json!({})).await;
+        let work = store
+            .enrich_work_metadata(
+                &naruto,
+                anilist_record(30_001, "Monster", "Naoki Urasawa", &[]),
+                None,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(work.work_id, naruto);
+        assert_eq!(work.author, None);
+
+        // A creator's own comic stays theirs, even under the same title.
+        let (status, series) = send(
+            &app,
+            "POST",
+            "/v1/creators/series",
+            Some("dev:creator"),
+            serde_json::json!({
+                "title": "Moon Garden", "synopsis": "", "lang": "id", "status": "ongoing",
+                "tags": [], "isNsfw": false, "originalWorkAttested": true
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{series}");
+        let own = series["workId"].as_str().unwrap().to_string();
+        let pool = raw_pg_pool().await;
+        sqlx::query("UPDATE canonical_works SET normalized_author = NULL WHERE work_id = $1")
+            .bind(&own)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let holder: String = sqlx::query_scalar(
+            "INSERT INTO canonical_works (work_id, canonical_title, normalized_title, anilist_id, created_at_ms, updated_at_ms) VALUES ('wrk_holder', 'Moon Garden', 'moon garden', 77, 1, 1) RETURNING work_id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        store
+            .upsert_seeded_work(anilist_record(77, "Moon Garden", "Other", &[]))
+            .await
+            .unwrap();
+        for id in [&own, &holder, &first, &second, &naruto] {
+            let (_, work) = send(
+                &app,
+                "GET",
+                &format!("/v1/works/{id}"),
+                None,
+                serde_json::Value::Null,
+            )
+            .await;
+            assert_eq!(work["workId"], id.as_str());
+        }
+    }
+
+    #[tokio::test]
+    async fn pg_api_seeding_removes_titles_attached_to_the_wrong_comic() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let one_piece = || anilist_record(30_013, "One Piece", "Eiichiro Oda", &["Wan Pisu"]);
+        let id = store
+            .upsert_seeded_work(one_piece())
+            .await
+            .unwrap()
+            .unwrap();
+        store
+            .upsert_seeded_work(anilist_record(30_011, "Naruto", "Masashi Kishimoto", &[]))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO work_aliases (work_id, normalized_alias, raw_title) VALUES ($1, 'naruto', 'Naruto'), ($1, 'bajak laut topi jerami', 'Bajak Laut Topi Jerami')",
+        )
+        .bind(&id)
+        .execute(&raw_pg_pool().await)
+        .await
+        .unwrap();
+
+        store.upsert_seeded_work(one_piece()).await.unwrap();
+        let (_, details) = send(
+            &app,
+            "GET",
+            &format!("/v1/works/{id}/details"),
+            None,
+            serde_json::Value::Null,
+        )
+        .await;
+        let titles: Vec<&str> = details["aliases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["title"].as_str().unwrap())
+            .collect();
+        assert!(!titles.contains(&"Naruto"), "{titles:?}");
+        // A translated title that no other comic claims is kept.
+        assert!(titles.contains(&"Bajak Laut Topi Jerami"), "{titles:?}");
+        assert!(titles.contains(&"Wan Pisu"), "{titles:?}");
+    }
+
     #[tokio::test]
     async fn pg_api_user_lists_share_sync_follow_clone() {
         let Some((app, store, _guard)) = pg_test_router().await else {
@@ -5945,11 +5628,12 @@ mod tests {
 
     #[tokio::test]
     async fn cors_filters_empty_entries_without_panicking() {
-        let app: Router = Router::new()
-            .route("/", get(|| async {}))
-            .layer(cors_layer(Some(
-                "https://komikumo.com, , https://www.komikumo.com, ".into(),
-            )));
+        let app: Router =
+            Router::new()
+                .route("/", get(|| async {}))
+                .layer(cors_layer(parse_origins(Some(
+                    "https://komikumo.com, , https://www.komikumo.com, ".into(),
+                ))));
         for (origin, allowed) in [
             ("https://komikumo.com", true),
             ("https://www.komikumo.com", true),
@@ -5967,7 +5651,7 @@ mod tests {
         // Blank string falls back cleanly to AllowOrigin::any()
         let open_app: Router = Router::new()
             .route("/", get(|| async {}))
-            .layer(cors_layer(Some(" , ".into())));
+            .layer(cors_layer(parse_origins(Some(" , ".into()))));
         let res = open_app
             .oneshot(
                 Request::get("/")
@@ -6559,6 +6243,24 @@ mod tests {
         assert!(metrics_text.contains("komikumo_api_db_pool_connections "));
         assert!(metrics_text.contains("komikumo_api_db_pool_idle_connections "));
         assert!(metrics_text.contains("komikumo_api_rate_limiter_buckets "));
+
+        // Cloudflare-proxied requests to /metrics fail closed when METRICS_BEARER_TOKEN is unset
+        let proxied_metrics_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/metrics")
+                    .header("cf-connecting-ip", "203.0.113.10")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(proxied_metrics_res.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            proxied_metrics_res.headers().get(header::WWW_AUTHENTICATE),
+            Some(&axum::http::HeaderValue::from_static("Bearer"))
+        );
     }
 
     async fn mcp_post(
@@ -6579,6 +6281,66 @@ mod tests {
             .oneshot(req.body(Body::from(payload.to_string())).unwrap())
             .await
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn mcp_rejects_browser_origins_outside_the_allowlist() {
+        let app = |origins: &str| -> Router {
+            Router::new()
+                .route("/mcp", post(|| async {}))
+                .layer(from_fn_with_state(
+                    parse_origins(Some(origins.into())).into(),
+                    crate::mcp::check_origin,
+                ))
+        };
+        for (allowlist, origin, status) in [
+            ("https://komikumo.com", None, StatusCode::OK),
+            (
+                "https://komikumo.com",
+                Some("https://komikumo.com"),
+                StatusCode::OK,
+            ),
+            (
+                "https://komikumo.com",
+                Some("https://evil.example"),
+                StatusCode::FORBIDDEN,
+            ),
+            ("https://komikumo.com", Some("null"), StatusCode::FORBIDDEN),
+            ("", Some("http://localhost:3000"), StatusCode::OK),
+        ] {
+            let mut req = Request::post("/mcp");
+            if let Some(origin) = origin {
+                req = req.header("origin", origin);
+            }
+            let res = app(allowlist)
+                .oneshot(req.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(res.status(), status, "{allowlist:?} {origin:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn mcp_rejects_unsupported_protocol_version_header() {
+        let app = build_router(test_state(OidcConfig::dev_only()));
+        for (method, version, status) in [
+            ("ping", None, StatusCode::OK),
+            ("ping", Some("2025-06-18"), StatusCode::OK),
+            ("ping", Some("2099-01-01"), StatusCode::BAD_REQUEST),
+            ("initialize", Some("2099-01-01"), StatusCode::OK),
+        ] {
+            let mut req = Request::post("/mcp").header("authorization", "Bearer dev:mcp-user");
+            if let Some(version) = version {
+                req = req.header("mcp-protocol-version", version);
+            }
+            let body = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": method});
+            let res = app
+                .clone()
+                .oneshot(req.body(Body::from(body.to_string())).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(res.status(), status, "{method} {version:?}");
+        }
     }
 
     #[tokio::test]
@@ -6726,6 +6488,22 @@ mod tests {
         let (bluelock_id, _, _) = seed_pg_catalog_fixtures(&store).await;
         let alice = "dev:mcp-alice-creator";
         let bob = "dev:mcp-bob-other";
+
+        for path in [
+            "/.well-known/oauth-protected-resource",
+            "/.well-known/oauth-protected-resource/mcp",
+        ] {
+            let res = app
+                .clone()
+                .oneshot(Request::get(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "{path}");
+            let meta: serde_json::Value =
+                serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes())
+                    .unwrap();
+            assert_eq!(meta["resource"], "https://api.komikumo.com/mcp");
+        }
 
         // 1. whoami + catalog search + library read over PostgreSQL
         let who_res = mcp_post(
@@ -6883,6 +6661,32 @@ mod tests {
         )
         .unwrap();
         assert_eq!(unattested_json["result"]["isError"], true);
+
+        // A series that is refused leaves no work behind in the catalog.
+        let works_before = store.stats().await.unwrap().work_count;
+        let stolen_cover = mcp_post(
+            &app,
+            Some(bob),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 100,
+                "method": "tools/call",
+                "params": {
+                    "name": "komikumo_create_series",
+                    "arguments": {
+                        "title": "Komik Dengan Sampul Orang Lain",
+                        "coverAssetId": cover_asset_id,
+                        "originalWorkAttested": true
+                    }
+                }
+            }),
+        )
+        .await;
+        let stolen_json: serde_json::Value =
+            serde_json::from_slice(&stolen_cover.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(stolen_json["result"]["isError"], true);
+        assert_eq!(store.stats().await.unwrap().work_count, works_before);
 
         let create_res = mcp_post(
             &app,

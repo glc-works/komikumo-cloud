@@ -167,10 +167,13 @@ pub async fn track_http_metrics(
     res
 }
 
-/// Optional bearer token guard for `/metrics`: if `expected` is empty/None, allow unauthenticated scrapes.
+/// Guard for `/metrics`:
+/// - When `METRICS_BEARER_TOKEN` is configured, every request must present a matching Bearer token.
+/// - When unset, direct internal scrapes (e.g. Docker-network Prometheus at `http://api:8080/metrics`)
+///   are allowed, while externally proxied requests (Cloudflare Tunnel / reverse-proxy headers) are denied.
 pub fn is_metrics_authorized(headers: &HeaderMap, expected: Option<&str>) -> bool {
     let Some(expected) = expected.map(str::trim).filter(|s| !s.is_empty()) else {
-        return true;
+        return !has_external_proxy_headers(headers);
     };
     let Some(raw) = headers
         .get(header::AUTHORIZATION)
@@ -184,6 +187,17 @@ pub fn is_metrics_authorized(headers: &HeaderMap, expected: Option<&str>) -> boo
     constant_time_eq(token.as_bytes(), expected.as_bytes())
 }
 
+fn has_external_proxy_headers(headers: &HeaderMap) -> bool {
+    const PROXY_HEADERS: [&str; 5] = [
+        "cf-connecting-ip",
+        "cf-ray",
+        "x-forwarded-for",
+        "forwarded",
+        "x-real-ip",
+    ];
+    PROXY_HEADERS.iter().any(|name| headers.contains_key(*name))
+}
+
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
@@ -193,4 +207,57 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
         diff |= x ^ y;
     }
     diff == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    #[test]
+    fn unset_token_allows_internal_scrapes_but_blocks_proxied_internet_requests() {
+        let internal = HeaderMap::new();
+        assert!(is_metrics_authorized(&internal, None));
+        assert!(is_metrics_authorized(&internal, Some("   ")));
+
+        for header_name in [
+            "cf-connecting-ip",
+            "cf-ray",
+            "x-forwarded-for",
+            "forwarded",
+            "x-real-ip",
+        ] {
+            let mut proxied = HeaderMap::new();
+            proxied.insert(header_name, HeaderValue::from_static("203.0.113.10"));
+            assert!(
+                !is_metrics_authorized(&proxied, None),
+                "expected {header_name} to fail closed when METRICS_BEARER_TOKEN is unset"
+            );
+        }
+    }
+
+    #[test]
+    fn configured_token_requires_matching_bearer_for_both_internal_and_proxied_requests() {
+        let mut proxied = HeaderMap::new();
+        proxied.insert("cf-connecting-ip", HeaderValue::from_static("203.0.113.10"));
+        assert!(!is_metrics_authorized(&proxied, Some("s3cr3t")));
+
+        proxied.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer wrong"),
+        );
+        assert!(!is_metrics_authorized(&proxied, Some("s3cr3t")));
+
+        proxied.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer s3cr3t"),
+        );
+        assert!(is_metrics_authorized(&proxied, Some("s3cr3t")));
+
+        let internal_without_token = HeaderMap::new();
+        assert!(!is_metrics_authorized(
+            &internal_without_token,
+            Some("s3cr3t")
+        ));
+    }
 }

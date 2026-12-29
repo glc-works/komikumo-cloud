@@ -33,9 +33,14 @@ services:
       GLC_OIDC_USERINFO_URL: https://account.glcode.id/oauth/userinfo
       # Admin page (komikumo.com/admin). Unset ADMIN_SUBS means nobody has access.
       ADMIN_SUBS: ${ADMIN_SUBS:-}
+      # Set to 1 to merge duplicate works. A merge cannot be undone, so back up the database first.
+      # Unset only logs "Would merge duplicate works".
+      MSYNC_MERGE_DUPLICATE_WORKS: ${MSYNC_MERGE_DUPLICATE_WORKS:-}
       UMAMI_BASE_URL: ${UMAMI_BASE_URL:-https://analytics.glcode.id}
       UMAMI_STATS_TOKEN: ${UMAMI_STATS_TOKEN:-}
       UMAMI_WEBSITES: ${UMAMI_WEBSITES:-}
+      # Prometheus /metrics guard. Unset denies Cloudflare-proxied requests while keeping internal Docker scrapes open.
+      METRICS_BEARER_TOKEN: ${METRICS_BEARER_TOKEN:-}
     volumes:
       - creator_media:/data/media
     healthcheck:

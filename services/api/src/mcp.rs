@@ -1,7 +1,10 @@
+use std::sync::Arc;
+
 use axum::{
     body::Bytes,
-    extract::State,
+    extract::{Request, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
+    middleware::Next,
     response::{IntoResponse, Response},
     Json,
 };
@@ -27,7 +30,6 @@ use crate::routes::{
 use crate::store::ListWorksFilter;
 
 pub const MCP_MAX_BODY_BYTES: usize = 10 * 1024 * 1024;
-const DEFAULT_PUBLIC_API_ORIGIN: &str = "https://api.komikumo.com";
 const DEFAULT_AUTHORIZATION_SERVER: &str = "https://account.glcode.id";
 const RESOURCE_DOCUMENTATION_URL: &str = "https://komikumo.com/docs";
 const SUPPORTED_PROTOCOL_VERSIONS: &[&str] =
@@ -140,49 +142,6 @@ fn default_published_visibility() -> String {
     "published".to_string()
 }
 
-fn sanitize_origin(raw: &str) -> Option<String> {
-    let trimmed = raw.trim().trim_end_matches('/');
-    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
-        return None;
-    }
-    if trimmed
-        .chars()
-        .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '\\' | '<' | '>'))
-    {
-        return None;
-    }
-    Some(trimmed.to_string())
-}
-
-fn resolve_public_origin(headers: &HeaderMap, configured_origin: Option<&str>) -> String {
-    if let Some(origin) = configured_origin.and_then(sanitize_origin) {
-        return origin;
-    }
-    if let Some(host) = headers
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|h| !h.is_empty())
-    {
-        let proto = headers
-            .get("x-forwarded-proto")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(',').next())
-            .map(str::trim)
-            .filter(|p| matches!(*p, "http" | "https"))
-            .unwrap_or("https");
-        if let Some(origin) = sanitize_origin(&format!("{proto}://{host}")) {
-            return origin;
-        }
-    }
-    DEFAULT_PUBLIC_API_ORIGIN.to_string()
-}
-
-fn public_api_origin(headers: &HeaderMap) -> String {
-    let env_origin = std::env::var("PUBLIC_API_ORIGIN").ok();
-    resolve_public_origin(headers, env_origin.as_deref())
-}
-
 fn authorization_server_issuer(state: &AppState) -> String {
     state
         .auth
@@ -192,8 +151,9 @@ fn authorization_server_issuer(state: &AppState) -> String {
         .unwrap_or_else(|| DEFAULT_AUTHORIZATION_SERVER.to_string())
 }
 
-fn unauthorized_mcp_response(headers: &HeaderMap) -> Response {
-    let origin = public_api_origin(headers);
+fn unauthorized_mcp_response(state: &AppState) -> Response {
+    let resource = state.auth.mcp_resource();
+    let origin = resource.trim_end_matches("/mcp");
     let challenge = format!(
         "Bearer resource_metadata=\"{origin}/.well-known/oauth-protected-resource/mcp\", scope=\"openid profile\""
     );
@@ -213,13 +173,9 @@ fn unauthorized_mcp_response(headers: &HeaderMap) -> Response {
     res
 }
 
-pub async fn oauth_protected_resource_metadata(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Response {
-    let origin = public_api_origin(&headers);
+pub async fn oauth_protected_resource_metadata(State(state): State<AppState>) -> Response {
     let body = ProtectedResourceMetadata {
-        resource: format!("{origin}/mcp"),
+        resource: state.auth.mcp_resource().to_string(),
         authorization_servers: vec![authorization_server_issuer(&state)],
         bearer_methods_supported: vec!["header"],
         scopes_supported: vec!["openid", "profile"],
@@ -230,8 +186,8 @@ pub async fn oauth_protected_resource_metadata(
 }
 
 pub async fn mcp_method_not_allowed(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if state.auth.authenticate(&headers).await.is_none() {
-        return unauthorized_mcp_response(&headers);
+    if state.auth.authenticate_mcp(&headers).await.is_none() {
+        return unauthorized_mcp_response(&state);
     }
     (
         StatusCode::METHOD_NOT_ALLOWED,
@@ -248,8 +204,8 @@ pub async fn handle_mcp_post(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let Some(actor) = state.auth.authenticate(&headers).await else {
-        return unauthorized_mcp_response(&headers);
+    let Some(actor) = state.auth.authenticate_mcp(&headers).await else {
+        return unauthorized_mcp_response(&state);
     };
     if !check_read_rate(&state, &headers, Some(&actor.sub)) {
         return (
@@ -280,6 +236,15 @@ pub async fn handle_mcp_post(
             req.id.unwrap_or(Value::Null),
             -32600,
             "Invalid Request: jsonrpc must be \"2.0\" and method is required.",
+        );
+    }
+
+    if req.method != "initialize" && !has_supported_protocol_version(&headers) {
+        return jsonrpc_error_response(
+            StatusCode::BAD_REQUEST,
+            req.id.unwrap_or(Value::Null),
+            -32600,
+            "Invalid Request: unsupported MCP-Protocol-Version header.",
         );
     }
 
@@ -354,6 +319,33 @@ pub async fn handle_mcp_post(
             &format!("Method not found: {other}"),
         ),
     }
+}
+
+/// Clients that predate the header leave it out, and the spec has servers accept that.
+fn has_supported_protocol_version(headers: &HeaderMap) -> bool {
+    headers.get("mcp-protocol-version").is_none_or(|value| {
+        SUPPORTED_PROTOCOL_VERSIONS
+            .iter()
+            .any(|supported| value.as_bytes() == supported.as_bytes())
+    })
+}
+
+/// Rejects browser pages outside the CORS allowlist. Clients that aren't browsers send no Origin.
+pub async fn check_origin(
+    State(allowed): State<Arc<[HeaderValue]>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let origin = req.headers().get(header::ORIGIN);
+    if !allowed.is_empty() && origin.is_some_and(|origin| !allowed.contains(origin)) {
+        return jsonrpc_error_response(
+            StatusCode::FORBIDDEN,
+            Value::Null,
+            -32600,
+            "Forbidden: this Origin may not call Komikumo MCP.",
+        );
+    }
+    next.run(req).await
 }
 
 fn negotiate_protocol_version(requested: Option<&str>) -> &'static str {
@@ -606,6 +598,10 @@ async fn dispatch_tool(
             let norm_title = normalize_text(&req.title);
             if norm_title.is_empty() {
                 return ToolDispatch::ToolError("title must not be empty.".into());
+            }
+            // Checked first so a rejected series leaves no work behind in the catalog.
+            if let Err(err) = state.creators.check_new_series(&actor.sub, &req).await {
+                return ToolDispatch::ToolError(map_creator_error_message(err));
             }
             let cover_url = req
                 .cover_asset_id
@@ -901,11 +897,11 @@ fn tool_definitions() -> Value {
                     "tag": { "type": "string" },
                     "subtag": { "type": "string" },
                     "status": { "type": "string", "enum": ["ongoing", "completed", "hiatus", "cancelled"] },
-                    "format": { "type": "string", "enum": ["manga", "manhwa", "manhua", "oneshot", "comic"] },
+                    "format": { "type": "string", "enum": ["manga", "manhwa", "manhua"] },
                     "year": { "type": "integer" },
                     "yearMin": { "type": "integer" },
                     "yearMax": { "type": "integer" },
-                    "sort": { "type": "string", "enum": ["trending", "top_rated", "newest", "popular"] },
+                    "sort": { "type": "string", "enum": ["top_rated", "trending", "updated", "comments"], "default": "top_rated" },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 60 },
                     "offset": { "type": "integer", "minimum": 0, "maximum": 10000 }
                 },
@@ -928,7 +924,7 @@ fn tool_definitions() -> Value {
                     "q": { "type": "string" },
                     "lang": { "type": "string", "description": "Language code such as 'id' or 'en'." },
                     "nsfw": { "type": "boolean", "default": false },
-                    "sort": { "type": "string", "enum": ["latest", "popular", "newest"] },
+                    "sort": { "type": "string", "enum": ["latest", "popular"], "default": "latest" },
                     "mine": { "type": "boolean", "default": false },
                     "following": { "type": "boolean", "default": false }
                 },
@@ -1145,29 +1141,6 @@ mod tests {
         assert!(decode_base64_image("SGV=bG8h", 64).is_err());
         assert!(decode_base64_image("SGVsbG8", 64).is_err());
         assert!(decode_base64_image("data:image/png,abc", 64).is_err());
-    }
-
-    #[test]
-    fn resolve_public_origin_prefers_env_then_headers_and_sanitizes() {
-        let mut headers = HeaderMap::new();
-        headers.insert(header::HOST, HeaderValue::from_static("api.komikumo.com"));
-        headers.insert("x-forwarded-proto", HeaderValue::from_static("https"));
-
-        assert_eq!(
-            resolve_public_origin(&headers, Some("https://custom.komikumo.com/")),
-            "https://custom.komikumo.com"
-        );
-        assert_eq!(
-            resolve_public_origin(&headers, None),
-            "https://api.komikumo.com"
-        );
-        // Reject header injection quotes in Host
-        let mut bad_headers = HeaderMap::new();
-        bad_headers.insert(header::HOST, HeaderValue::from_static("evil.example\"bad"));
-        assert_eq!(
-            resolve_public_origin(&bad_headers, None),
-            DEFAULT_PUBLIC_API_ORIGIN
-        );
     }
 
     #[test]

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Kbd } from "@glc-works/glui";
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import {
   Command,
@@ -96,7 +97,7 @@ export function CommandPalette({
     <>
       <button
         type="button"
-        className="cmd-trigger-btn"
+        className="cmd-trigger-btn glui-tactile"
         onClick={() => setOpen(true)}
         aria-label={isId ? "Buka pencarian cepat (Ctrl+K)" : "Open quick command (Cmd+K)"}
       >
@@ -115,12 +116,14 @@ export function CommandPalette({
           <line x1="20.5" y1="20.5" x2="16.4" y2="16.4" />
         </svg>
         <span className="cmd-trigger-label">{isId ? "Cari…" : "Search…"}</span>
-        <kbd className="cmd-kbd">⌘K</kbd>
+        <Kbd size="sm" unstyled className="cmd-kbd">
+          ⌘K
+        </Kbd>
       </button>
 
       <Dialog open={open} onOpenChange={(next) => setOpen(next)}>
-        <DialogBackdrop className="cmd-backdrop" />
-        <DialogContent className="cmd-dialog">
+        <DialogBackdrop className="cmd-backdrop glui-motion-backdrop" />
+        <DialogContent className="cmd-dialog glui-motion-dialog">
           <DialogTitle className="sr-only">
             {isId ? "Pencarian Cepat & Navigasi" : "Quick Command Palette"}
           </DialogTitle>
@@ -134,7 +137,9 @@ export function CommandPalette({
                     : "Jump to a page, manga title, guide, or troubleshooting…"
                 }
               />
-              <kbd className="cmd-kbd">ESC</kbd>
+              <Kbd size="sm" unstyled className="cmd-kbd">
+                ESC
+              </Kbd>
             </div>
 
             <CommandList className="cmd-list">

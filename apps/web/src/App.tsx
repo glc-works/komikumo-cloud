@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { GluiAttribution, GluiProvider } from "@glc-works/glui";
 import {
   clearSession,
   completeOidcCallbackIfPresent,
@@ -14,6 +15,7 @@ import {
   type StartOidcLoginOptions,
 } from "./oidc";
 import { AccountMenu } from "./components/AccountMenu";
+import { komikumoGluiDirection, komikumoGluiLocale, komikumoGluiMessages } from "./lib/glui";
 import type {
   CommentRecord,
   ReviewRecord,
@@ -1088,1216 +1090,1238 @@ export function App() {
   ] as const;
 
   return (
-    <div className="site-root">
-      <header className="site-header">
-        <div className="header-inner">
-          <a
-            href="/"
-            className="brand"
-            aria-label="Komikumo"
-            onClick={(e) => {
-              e.preventDefault();
-              navigate("community", null);
-            }}
-          >
-            <img
-              src={theme === "light" ? komikumoLogoPrimary : komikumoLogoReverse}
-              alt="Komikumo"
-              className="brand-wordmark"
-            />
-          </a>
-
-          <nav className="main-nav" aria-label="Primary Navigation">
-            {navItems.map(([key, label]) => (
-              <a
-                key={key}
-                href={routeToPath(key)}
-                className={page === key ? "nav-link active" : "nav-link"}
-                onClick={(e) => {
-                  e.preventDefault();
-                  navigate(key);
-                }}
-              >
-                {label}
-                {key === "library" && token && libraryEntries.length > 0 && (
-                  <span className="nav-badge">{libraryEntries.length}</span>
-                )}
-              </a>
-            ))}
+    <GluiProvider
+      theme={theme}
+      locale={komikumoGluiLocale(lang)}
+      dir={komikumoGluiDirection(lang)}
+      messages={komikumoGluiMessages(lang)}
+      wrapContainer={false}
+    >
+      <div className="site-root">
+        <header className="site-header">
+          <div className="header-inner">
             <a
-              className="nav-link reader-pill"
-              href={WEB_READER_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {t.navWebReader}
-            </a>
-          </nav>
-
-          <div className="header-actions">
-            <CommandPalette
-              lang={lang}
-              theme={theme}
-              works={sortedWorks}
-              onNavigate={(target, workId) => navigate(target, workId ?? null)}
-              onNavigateDoc={(topic) => {
-                setDocTopic(topic);
-                navigate("docs", null);
-                window.history.replaceState(null, "", `/docs#${topic}`);
+              href="/"
+              className="brand"
+              aria-label="Komikumo"
+              onClick={(e) => {
+                e.preventDefault();
+                navigate("community", null);
               }}
-              onToggleTheme={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
-              onToggleLang={() => setLang((prev) => getNextLang(prev))}
-              onSelectLang={(next) => setLang(next)}
-            />
-            <select
-              className="lang-select header-desktop-util"
-              value={lang}
-              onChange={(e) => setLang(normalizeLang(e.target.value, "en"))}
-              aria-label="Language"
-              title="Switch language"
             >
-              {SUPPORTED_LANGUAGES.map((item) => (
-                <option key={item.code} value={item.code}>
-                  {item.shortLabel}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className="btn-ghost btn-sm header-desktop-util"
-              onClick={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
-              aria-label="Toggle theme"
-              title={theme === "light" ? t.darkMode : t.lightMode}
-            >
-              {theme === "light" ? (
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-                </svg>
-              ) : (
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <circle cx="12" cy="12" r="4" />
-                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-                </svg>
-              )}
-            </button>
-            <AccountMenu
-              lang={lang}
-              token={token}
-              userProfile={userProfile}
-              oidcConfigured={isOidcConfigured()}
-              onSignIn={handleSignIn}
-              onSignOut={handleSignOut}
-              onSwitchAccount={handleSwitchAccount}
-              onOpenLibrary={() => navigate("library", null)}
-            />
-            <button
-              type="button"
-              className="btn-ghost btn-sm mobile-menu-btn"
-              aria-label={mobileNavOpen ? "Tutup menu navigasi" : "Buka menu navigasi"}
-              aria-expanded={mobileNavOpen}
-              aria-controls="mobile-nav-drawer"
-              onClick={() => setMobileNavOpen((prev) => !prev)}
-            >
-              {mobileNavOpen ? (
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                >
-                  <line x1="6" y1="6" x2="18" y2="18" />
-                  <line x1="18" y1="6" x2="6" y2="18" />
-                </svg>
-              ) : (
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                >
-                  <line x1="4" y1="7" x2="20" y2="7" />
-                  <line x1="4" y1="12" x2="20" y2="12" />
-                  <line x1="4" y1="17" x2="20" y2="17" />
-                </svg>
-              )}
-            </button>
-          </div>
-        </div>
+              <img
+                src={theme === "light" ? komikumoLogoPrimary : komikumoLogoReverse}
+                alt="Komikumo"
+                className="brand-wordmark"
+              />
+            </a>
 
-        {mobileNavOpen && (
-          <>
-            <div
-              className="mobile-nav-backdrop"
-              aria-hidden="true"
-              onClick={() => setMobileNavOpen(false)}
-            />
-            <nav
-              id="mobile-nav-drawer"
-              className="mobile-nav-drawer"
-              aria-label="Mobile Navigation"
-            >
-              <div className="mobile-nav-grid">
-                {navItems.map(([key, label]) => (
-                  <a
-                    key={key}
-                    href={routeToPath(key)}
-                    className={page === key ? "mobile-nav-link active" : "mobile-nav-link"}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigate(key);
-                    }}
-                  >
-                    {label}
-                  </a>
-                ))}
+            <nav className="main-nav" aria-label="Primary Navigation">
+              {navItems.map(([key, label]) => (
                 <a
-                  className="mobile-nav-link mobile-nav-reader"
-                  href={WEB_READER_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => setMobileNavOpen(false)}
+                  key={key}
+                  href={routeToPath(key)}
+                  className={page === key ? "nav-link active" : "nav-link"}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigate(key);
+                  }}
                 >
-                  {t.navWebReader}
+                  {label}
+                  {key === "library" && token && libraryEntries.length > 0 && (
+                    <span className="nav-badge">{libraryEntries.length}</span>
+                  )}
                 </a>
-              </div>
-              <div className="mobile-nav-footer">
-                <select
-                  className="lang-select"
-                  value={lang}
-                  onChange={(e) => setLang(normalizeLang(e.target.value, "en"))}
-                  aria-label="Language"
-                >
-                  {SUPPORTED_LANGUAGES.map((item) => (
-                    <option key={item.code} value={item.code}>
-                      {item.nativeLabel}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className="btn-ghost btn-sm"
-                  onClick={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
-                >
-                  {theme === "light" ? t.darkMode : t.lightMode}
-                </button>
-              </div>
+              ))}
+              <a
+                className="nav-link reader-pill"
+                href={WEB_READER_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {t.navWebReader}
+              </a>
             </nav>
-          </>
-        )}
-      </header>
 
-      <div className="shell">
-        {page === "community" && (
-          <>
-            {!introDismissed && !token && !routeWorkId && (
-              <div className="catalog-intro-strip">
-                <img src={kumoWaveMascot} alt="" className="kumo-intro-mascot" />
-                <span className="catalog-intro-copy">{t.introStripText}</span>
-                <div className="catalog-intro-actions">
-                  <button
-                    type="button"
-                    className="btn-primary btn-sm"
-                    onClick={() => navigate("download")}
-                  >
-                    {t.introStripDownload}
-                  </button>
-                  <a
-                    className="btn-ghost btn-sm"
-                    href={WEB_READER_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    {t.introStripWebReader}
-                  </a>
-                  <button
-                    type="button"
-                    className="catalog-intro-dismiss"
-                    onClick={dismissIntro}
-                    aria-label={t.introStripDismiss}
-                    title={t.introStripDismiss}
-                  >
-                    ×
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div className="hub-bar">
-              <div className="hub-heading">
-                <h1 className="hub-title">{t.worksHeading}</h1>
-                {hasActiveFilters && worksInitialized ? (
-                  <span className="hub-count-pill is-filtered">
-                    {sortedWorks.length}
-                    {hasMoreWorks ? "+" : ""} {t.resultsLabel}
-                  </span>
-                ) : stats ? (
-                  <span className="hub-count-pill">
-                    {stats.workCount} {t.statWorks}
-                  </span>
-                ) : null}
-              </div>
-
-              <div className="hub-bar-right">
-                <div className="segmented-control" role="tablist" aria-label="Sort catalog">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={sortBy === "trending"}
-                    className={sortBy === "trending" ? "seg-btn active" : "seg-btn"}
-                    onClick={() => setSortBy("trending")}
-                  >
-                    {t.sortTrending}
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={sortBy === "rating"}
-                    className={sortBy === "rating" ? "seg-btn active" : "seg-btn"}
-                    onClick={() => setSortBy("rating")}
-                  >
-                    {t.sortRating}
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={sortBy === "comments"}
-                    className={sortBy === "comments" ? "seg-btn active" : "seg-btn"}
-                    onClick={() => setSortBy("comments")}
-                  >
-                    {t.sortDiscussed}
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={sortBy === "updated"}
-                    className={sortBy === "updated" ? "seg-btn active" : "seg-btn"}
-                    onClick={() => setSortBy("updated")}
-                  >
-                    {t.sortUpdated}
-                  </button>
-                </div>
-
-                {import.meta.env.DEV && !token && !isOidcConfigured() && !apiOffline && (
-                  <form
-                    className="inline-form"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      setStoredToken(devTokenInput);
-                      setToken(devTokenInput.trim());
-                      setDevTokenInput("");
-                    }}
-                  >
-                    <input
-                      className="input-sm"
-                      type="password"
-                      value={devTokenInput}
-                      onChange={(e) => setDevTokenInput(e.target.value)}
-                      placeholder={t.devTokenPlaceholder}
-                    />
-                    <button className="btn-primary btn-sm" type="submit">
-                      {t.applyToken}
-                    </button>
-                  </form>
-                )}
-              </div>
-            </div>
-
-            {apiOffline && <div className="notice compact-notice">{t.previewBanner}</div>}
-            {error && <div className="notice compact-notice">{error}</div>}
-            {statusMsg && <div className="notice compact-notice success">{statusMsg}</div>}
-
-            <div className="catalog-controls">
-              <div className="catalog-controls-primary">
-                <label className="search-field">
+            <div className="header-actions">
+              <CommandPalette
+                lang={lang}
+                theme={theme}
+                works={sortedWorks}
+                onNavigate={(target, workId) => navigate(target, workId ?? null)}
+                onNavigateDoc={(topic) => {
+                  setDocTopic(topic);
+                  navigate("docs", null);
+                  window.history.replaceState(null, "", `/docs#${topic}`);
+                }}
+                onToggleTheme={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
+                onToggleLang={() => setLang((prev) => getNextLang(prev))}
+                onSelectLang={(next) => setLang(next)}
+              />
+              <select
+                className="lang-select header-desktop-util"
+                value={lang}
+                onChange={(e) => setLang(normalizeLang(e.target.value, "en"))}
+                aria-label="Language"
+                title="Switch language"
+              >
+                {SUPPORTED_LANGUAGES.map((item) => (
+                  <option key={item.code} value={item.code}>
+                    {item.shortLabel}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="btn-ghost btn-sm header-desktop-util"
+                onClick={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
+                aria-label="Toggle theme"
+                title={theme === "light" ? t.darkMode : t.lightMode}
+              >
+                {theme === "light" ? (
                   <svg
-                    className="search-field-icon"
-                    width="15"
-                    height="15"
+                    width="16"
+                    height="16"
                     viewBox="0 0 24 24"
                     fill="none"
                     stroke="currentColor"
                     strokeWidth="2"
                     strokeLinecap="round"
+                    strokeLinejoin="round"
                     aria-hidden="true"
                   >
-                    <circle cx="11" cy="11" r="7.5" />
-                    <line x1="20.5" y1="20.5" x2="16.4" y2="16.4" />
+                    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
                   </svg>
-                  <input
-                    className="search-field-input"
-                    type="search"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder={t.searchPlaceholder}
-                  />
-                </label>
-
-                <div
-                  className={
-                    tagFilter && activeSubGenres.length > 0
-                      ? "filter-select-group has-subgenre"
-                      : "filter-select-group"
-                  }
-                >
-                  <UiSelect
-                    searchable
-                    ariaLabel={t.genreAll}
-                    searchPlaceholder={t.genreSearchPlaceholder}
-                    emptyText={t.genreEmpty}
-                    value={normalizeTagKey(tagFilter)}
-                    active={Boolean(tagFilter)}
-                    onChange={(v) => {
-                      setTagFilter(v);
-                      setSubTagFilter("");
-                    }}
-                    options={[
-                      { value: "", label: t.genreAll },
-                      ...searchableGenreOptions.map((g) => ({
-                        value: g.tag,
-                        label: formatTagLabel(g.tag),
-                        meta: g.count > 0 ? String(g.count) : undefined,
-                        keywords: getSearchKeywordsForTag(g.tag),
-                      })),
-                    ]}
-                  />
-
-                  {tagFilter && activeSubGenres.length > 0 && (
-                    <UiSelect
-                      searchable
-                      ariaLabel={t.subGenreAll}
-                      searchPlaceholder={t.subGenreSearchPlaceholder}
-                      emptyText={t.subGenreEmpty}
-                      value={normalizeTagKey(subTagFilter)}
-                      active={Boolean(subTagFilter)}
-                      onChange={(v) => setSubTagFilter(v)}
-                      options={[
-                        {
-                          value: "",
-                          label: t.subGenreAll,
-                        },
-                        ...activeSubGenres.map((sg) => ({
-                          value: sg.tag,
-                          label: formatTagLabel(sg.tag),
-                          meta: sg.count > 0 ? String(sg.count) : undefined,
-                          keywords: getSearchKeywordsForTag(sg.tag),
-                        })),
-                      ]}
-                    />
-                  )}
-
-                  <UiSelect
-                    ariaLabel={t.formatAll}
-                    value={formatFilter}
-                    active={Boolean(formatFilter)}
-                    onChange={(v) => setFormatFilter(v as "" | "manga" | "manhwa" | "manhua")}
-                    options={[
-                      { value: "", label: t.formatAll },
-                      { value: "manga", label: t.formatManga },
-                      { value: "manhwa", label: t.formatManhwa },
-                      { value: "manhua", label: t.formatManhua },
-                    ]}
-                  />
-
-                  <UiSelect
-                    ariaLabel={t.yearAll}
-                    value={yearEra}
-                    active={Boolean(yearEra)}
-                    onChange={(v) => setYearEra(v as "" | "2020s" | "2010s" | "classic")}
-                    options={[
-                      { value: "", label: t.yearAll },
-                      { value: "2020s", label: t.year2020s },
-                      { value: "2010s", label: t.year2010s },
-                      { value: "classic", label: t.yearClassic },
-                    ]}
-                  />
-                </div>
-              </div>
-
-              <div className="filter-rail" role="group" aria-label="Filter status and genre">
-                {[
-                  { id: "", label: t.filterAll },
-                  { id: "ongoing", label: "Ongoing" },
-                  { id: "completed", label: "Completed" },
-                  { id: "hiatus", label: "Hiatus" },
-                ].map((st) => (
-                  <button
-                    key={`st-${st.id || "all"}`}
-                    type="button"
-                    className={statusFilter === st.id ? "chip active" : "chip"}
-                    onClick={() => setStatusFilter(st.id)}
+                ) : (
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
                   >
-                    {st.label}
-                  </button>
-                ))}
-                <span className="filter-rail-divider" aria-hidden="true" />
-                {(effectiveGenres.length > 0
-                  ? effectiveGenres.slice(0, 8).map((g) => g.tag)
-                  : [
-                      "action",
-                      "fantasy",
-                      "adventure",
-                      "romance",
-                      "comedy",
-                      "drama",
-                      "murim",
-                      "sci fi",
-                    ]
-                ).map((tg) => (
-                  <button
-                    key={`tg-${tg}`}
-                    type="button"
-                    className={
-                      normalizeTagKey(tagFilter) === normalizeTagKey(tg) ? "chip active" : "chip"
-                    }
-                    onClick={() => {
-                      const next = normalizeTagKey(tagFilter) === normalizeTagKey(tg) ? "" : tg;
-                      setTagFilter(next);
-                      setSubTagFilter("");
-                    }}
-                  >
-                    {formatTagLabel(tg)}
-                  </button>
-                ))}
-                {hasActiveFilters && (
-                  <button
-                    type="button"
-                    className="filter-reset-btn"
-                    onClick={() => {
-                      setQuery("");
-                      setStatusFilter("");
-                      setFormatFilter("");
-                      setYearEra("");
-                      setTagFilter("");
-                      setSubTagFilter("");
-                    }}
-                    aria-label="Reset filters"
-                    title="Reset filters"
-                  >
-                    ✕
-                  </button>
+                    <circle cx="12" cy="12" r="4" />
+                    <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+                  </svg>
                 )}
-              </div>
+              </button>
+              <AccountMenu
+                lang={lang}
+                token={token}
+                userProfile={userProfile}
+                oidcConfigured={isOidcConfigured()}
+                onSignIn={handleSignIn}
+                onSignOut={handleSignOut}
+                onSwitchAccount={handleSwitchAccount}
+                onOpenLibrary={() => navigate("library", null)}
+              />
+              <button
+                type="button"
+                className="btn-ghost btn-sm mobile-menu-btn"
+                aria-label={mobileNavOpen ? "Tutup menu navigasi" : "Buka menu navigasi"}
+                aria-expanded={mobileNavOpen}
+                aria-controls="mobile-nav-drawer"
+                onClick={() => setMobileNavOpen((prev) => !prev)}
+              >
+                {mobileNavOpen ? (
+                  <svg
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                  >
+                    <line x1="6" y1="6" x2="18" y2="18" />
+                    <line x1="18" y1="6" x2="6" y2="18" />
+                  </svg>
+                ) : (
+                  <svg
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                  >
+                    <line x1="4" y1="7" x2="20" y2="7" />
+                    <line x1="4" y1="12" x2="20" y2="12" />
+                    <line x1="4" y1="17" x2="20" y2="17" />
+                  </svg>
+                )}
+              </button>
             </div>
+          </div>
 
-            {!hasActiveFilters &&
-              !showingShowcase &&
-              (trendingShelf.length > 0 || updatedShelf.length > 0) && (
-                <div className="discovery-shelves">
-                  {trendingShelf.length > 0 && (
-                    <section className="discovery-shelf">
-                      <div className="shelf-head">
-                        <h2 className="shelf-title">{t.shelfTrending}</h2>
-                        <button
-                          type="button"
-                          className="shelf-more-btn"
-                          onClick={() => {
-                            setSortBy("trending");
-                            document
-                              .getElementById("catalog-all-grid")
-                              ?.scrollIntoView({ behavior: "smooth" });
-                          }}
-                        >
-                          {t.shelfSeeAll}
-                        </button>
-                      </div>
-                      <div className="shelf-row">
-                        {trendingShelf.slice(0, 6).map((w) => {
-                          const cardKey = `tr-${w.workId}`;
-                          const chLabel =
-                            w.latestChapter != null
-                              ? `Ch. ${w.latestChapter}`
-                              : w.chapterCount
-                                ? `${w.chapterCount} ch`
-                                : null;
-                          const hoverSide = hoveredCard?.key === cardKey ? hoveredCard.side : null;
-                          return (
-                            <div
-                              key={cardKey}
-                              className="catalog-card-shell"
-                              onMouseEnter={(e) => {
-                                const rect = e.currentTarget.getBoundingClientRect();
-                                setHoveredCard({
-                                  key: cardKey,
-                                  side: rect.right + 286 > window.innerWidth ? "left" : "right",
-                                });
-                              }}
-                              onMouseLeave={() =>
-                                setHoveredCard((prev) => (prev?.key === cardKey ? null : prev))
-                              }
-                            >
-                              <button
-                                type="button"
-                                className={
-                                  selected?.workId === w.workId
-                                    ? "catalog-card active"
-                                    : "catalog-card"
-                                }
-                                onClick={() => {
-                                  setSelected(w);
-                                  setChapterFilter("");
-                                  navigate("community", w.workId);
-                                }}
-                              >
-                                <div className="catalog-cover-wrap">
-                                  <WorkCover
-                                    className="catalog-cover"
-                                    title={w.canonicalTitle}
-                                    coverUrl={w.coverUrl}
-                                    apiBase={API_BASE}
-                                    eager
-                                  />
-                                  <div className="catalog-cover-scrim" aria-hidden="true" />
-                                  {chLabel && <span className="cover-badge-ch">{chLabel}</span>}
-                                  {w.ratingCount > 0 && (
-                                    <span className="cover-badge-rating">
-                                      ★ {w.averageRating.toFixed(1)}
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="catalog-card-meta">
-                                  <strong className="catalog-card-title">
-                                    {renderCardStatusDot(w.workId)}
-                                    {w.canonicalTitle}
-                                  </strong>
-                                  <div className="catalog-card-sub">
-                                    <span className="catalog-card-author">
-                                      {w.author || (w.status ? w.status : "—")}
-                                    </span>
-                                    {w.commentCount > 0 && (
-                                      <span className="catalog-card-comments">
-                                        <svg
-                                          width="11"
-                                          height="11"
-                                          viewBox="0 0 24 24"
-                                          fill="none"
-                                          stroke="currentColor"
-                                          strokeWidth="2.1"
-                                          strokeLinecap="round"
-                                          strokeLinejoin="round"
-                                          aria-hidden="true"
-                                        >
-                                          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                                        </svg>
-                                        {w.commentCount}
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-                              </button>
-                              {hoverSide && (
-                                <div
-                                  className={`card-hover-popover side-${hoverSide}`}
-                                  role="tooltip"
-                                >
-                                  <div className="hover-pop-top">
-                                    <span className="hover-pop-meta">
-                                      {[w.status, w.releaseYear].filter(Boolean).join(" · ") ||
-                                        "Catalog"}
-                                    </span>
-                                    {w.ratingCount > 0 && (
-                                      <span className="hover-pop-rating">
-                                        ★ {w.averageRating.toFixed(1)}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <strong className="hover-pop-title">{w.canonicalTitle}</strong>
-                                  {w.author && <span className="hover-pop-author">{w.author}</span>}
-                                  {w.synopsis && (
-                                    <p className="hover-pop-synopsis">
-                                      {cleanSynopsisPreview(w.synopsis)}
-                                    </p>
-                                  )}
-                                  {w.tags && w.tags.length > 0 && (
-                                    <div className="hover-pop-tags">
-                                      {w.tags.slice(0, 3).map((tg) => (
-                                        <span key={tg} className="hover-pop-tag">
-                                          {formatTagLabel(tg)}
-                                        </span>
-                                      ))}
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </section>
-                  )}
+          {mobileNavOpen && (
+            <>
+              <div
+                className="mobile-nav-backdrop"
+                aria-hidden="true"
+                onClick={() => setMobileNavOpen(false)}
+              />
+              <nav
+                id="mobile-nav-drawer"
+                className="mobile-nav-drawer"
+                aria-label="Mobile Navigation"
+              >
+                <div className="mobile-nav-grid">
+                  {navItems.map(([key, label]) => (
+                    <a
+                      key={key}
+                      href={routeToPath(key)}
+                      className={page === key ? "mobile-nav-link active" : "mobile-nav-link"}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate(key);
+                      }}
+                    >
+                      {label}
+                    </a>
+                  ))}
+                  <a
+                    className="mobile-nav-link mobile-nav-reader"
+                    href={WEB_READER_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setMobileNavOpen(false)}
+                  >
+                    {t.navWebReader}
+                  </a>
+                </div>
+                <div className="mobile-nav-footer">
+                  <select
+                    className="lang-select"
+                    value={lang}
+                    onChange={(e) => setLang(normalizeLang(e.target.value, "en"))}
+                    aria-label="Language"
+                  >
+                    {SUPPORTED_LANGUAGES.map((item) => (
+                      <option key={item.code} value={item.code}>
+                        {item.nativeLabel}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="btn-ghost btn-sm"
+                    onClick={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
+                  >
+                    {theme === "light" ? t.darkMode : t.lightMode}
+                  </button>
+                </div>
+              </nav>
+            </>
+          )}
+        </header>
 
-                  <TopRankingsSection
-                    lang={lang}
-                    apiBase={API_BASE}
-                    authHeaders={authHeaders}
-                    apiOffline={apiOffline}
-                    genres={effectiveGenres}
-                    fallbackWorks={visibleWorks}
-                    selectedWorkId={selected?.workId ?? null}
-                    renderStatusDot={renderCardStatusDot}
-                    onSelectWork={(w) => {
-                      setSelected(w);
-                      setChapterFilter("");
-                      navigate("community", w.workId);
-                    }}
-                    onBrowseGenre={(tag, subTag, fmt) => {
-                      if (tag) setTagFilter(tag);
-                      setSubTagFilter(subTag || "");
-                      if (fmt) setFormatFilter(fmt);
-                      document
-                        .getElementById("catalog-all-grid")
-                        ?.scrollIntoView({ behavior: "smooth" });
-                    }}
-                    labels={t}
-                  />
-
-                  {distinctUpdatedShelf.length > 0 && (
-                    <section className="discovery-shelf">
-                      <div className="shelf-head">
-                        <h2 className="shelf-title">{t.shelfUpdated}</h2>
-                        <button
-                          type="button"
-                          className="shelf-more-btn"
-                          onClick={() => {
-                            setSortBy("updated");
-                            document
-                              .getElementById("catalog-all-grid")
-                              ?.scrollIntoView({ behavior: "smooth" });
-                          }}
-                        >
-                          {t.shelfSeeAll}
-                        </button>
-                      </div>
-                      <div className="shelf-row">
-                        {distinctUpdatedShelf.map((w) => {
-                          const cardKey = `up-${w.workId}`;
-                          const chLabel =
-                            w.latestChapter != null
-                              ? `Ch. ${w.latestChapter}`
-                              : w.chapterCount
-                                ? `${w.chapterCount} ch`
-                                : null;
-                          const hoverSide = hoveredCard?.key === cardKey ? hoveredCard.side : null;
-                          return (
-                            <div
-                              key={cardKey}
-                              className="catalog-card-shell"
-                              onMouseEnter={(e) => {
-                                const rect = e.currentTarget.getBoundingClientRect();
-                                setHoveredCard({
-                                  key: cardKey,
-                                  side: rect.right + 286 > window.innerWidth ? "left" : "right",
-                                });
-                              }}
-                              onMouseLeave={() =>
-                                setHoveredCard((prev) => (prev?.key === cardKey ? null : prev))
-                              }
-                            >
-                              <button
-                                type="button"
-                                className={
-                                  selected?.workId === w.workId
-                                    ? "catalog-card active"
-                                    : "catalog-card"
-                                }
-                                onClick={() => {
-                                  setSelected(w);
-                                  setChapterFilter("");
-                                  navigate("community", w.workId);
-                                }}
-                              >
-                                <div className="catalog-cover-wrap">
-                                  <WorkCover
-                                    className="catalog-cover"
-                                    title={w.canonicalTitle}
-                                    coverUrl={w.coverUrl}
-                                    apiBase={API_BASE}
-                                    eager
-                                  />
-                                  <div className="catalog-cover-scrim" aria-hidden="true" />
-                                  {chLabel && <span className="cover-badge-ch">{chLabel}</span>}
-                                  {w.ratingCount > 0 && (
-                                    <span className="cover-badge-rating">
-                                      ★ {w.averageRating.toFixed(1)}
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="catalog-card-meta">
-                                  <strong className="catalog-card-title">
-                                    {renderCardStatusDot(w.workId)}
-                                    {w.canonicalTitle}
-                                  </strong>
-                                  <div className="catalog-card-sub">
-                                    <span className="catalog-card-author">
-                                      {w.author || (w.status ? w.status : "—")}
-                                    </span>
-                                    {w.commentCount > 0 && (
-                                      <span className="catalog-card-comments">
-                                        <svg
-                                          width="11"
-                                          height="11"
-                                          viewBox="0 0 24 24"
-                                          fill="none"
-                                          stroke="currentColor"
-                                          strokeWidth="2.1"
-                                          strokeLinecap="round"
-                                          strokeLinejoin="round"
-                                          aria-hidden="true"
-                                        >
-                                          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                                        </svg>
-                                        {w.commentCount}
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-                              </button>
-                              {hoverSide && (
-                                <div
-                                  className={`card-hover-popover side-${hoverSide}`}
-                                  role="tooltip"
-                                >
-                                  <div className="hover-pop-top">
-                                    <span className="hover-pop-meta">
-                                      {[w.status, w.releaseYear].filter(Boolean).join(" · ") ||
-                                        "Catalog"}
-                                    </span>
-                                    {w.ratingCount > 0 && (
-                                      <span className="hover-pop-rating">
-                                        ★ {w.averageRating.toFixed(1)}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <strong className="hover-pop-title">{w.canonicalTitle}</strong>
-                                  {w.author && <span className="hover-pop-author">{w.author}</span>}
-                                  {w.synopsis && (
-                                    <p className="hover-pop-synopsis">
-                                      {cleanSynopsisPreview(w.synopsis)}
-                                    </p>
-                                  )}
-                                  {w.tags && w.tags.length > 0 && (
-                                    <div className="hover-pop-tags">
-                                      {w.tags.slice(0, 3).map((tg) => (
-                                        <span key={tg} className="hover-pop-tag">
-                                          {formatTagLabel(tg)}
-                                        </span>
-                                      ))}
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </section>
-                  )}
+        <div className="shell">
+          {page === "community" && (
+            <>
+              {!introDismissed && !token && !routeWorkId && (
+                <div className="catalog-intro-strip">
+                  <img src={kumoWaveMascot} alt="" className="kumo-intro-mascot" />
+                  <span className="catalog-intro-copy">{t.introStripText}</span>
+                  <div className="catalog-intro-actions">
+                    <button
+                      type="button"
+                      className="btn-primary btn-sm"
+                      onClick={() => navigate("download")}
+                    >
+                      {t.introStripDownload}
+                    </button>
+                    <a
+                      className="btn-ghost btn-sm"
+                      href={WEB_READER_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {t.introStripWebReader}
+                    </a>
+                    <button
+                      type="button"
+                      className="catalog-intro-dismiss"
+                      onClick={dismissIntro}
+                      aria-label={t.introStripDismiss}
+                      title={t.introStripDismiss}
+                    >
+                      ×
+                    </button>
+                  </div>
                 </div>
               )}
 
-            <main id="catalog-all-grid" className="catalog-stage">
-              {!worksInitialized && !apiOffline ? (
-                <div className="catalog-grid" aria-busy="true" aria-label={t.loadingCatalog}>
-                  {Array.from({ length: 12 }).map((_, idx) => (
-                    <div key={`csk-${idx}`} className="catalog-card-shell" aria-hidden="true">
-                      <div className="catalog-card catalog-skeleton-card">
-                        <div className="catalog-cover-wrap skeleton-block" />
-                        <div className="catalog-card-meta">
-                          <div className="skeleton-line skeleton-line-title" />
-                          <div className="skeleton-line skeleton-line-sub" />
-                        </div>
-                      </div>
-                    </div>
+              <div className="hub-bar">
+                <div className="hub-heading">
+                  <h1 className="hub-title">{t.worksHeading}</h1>
+                  {hasActiveFilters && worksInitialized ? (
+                    <span className="hub-count-pill is-filtered">
+                      {sortedWorks.length}
+                      {hasMoreWorks ? "+" : ""} {t.resultsLabel}
+                    </span>
+                  ) : stats ? (
+                    <span className="hub-count-pill">
+                      {stats.workCount} {t.statWorks}
+                    </span>
+                  ) : null}
+                </div>
+
+                <div className="hub-bar-right">
+                  <div className="segmented-control" role="tablist" aria-label="Sort catalog">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={sortBy === "trending"}
+                      className={sortBy === "trending" ? "seg-btn active" : "seg-btn"}
+                      onClick={() => setSortBy("trending")}
+                    >
+                      {t.sortTrending}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={sortBy === "rating"}
+                      className={sortBy === "rating" ? "seg-btn active" : "seg-btn"}
+                      onClick={() => setSortBy("rating")}
+                    >
+                      {t.sortRating}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={sortBy === "comments"}
+                      className={sortBy === "comments" ? "seg-btn active" : "seg-btn"}
+                      onClick={() => setSortBy("comments")}
+                    >
+                      {t.sortDiscussed}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={sortBy === "updated"}
+                      className={sortBy === "updated" ? "seg-btn active" : "seg-btn"}
+                      onClick={() => setSortBy("updated")}
+                    >
+                      {t.sortUpdated}
+                    </button>
+                  </div>
+
+                  {import.meta.env.DEV && !token && !isOidcConfigured() && !apiOffline && (
+                    <form
+                      className="inline-form"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        setStoredToken(devTokenInput);
+                        setToken(devTokenInput.trim());
+                        setDevTokenInput("");
+                      }}
+                    >
+                      <input
+                        className="input-sm"
+                        type="password"
+                        value={devTokenInput}
+                        onChange={(e) => setDevTokenInput(e.target.value)}
+                        placeholder={t.devTokenPlaceholder}
+                      />
+                      <button className="btn-primary btn-sm" type="submit">
+                        {t.applyToken}
+                      </button>
+                    </form>
+                  )}
+                </div>
+              </div>
+
+              {apiOffline && <div className="notice compact-notice">{t.previewBanner}</div>}
+              {error && <div className="notice compact-notice">{error}</div>}
+              {statusMsg && <div className="notice compact-notice success">{statusMsg}</div>}
+
+              <div className="catalog-controls">
+                <div className="catalog-controls-primary">
+                  <label className="search-field">
+                    <svg
+                      className="search-field-icon"
+                      width="15"
+                      height="15"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      aria-hidden="true"
+                    >
+                      <circle cx="11" cy="11" r="7.5" />
+                      <line x1="20.5" y1="20.5" x2="16.4" y2="16.4" />
+                    </svg>
+                    <input
+                      className="search-field-input"
+                      type="search"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder={t.searchPlaceholder}
+                    />
+                  </label>
+
+                  <div
+                    className={
+                      tagFilter && activeSubGenres.length > 0
+                        ? "filter-select-group has-subgenre"
+                        : "filter-select-group"
+                    }
+                  >
+                    <UiSelect
+                      searchable
+                      ariaLabel={t.genreAll}
+                      searchPlaceholder={t.genreSearchPlaceholder}
+                      emptyText={t.genreEmpty}
+                      value={normalizeTagKey(tagFilter)}
+                      active={Boolean(tagFilter)}
+                      onChange={(v) => {
+                        setTagFilter(v);
+                        setSubTagFilter("");
+                      }}
+                      options={[
+                        { value: "", label: t.genreAll },
+                        ...searchableGenreOptions.map((g) => ({
+                          value: g.tag,
+                          label: formatTagLabel(g.tag),
+                          meta: g.count > 0 ? String(g.count) : undefined,
+                          keywords: getSearchKeywordsForTag(g.tag),
+                        })),
+                      ]}
+                    />
+
+                    {tagFilter && activeSubGenres.length > 0 && (
+                      <UiSelect
+                        searchable
+                        ariaLabel={t.subGenreAll}
+                        searchPlaceholder={t.subGenreSearchPlaceholder}
+                        emptyText={t.subGenreEmpty}
+                        value={normalizeTagKey(subTagFilter)}
+                        active={Boolean(subTagFilter)}
+                        onChange={(v) => setSubTagFilter(v)}
+                        options={[
+                          {
+                            value: "",
+                            label: t.subGenreAll,
+                          },
+                          ...activeSubGenres.map((sg) => ({
+                            value: sg.tag,
+                            label: formatTagLabel(sg.tag),
+                            meta: sg.count > 0 ? String(sg.count) : undefined,
+                            keywords: getSearchKeywordsForTag(sg.tag),
+                          })),
+                        ]}
+                      />
+                    )}
+
+                    <UiSelect
+                      ariaLabel={t.formatAll}
+                      value={formatFilter}
+                      active={Boolean(formatFilter)}
+                      onChange={(v) => setFormatFilter(v as "" | "manga" | "manhwa" | "manhua")}
+                      options={[
+                        { value: "", label: t.formatAll },
+                        { value: "manga", label: t.formatManga },
+                        { value: "manhwa", label: t.formatManhwa },
+                        { value: "manhua", label: t.formatManhua },
+                      ]}
+                    />
+
+                    <UiSelect
+                      ariaLabel={t.yearAll}
+                      value={yearEra}
+                      active={Boolean(yearEra)}
+                      onChange={(v) => setYearEra(v as "" | "2020s" | "2010s" | "classic")}
+                      options={[
+                        { value: "", label: t.yearAll },
+                        { value: "2020s", label: t.year2020s },
+                        { value: "2010s", label: t.year2010s },
+                        { value: "classic", label: t.yearClassic },
+                      ]}
+                    />
+                  </div>
+                </div>
+
+                <div className="filter-rail" role="group" aria-label="Filter status and genre">
+                  {[
+                    { id: "", label: t.filterAll },
+                    { id: "ongoing", label: "Ongoing" },
+                    { id: "completed", label: "Completed" },
+                    { id: "hiatus", label: "Hiatus" },
+                  ].map((st) => (
+                    <button
+                      key={`st-${st.id || "all"}`}
+                      type="button"
+                      className={statusFilter === st.id ? "chip active" : "chip"}
+                      onClick={() => setStatusFilter(st.id)}
+                    >
+                      {st.label}
+                    </button>
                   ))}
+                  <span className="filter-rail-divider" aria-hidden="true" />
+                  {(effectiveGenres.length > 0
+                    ? effectiveGenres.slice(0, 8).map((g) => g.tag)
+                    : [
+                        "action",
+                        "fantasy",
+                        "adventure",
+                        "romance",
+                        "comedy",
+                        "drama",
+                        "murim",
+                        "sci fi",
+                      ]
+                  ).map((tg) => (
+                    <button
+                      key={`tg-${tg}`}
+                      type="button"
+                      className={
+                        normalizeTagKey(tagFilter) === normalizeTagKey(tg) ? "chip active" : "chip"
+                      }
+                      onClick={() => {
+                        const next = normalizeTagKey(tagFilter) === normalizeTagKey(tg) ? "" : tg;
+                        setTagFilter(next);
+                        setSubTagFilter("");
+                      }}
+                    >
+                      {formatTagLabel(tg)}
+                    </button>
+                  ))}
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      className="filter-reset-btn"
+                      onClick={() => {
+                        setQuery("");
+                        setStatusFilter("");
+                        setFormatFilter("");
+                        setYearEra("");
+                        setTagFilter("");
+                        setSubTagFilter("");
+                      }}
+                      aria-label="Reset filters"
+                      title="Reset filters"
+                    >
+                      ✕
+                    </button>
+                  )}
                 </div>
-              ) : sortedWorks.length === 0 ? (
-                <div className="empty-catalog-state">
-                  <p className="muted">{t.emptyWorks}</p>
-                </div>
-              ) : (
-                <>
-                  <div className={worksRefetching ? "catalog-grid is-refetching" : "catalog-grid"}>
-                    {sortedWorks.map((w, idx) => {
-                      const cardKey = `grid-${w.workId}`;
-                      const chLabel =
-                        w.latestChapter != null
-                          ? `Ch. ${w.latestChapter}`
-                          : w.chapterCount
-                            ? `${w.chapterCount} ch`
-                            : null;
-                      const hoverSide = hoveredCard?.key === cardKey ? hoveredCard.side : null;
-                      return (
-                        <div
-                          key={cardKey}
-                          className="catalog-card-shell"
-                          onMouseEnter={(e) => {
-                            const rect = e.currentTarget.getBoundingClientRect();
-                            setHoveredCard({
-                              key: cardKey,
-                              side: rect.right + 286 > window.innerWidth ? "left" : "right",
-                            });
-                          }}
-                          onMouseLeave={() =>
-                            setHoveredCard((prev) => (prev?.key === cardKey ? null : prev))
-                          }
-                        >
+              </div>
+
+              {!hasActiveFilters &&
+                !showingShowcase &&
+                (trendingShelf.length > 0 || updatedShelf.length > 0) && (
+                  <div className="discovery-shelves">
+                    {trendingShelf.length > 0 && (
+                      <section className="discovery-shelf">
+                        <div className="shelf-head">
+                          <h2 className="shelf-title">{t.shelfTrending}</h2>
                           <button
                             type="button"
-                            className={
-                              selected?.workId === w.workId ? "catalog-card active" : "catalog-card"
-                            }
+                            className="shelf-more-btn"
                             onClick={() => {
-                              setSelected(w);
-                              setChapterFilter("");
-                              navigate("community", w.workId);
+                              setSortBy("trending");
+                              document
+                                .getElementById("catalog-all-grid")
+                                ?.scrollIntoView({ behavior: "smooth" });
                             }}
                           >
-                            <div className="catalog-cover-wrap">
-                              <WorkCover
-                                className="catalog-cover"
-                                title={w.canonicalTitle}
-                                coverUrl={w.coverUrl}
-                                apiBase={API_BASE}
-                                eager={idx < 12}
-                              />
-                              <div className="catalog-cover-scrim" aria-hidden="true" />
-                              {chLabel && <span className="cover-badge-ch">{chLabel}</span>}
-                              {w.ratingCount > 0 && (
-                                <span className="cover-badge-rating">
-                                  ★ {w.averageRating.toFixed(1)}
-                                </span>
-                              )}
-                            </div>
-                            <div className="catalog-card-meta">
-                              <strong className="catalog-card-title">
-                                {renderCardStatusDot(w.workId)}
-                                {w.canonicalTitle}
-                              </strong>
-                              <div className="catalog-card-sub">
-                                <span className="catalog-card-author">
-                                  {w.author || (w.status ? w.status : "—")}
-                                </span>
-                                {w.commentCount > 0 && (
-                                  <span
-                                    className="catalog-card-comments"
-                                    aria-label={`${w.commentCount} ${t.statComments}`}
+                            {t.shelfSeeAll}
+                          </button>
+                        </div>
+                        <div className="shelf-row">
+                          {trendingShelf.slice(0, 6).map((w) => {
+                            const cardKey = `tr-${w.workId}`;
+                            const chLabel =
+                              w.latestChapter != null
+                                ? `Ch. ${w.latestChapter}`
+                                : w.chapterCount
+                                  ? `${w.chapterCount} ch`
+                                  : null;
+                            const hoverSide =
+                              hoveredCard?.key === cardKey ? hoveredCard.side : null;
+                            return (
+                              <div
+                                key={cardKey}
+                                className="catalog-card-shell"
+                                onMouseEnter={(e) => {
+                                  const rect = e.currentTarget.getBoundingClientRect();
+                                  setHoveredCard({
+                                    key: cardKey,
+                                    side: rect.right + 286 > window.innerWidth ? "left" : "right",
+                                  });
+                                }}
+                                onMouseLeave={() =>
+                                  setHoveredCard((prev) => (prev?.key === cardKey ? null : prev))
+                                }
+                              >
+                                <button
+                                  type="button"
+                                  className={
+                                    selected?.workId === w.workId
+                                      ? "catalog-card active"
+                                      : "catalog-card"
+                                  }
+                                  onClick={() => {
+                                    setSelected(w);
+                                    setChapterFilter("");
+                                    navigate("community", w.workId);
+                                  }}
+                                >
+                                  <div className="catalog-cover-wrap">
+                                    <WorkCover
+                                      className="catalog-cover"
+                                      title={w.canonicalTitle}
+                                      coverUrl={w.coverUrl}
+                                      apiBase={API_BASE}
+                                      eager
+                                    />
+                                    <div className="catalog-cover-scrim" aria-hidden="true" />
+                                    {chLabel && <span className="cover-badge-ch">{chLabel}</span>}
+                                    {w.ratingCount > 0 && (
+                                      <span className="cover-badge-rating">
+                                        ★ {w.averageRating.toFixed(1)}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="catalog-card-meta">
+                                    <strong className="catalog-card-title">
+                                      {renderCardStatusDot(w.workId)}
+                                      {w.canonicalTitle}
+                                    </strong>
+                                    <div className="catalog-card-sub">
+                                      <span className="catalog-card-author">
+                                        {w.author || (w.status ? w.status : "—")}
+                                      </span>
+                                      {w.commentCount > 0 && (
+                                        <span className="catalog-card-comments">
+                                          <svg
+                                            width="11"
+                                            height="11"
+                                            viewBox="0 0 24 24"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            strokeWidth="2.1"
+                                            strokeLinecap="round"
+                                            strokeLinejoin="round"
+                                            aria-hidden="true"
+                                          >
+                                            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                                          </svg>
+                                          {w.commentCount}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                </button>
+                                {hoverSide && (
+                                  <div
+                                    className={`card-hover-popover side-${hoverSide}`}
+                                    role="tooltip"
                                   >
-                                    <svg
-                                      width="11"
-                                      height="11"
-                                      viewBox="0 0 24 24"
-                                      fill="none"
-                                      stroke="currentColor"
-                                      strokeWidth="2.1"
-                                      strokeLinecap="round"
-                                      strokeLinejoin="round"
-                                      aria-hidden="true"
-                                    >
-                                      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                                    </svg>
-                                    {w.commentCount}
-                                  </span>
+                                    <div className="hover-pop-top">
+                                      <span className="hover-pop-meta">
+                                        {[w.status, w.releaseYear].filter(Boolean).join(" · ") ||
+                                          "Catalog"}
+                                      </span>
+                                      {w.ratingCount > 0 && (
+                                        <span className="hover-pop-rating">
+                                          ★ {w.averageRating.toFixed(1)}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <strong className="hover-pop-title">{w.canonicalTitle}</strong>
+                                    {w.author && (
+                                      <span className="hover-pop-author">{w.author}</span>
+                                    )}
+                                    {w.synopsis && (
+                                      <p className="hover-pop-synopsis">
+                                        {cleanSynopsisPreview(w.synopsis)}
+                                      </p>
+                                    )}
+                                    {w.tags && w.tags.length > 0 && (
+                                      <div className="hover-pop-tags">
+                                        {w.tags.slice(0, 3).map((tg) => (
+                                          <span key={tg} className="hover-pop-tag">
+                                            {formatTagLabel(tg)}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
                                 )}
                               </div>
-                            </div>
-                          </button>
+                            );
+                          })}
+                        </div>
+                      </section>
+                    )}
 
-                          {hoverSide && (
-                            <div className={`card-hover-popover side-${hoverSide}`} role="tooltip">
-                              <div className="hover-pop-top">
-                                <span className="hover-pop-meta">
-                                  {[w.status, w.releaseYear].filter(Boolean).join(" · ") ||
-                                    "Catalog"}
-                                </span>
+                    <TopRankingsSection
+                      lang={lang}
+                      apiBase={API_BASE}
+                      authHeaders={authHeaders}
+                      apiOffline={apiOffline}
+                      genres={effectiveGenres}
+                      fallbackWorks={visibleWorks}
+                      selectedWorkId={selected?.workId ?? null}
+                      renderStatusDot={renderCardStatusDot}
+                      onSelectWork={(w) => {
+                        setSelected(w);
+                        setChapterFilter("");
+                        navigate("community", w.workId);
+                      }}
+                      onBrowseGenre={(tag, subTag, fmt) => {
+                        if (tag) setTagFilter(tag);
+                        setSubTagFilter(subTag || "");
+                        if (fmt) setFormatFilter(fmt);
+                        document
+                          .getElementById("catalog-all-grid")
+                          ?.scrollIntoView({ behavior: "smooth" });
+                      }}
+                      labels={t}
+                    />
+
+                    {distinctUpdatedShelf.length > 0 && (
+                      <section className="discovery-shelf">
+                        <div className="shelf-head">
+                          <h2 className="shelf-title">{t.shelfUpdated}</h2>
+                          <button
+                            type="button"
+                            className="shelf-more-btn"
+                            onClick={() => {
+                              setSortBy("updated");
+                              document
+                                .getElementById("catalog-all-grid")
+                                ?.scrollIntoView({ behavior: "smooth" });
+                            }}
+                          >
+                            {t.shelfSeeAll}
+                          </button>
+                        </div>
+                        <div className="shelf-row">
+                          {distinctUpdatedShelf.map((w) => {
+                            const cardKey = `up-${w.workId}`;
+                            const chLabel =
+                              w.latestChapter != null
+                                ? `Ch. ${w.latestChapter}`
+                                : w.chapterCount
+                                  ? `${w.chapterCount} ch`
+                                  : null;
+                            const hoverSide =
+                              hoveredCard?.key === cardKey ? hoveredCard.side : null;
+                            return (
+                              <div
+                                key={cardKey}
+                                className="catalog-card-shell"
+                                onMouseEnter={(e) => {
+                                  const rect = e.currentTarget.getBoundingClientRect();
+                                  setHoveredCard({
+                                    key: cardKey,
+                                    side: rect.right + 286 > window.innerWidth ? "left" : "right",
+                                  });
+                                }}
+                                onMouseLeave={() =>
+                                  setHoveredCard((prev) => (prev?.key === cardKey ? null : prev))
+                                }
+                              >
+                                <button
+                                  type="button"
+                                  className={
+                                    selected?.workId === w.workId
+                                      ? "catalog-card active"
+                                      : "catalog-card"
+                                  }
+                                  onClick={() => {
+                                    setSelected(w);
+                                    setChapterFilter("");
+                                    navigate("community", w.workId);
+                                  }}
+                                >
+                                  <div className="catalog-cover-wrap">
+                                    <WorkCover
+                                      className="catalog-cover"
+                                      title={w.canonicalTitle}
+                                      coverUrl={w.coverUrl}
+                                      apiBase={API_BASE}
+                                      eager
+                                    />
+                                    <div className="catalog-cover-scrim" aria-hidden="true" />
+                                    {chLabel && <span className="cover-badge-ch">{chLabel}</span>}
+                                    {w.ratingCount > 0 && (
+                                      <span className="cover-badge-rating">
+                                        ★ {w.averageRating.toFixed(1)}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="catalog-card-meta">
+                                    <strong className="catalog-card-title">
+                                      {renderCardStatusDot(w.workId)}
+                                      {w.canonicalTitle}
+                                    </strong>
+                                    <div className="catalog-card-sub">
+                                      <span className="catalog-card-author">
+                                        {w.author || (w.status ? w.status : "—")}
+                                      </span>
+                                      {w.commentCount > 0 && (
+                                        <span className="catalog-card-comments">
+                                          <svg
+                                            width="11"
+                                            height="11"
+                                            viewBox="0 0 24 24"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            strokeWidth="2.1"
+                                            strokeLinecap="round"
+                                            strokeLinejoin="round"
+                                            aria-hidden="true"
+                                          >
+                                            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                                          </svg>
+                                          {w.commentCount}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                </button>
+                                {hoverSide && (
+                                  <div
+                                    className={`card-hover-popover side-${hoverSide}`}
+                                    role="tooltip"
+                                  >
+                                    <div className="hover-pop-top">
+                                      <span className="hover-pop-meta">
+                                        {[w.status, w.releaseYear].filter(Boolean).join(" · ") ||
+                                          "Catalog"}
+                                      </span>
+                                      {w.ratingCount > 0 && (
+                                        <span className="hover-pop-rating">
+                                          ★ {w.averageRating.toFixed(1)}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <strong className="hover-pop-title">{w.canonicalTitle}</strong>
+                                    {w.author && (
+                                      <span className="hover-pop-author">{w.author}</span>
+                                    )}
+                                    {w.synopsis && (
+                                      <p className="hover-pop-synopsis">
+                                        {cleanSynopsisPreview(w.synopsis)}
+                                      </p>
+                                    )}
+                                    {w.tags && w.tags.length > 0 && (
+                                      <div className="hover-pop-tags">
+                                        {w.tags.slice(0, 3).map((tg) => (
+                                          <span key={tg} className="hover-pop-tag">
+                                            {formatTagLabel(tg)}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </section>
+                    )}
+                  </div>
+                )}
+
+              <main id="catalog-all-grid" className="catalog-stage">
+                {!worksInitialized && !apiOffline ? (
+                  <div className="catalog-grid" aria-busy="true" aria-label={t.loadingCatalog}>
+                    {Array.from({ length: 12 }).map((_, idx) => (
+                      <div key={`csk-${idx}`} className="catalog-card-shell" aria-hidden="true">
+                        <div className="catalog-card catalog-skeleton-card">
+                          <div className="catalog-cover-wrap skeleton-block" />
+                          <div className="catalog-card-meta">
+                            <div className="skeleton-line skeleton-line-title" />
+                            <div className="skeleton-line skeleton-line-sub" />
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : sortedWorks.length === 0 ? (
+                  <div className="empty-catalog-state">
+                    <p className="muted">{t.emptyWorks}</p>
+                  </div>
+                ) : (
+                  <>
+                    <div
+                      className={worksRefetching ? "catalog-grid is-refetching" : "catalog-grid"}
+                    >
+                      {sortedWorks.map((w, idx) => {
+                        const cardKey = `grid-${w.workId}`;
+                        const chLabel =
+                          w.latestChapter != null
+                            ? `Ch. ${w.latestChapter}`
+                            : w.chapterCount
+                              ? `${w.chapterCount} ch`
+                              : null;
+                        const hoverSide = hoveredCard?.key === cardKey ? hoveredCard.side : null;
+                        return (
+                          <div
+                            key={cardKey}
+                            className="catalog-card-shell"
+                            onMouseEnter={(e) => {
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              setHoveredCard({
+                                key: cardKey,
+                                side: rect.right + 286 > window.innerWidth ? "left" : "right",
+                              });
+                            }}
+                            onMouseLeave={() =>
+                              setHoveredCard((prev) => (prev?.key === cardKey ? null : prev))
+                            }
+                          >
+                            <button
+                              type="button"
+                              className={
+                                selected?.workId === w.workId
+                                  ? "catalog-card active"
+                                  : "catalog-card"
+                              }
+                              onClick={() => {
+                                setSelected(w);
+                                setChapterFilter("");
+                                navigate("community", w.workId);
+                              }}
+                            >
+                              <div className="catalog-cover-wrap">
+                                <WorkCover
+                                  className="catalog-cover"
+                                  title={w.canonicalTitle}
+                                  coverUrl={w.coverUrl}
+                                  apiBase={API_BASE}
+                                  eager={idx < 12}
+                                />
+                                <div className="catalog-cover-scrim" aria-hidden="true" />
+                                {chLabel && <span className="cover-badge-ch">{chLabel}</span>}
                                 {w.ratingCount > 0 && (
-                                  <span className="hover-pop-rating">
+                                  <span className="cover-badge-rating">
                                     ★ {w.averageRating.toFixed(1)}
                                   </span>
                                 )}
                               </div>
-                              <strong className="hover-pop-title">{w.canonicalTitle}</strong>
-                              {w.author && <span className="hover-pop-author">{w.author}</span>}
-                              {w.synopsis && (
-                                <p className="hover-pop-synopsis">
-                                  {cleanSynopsisPreview(w.synopsis)}
-                                </p>
-                              )}
-                              {w.tags && w.tags.length > 0 && (
-                                <div className="hover-pop-tags">
-                                  {w.tags.slice(0, 3).map((tg) => (
-                                    <span key={tg} className="hover-pop-tag">
-                                      {formatTagLabel(tg)}
+                              <div className="catalog-card-meta">
+                                <strong className="catalog-card-title">
+                                  {renderCardStatusDot(w.workId)}
+                                  {w.canonicalTitle}
+                                </strong>
+                                <div className="catalog-card-sub">
+                                  <span className="catalog-card-author">
+                                    {w.author || (w.status ? w.status : "—")}
+                                  </span>
+                                  {w.commentCount > 0 && (
+                                    <span
+                                      className="catalog-card-comments"
+                                      aria-label={`${w.commentCount} ${t.statComments}`}
+                                    >
+                                      <svg
+                                        width="11"
+                                        height="11"
+                                        viewBox="0 0 24 24"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        strokeWidth="2.1"
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        aria-hidden="true"
+                                      >
+                                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                                      </svg>
+                                      {w.commentCount}
                                     </span>
-                                  ))}
+                                  )}
                                 </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
+                              </div>
+                            </button>
 
-                  {!showingShowcase && hasMoreWorks && (
-                    <div className="catalog-load-more">
-                      {!hasActiveFilters && stats && stats.workCount > sortedWorks.length && (
-                        <span className="meta">
-                          {`${t.showingPrefix} ${sortedWorks.length} ${t.ofSeparator} ${stats.workCount} ${t.statWorks}`}
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        className="btn-secondary"
-                        disabled={loadingMoreWorks}
-                        onClick={() => void loadMoreWorks()}
-                      >
-                        {loadingMoreWorks ? t.loadingShort : t.loadMoreTitles}
-                      </button>
+                            {hoverSide && (
+                              <div
+                                className={`card-hover-popover side-${hoverSide}`}
+                                role="tooltip"
+                              >
+                                <div className="hover-pop-top">
+                                  <span className="hover-pop-meta">
+                                    {[w.status, w.releaseYear].filter(Boolean).join(" · ") ||
+                                      "Catalog"}
+                                  </span>
+                                  {w.ratingCount > 0 && (
+                                    <span className="hover-pop-rating">
+                                      ★ {w.averageRating.toFixed(1)}
+                                    </span>
+                                  )}
+                                </div>
+                                <strong className="hover-pop-title">{w.canonicalTitle}</strong>
+                                {w.author && <span className="hover-pop-author">{w.author}</span>}
+                                {w.synopsis && (
+                                  <p className="hover-pop-synopsis">
+                                    {cleanSynopsisPreview(w.synopsis)}
+                                  </p>
+                                )}
+                                {w.tags && w.tags.length > 0 && (
+                                  <div className="hover-pop-tags">
+                                    {w.tags.slice(0, 3).map((tg) => (
+                                      <span key={tg} className="hover-pop-tag">
+                                        {formatTagLabel(tg)}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
-                  )}
-                </>
-              )}
-            </main>
-          </>
-        )}
 
-        <Suspense
-          fallback={
-            <div className="container loading-state" role="status">
-              {t.loadingShort}
-            </div>
-          }
-        >
-          {page === "lists" && (
-            <ListsPage
-              lang={lang}
-              apiBase={API_BASE}
-              webReaderUrl={WEB_READER_URL}
-              token={token}
-              canSignIn={isOidcConfigured()}
-              listSlug={listSlug}
-              onSelectListSlug={(slug) => navigate("lists", null, null, slug)}
-              onSelectWork={(w) => {
-                setSelected(w);
-                setChapterFilter("");
-              }}
-              onSignIn={() => void startOidcLogin()}
-              onLoadedList={setActiveList}
-              onClonedToLibrary={() => setLibraryRefreshTick((v) => v + 1)}
-            />
+                    {!showingShowcase && hasMoreWorks && (
+                      <div className="catalog-load-more">
+                        {!hasActiveFilters && stats && stats.workCount > sortedWorks.length && (
+                          <span className="meta">
+                            {`${t.showingPrefix} ${sortedWorks.length} ${t.ofSeparator} ${stats.workCount} ${t.statWorks}`}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          disabled={loadingMoreWorks}
+                          onClick={() => void loadMoreWorks()}
+                        >
+                          {loadingMoreWorks ? t.loadingShort : t.loadMoreTitles}
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </main>
+            </>
           )}
 
-          {page === "library" && (
-            <LibraryPage
-              lang={lang}
-              token={token}
-              canSignIn={isOidcConfigured()}
-              apiBase={API_BASE}
-              webReaderUrl={WEB_READER_URL}
-              entries={libraryEntries}
-              loading={libraryLoading}
-              savingWorkId={librarySavingWorkId}
-              selectedWorkId={selected?.workId ?? null}
-              myLists={myLists}
-              onSelectWork={(w) => {
-                setSelected(w);
-                setChapterFilter("");
-              }}
-              onQuickIncrement={(entry) => {
-                const cur = entry.progressChapter ?? 0;
-                void handleSaveLibrary(entry.work.workId, {
-                  progressChapter: Math.floor(cur) + 1,
-                  status: entry.status === "plan_to_read" ? "reading" : entry.status,
-                });
-              }}
-              onSignIn={() => void startOidcLogin()}
-              onBrowseCatalog={() => navigate("community", null)}
-              onOpenList={(slug) => navigate("lists", null, null, slug)}
-              onBrowseLists={() => navigate("lists", null, null, null)}
-              onUpdateList={handleUpdateMyList}
-              labels={t}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div className="container loading-state" role="status">
+                {t.loadingShort}
+              </div>
+            }
+          >
+            {page === "lists" && (
+              <ListsPage
+                lang={lang}
+                apiBase={API_BASE}
+                webReaderUrl={WEB_READER_URL}
+                token={token}
+                canSignIn={isOidcConfigured()}
+                listSlug={listSlug}
+                onSelectListSlug={(slug) => navigate("lists", null, null, slug)}
+                onSelectWork={(w) => {
+                  setSelected(w);
+                  setChapterFilter("");
+                }}
+                onSignIn={() => void startOidcLogin()}
+                onLoadedList={setActiveList}
+                onClonedToLibrary={() => setLibraryRefreshTick((v) => v + 1)}
+              />
+            )}
 
-          {page === "admin" && (
-            <AdminPage
-              key={token}
-              lang={lang}
-              apiBase={API_BASE}
-              token={token}
-              canSignIn={isOidcConfigured()}
-              onSignIn={() => void startOidcLogin()}
-              onOpenWork={(workId) => navigate("community", workId)}
-            />
-          )}
+            {page === "library" && (
+              <LibraryPage
+                lang={lang}
+                token={token}
+                canSignIn={isOidcConfigured()}
+                apiBase={API_BASE}
+                webReaderUrl={WEB_READER_URL}
+                entries={libraryEntries}
+                loading={libraryLoading}
+                savingWorkId={librarySavingWorkId}
+                selectedWorkId={selected?.workId ?? null}
+                myLists={myLists}
+                onSelectWork={(w) => {
+                  setSelected(w);
+                  setChapterFilter("");
+                }}
+                onQuickIncrement={(entry) => {
+                  const cur = entry.progressChapter ?? 0;
+                  void handleSaveLibrary(entry.work.workId, {
+                    progressChapter: Math.floor(cur) + 1,
+                    status: entry.status === "plan_to_read" ? "reading" : entry.status,
+                  });
+                }}
+                onSignIn={() => void startOidcLogin()}
+                onBrowseCatalog={() => navigate("community", null)}
+                onOpenList={(slug) => navigate("lists", null, null, slug)}
+                onBrowseLists={() => navigate("lists", null, null, null)}
+                onUpdateList={handleUpdateMyList}
+                labels={t}
+              />
+            )}
 
-          {page === "download" && (
-            <DownloadPage
-              lang={lang}
-              channel={releaseChannel}
-              onChannelChange={setReleaseChannel}
-              feed={releaseFeed}
-              stableFeed={stableFeed}
-              msyncReleases={msyncReleases}
-              onNavigateDocs={() => navigate("docs")}
-              onNavigateChangelogs={() => navigate("changelogs")}
-            />
-          )}
+            {page === "admin" && (
+              <AdminPage
+                key={token}
+                lang={lang}
+                apiBase={API_BASE}
+                token={token}
+                canSignIn={isOidcConfigured()}
+                onSignIn={() => void startOidcLogin()}
+                onOpenWork={(workId) => navigate("community", workId)}
+              />
+            )}
 
-          {page === "creators" && (
-            <CreatorsPage
-              lang={lang}
-              apiBase={API_BASE}
-              token={token}
-              creatorSlug={creatorSlug}
-              onSelectSlug={(slug) => navigate("creators", null, slug)}
-              onSignIn={() => void startOidcLogin()}
-            />
-          )}
+            {page === "download" && (
+              <DownloadPage
+                lang={lang}
+                channel={releaseChannel}
+                onChannelChange={setReleaseChannel}
+                feed={releaseFeed}
+                stableFeed={stableFeed}
+                msyncReleases={msyncReleases}
+                onNavigateDocs={() => navigate("docs")}
+                onNavigateChangelogs={() => navigate("changelogs")}
+              />
+            )}
 
-          {page === "plugin-builder" && <PluginBuilderPage lang={lang} apiBase={API_BASE} />}
+            {page === "creators" && (
+              <CreatorsPage
+                lang={lang}
+                apiBase={API_BASE}
+                token={token}
+                creatorSlug={creatorSlug}
+                onSelectSlug={(slug) => navigate("creators", null, slug)}
+                onSignIn={() => void startOidcLogin()}
+              />
+            )}
 
-          {page === "docs" && (
-            <DocsPage
-              lang={lang}
-              initialTopic={docTopic}
-              onNavigateDownload={() => navigate("download")}
-              onNavigateFaq={() => navigate("faq")}
-            />
-          )}
+            {page === "plugin-builder" && <PluginBuilderPage lang={lang} apiBase={API_BASE} />}
 
-          {page === "faq" && <FaqPage lang={lang} />}
+            {page === "docs" && (
+              <DocsPage
+                lang={lang}
+                initialTopic={docTopic}
+                onNavigateDownload={() => navigate("download")}
+                onNavigateFaq={() => navigate("faq")}
+              />
+            )}
 
-          {page === "changelogs" && <ChangelogsPage lang={lang} feed={releaseFeed} />}
+            {page === "faq" && <FaqPage lang={lang} />}
 
-          {page === "support" && (
-            <SupportPage lang={lang} onNavigateCreators={() => navigate("creators")} />
-          )}
+            {page === "changelogs" && <ChangelogsPage lang={lang} feed={releaseFeed} />}
 
-          {page === "privacy" && <PrivacyPage lang={lang} />}
-        </Suspense>
+            {page === "support" && (
+              <SupportPage lang={lang} onNavigateCreators={() => navigate("creators")} />
+            )}
 
-        {selected && (
-          <Suspense fallback={null}>
-            <CommunityDetail
-              selected={selected}
-              onClose={() => {
-                setSelected(null);
-                if (page === "community" && routeWorkId) {
-                  navigate("community", null);
-                }
-              }}
-              onSelectWork={(nextWork) => {
-                setSelected(nextWork);
-                setChapterFilter("");
-                if (page === "community") {
-                  navigate("community", nextWork.workId);
-                }
-              }}
-              fallbackSimilarWorks={fallbackSimilarWorks}
-              details={workDetails}
-              token={token}
-              canSignIn={isOidcConfigured()}
-              onSignIn={() => void startOidcLogin()}
-              libraryEntry={libraryMap.get(selected.workId) ?? null}
-              librarySaving={librarySavingWorkId === selected.workId}
-              onSaveLibrary={(payload) => {
-                void handleSaveLibrary(selected.workId, payload);
-              }}
-              onRemoveLibrary={() => {
-                void handleRemoveLibrary(selected.workId);
-              }}
-              isPreviewMode={apiOffline}
-              webReaderUrl={WEB_READER_URL}
-              apiBase={API_BASE}
-              chapters={chapters}
-              stars={stars}
-              setStars={setStars}
-              reviewText={reviewText}
-              setReviewText={setReviewText}
-              reviews={reviews}
-              comments={comments}
-              commentSort={commentSort}
-              setCommentSort={setCommentSort}
-              onVoteComment={(cid) => void handleVoteComment(cid)}
-              chapterFilter={chapterFilter}
-              setChapterFilter={setChapterFilter}
-              commentBody={commentBody}
-              setCommentBody={setCommentBody}
-              commentChapter={commentChapter}
-              setCommentChapter={setCommentChapter}
-              commentSpoiler={commentSpoiler}
-              setCommentSpoiler={setCommentSpoiler}
-              revealed={revealed}
-              onReveal={(id) => setRevealed((prev) => ({ ...prev, [id]: true }))}
-              onRateSubmit={(e) => void handleRateSubmit(e)}
-              onCommentSubmit={(e) => void handleCommentSubmit(e)}
-              labels={t}
-            />
+            {page === "privacy" && <PrivacyPage lang={lang} />}
           </Suspense>
-        )}
-      </div>
 
-      <footer className="site-footer">
-        <div className="footer-inner">
-          <p className="muted">{t.footerFork}</p>
-          <div className="footer-links">
-            <a
-              href="/support"
-              onClick={(e) => {
-                e.preventDefault();
-                navigate("support");
-              }}
-            >
-              {t.footerSupport}
-            </a>
-            <a
-              href="/privacy"
-              onClick={(e) => {
-                e.preventDefault();
-                navigate("privacy");
-              }}
-            >
-              {t.footerPrivacy}
-            </a>
-            <a href={WEB_READER_URL} target="_blank" rel="noopener noreferrer">
-              {t.footerReader} ↗
-            </a>
-            <a
-              href={`https://github.com/${MIHON_SYNC_REPO}`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              GitHub ↗
-            </a>
-          </div>
+          {selected && (
+            <Suspense fallback={null}>
+              <CommunityDetail
+                selected={selected}
+                onClose={() => {
+                  setSelected(null);
+                  if (page === "community" && routeWorkId) {
+                    navigate("community", null);
+                  }
+                }}
+                onSelectWork={(nextWork) => {
+                  setSelected(nextWork);
+                  setChapterFilter("");
+                  if (page === "community") {
+                    navigate("community", nextWork.workId);
+                  }
+                }}
+                fallbackSimilarWorks={fallbackSimilarWorks}
+                details={workDetails}
+                token={token}
+                canSignIn={isOidcConfigured()}
+                onSignIn={() => void startOidcLogin()}
+                libraryEntry={libraryMap.get(selected.workId) ?? null}
+                librarySaving={librarySavingWorkId === selected.workId}
+                onSaveLibrary={(payload) => {
+                  void handleSaveLibrary(selected.workId, payload);
+                }}
+                onRemoveLibrary={() => {
+                  void handleRemoveLibrary(selected.workId);
+                }}
+                isPreviewMode={apiOffline}
+                webReaderUrl={WEB_READER_URL}
+                apiBase={API_BASE}
+                chapters={chapters}
+                stars={stars}
+                setStars={setStars}
+                reviewText={reviewText}
+                setReviewText={setReviewText}
+                reviews={reviews}
+                comments={comments}
+                commentSort={commentSort}
+                setCommentSort={setCommentSort}
+                onVoteComment={(cid) => void handleVoteComment(cid)}
+                chapterFilter={chapterFilter}
+                setChapterFilter={setChapterFilter}
+                commentBody={commentBody}
+                setCommentBody={setCommentBody}
+                commentChapter={commentChapter}
+                setCommentChapter={setCommentChapter}
+                commentSpoiler={commentSpoiler}
+                setCommentSpoiler={setCommentSpoiler}
+                revealed={revealed}
+                onReveal={(id) => setRevealed((prev) => ({ ...prev, [id]: true }))}
+                onRateSubmit={(e) => void handleRateSubmit(e)}
+                onCommentSubmit={(e) => void handleCommentSubmit(e)}
+                labels={t}
+              />
+            </Suspense>
+          )}
         </div>
-      </footer>
-    </div>
+
+        <footer className="site-footer">
+          <div className="footer-inner">
+            <p className="muted">{t.footerFork}</p>
+            <div className="footer-links">
+              <a
+                href="/support"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigate("support");
+                }}
+              >
+                {t.footerSupport}
+              </a>
+              <a
+                href="/privacy"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigate("privacy");
+                }}
+              >
+                {t.footerPrivacy}
+              </a>
+              <a href={WEB_READER_URL} target="_blank" rel="noopener noreferrer">
+                {t.footerReader} ↗
+              </a>
+              <a
+                href={`https://github.com/${MIHON_SYNC_REPO}`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                GitHub ↗
+              </a>
+              <GluiAttribution variant="minimal" />
+            </div>
+          </div>
+        </footer>
+      </div>
+    </GluiProvider>
   );
 }

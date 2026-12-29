@@ -19,7 +19,23 @@ pub struct OidcConfig {
     pub issuer: Option<String>,
     pub audience: Option<String>,
     pub userinfo_url: Option<String>,
+    /// Resource identifier of `/mcp` (RFC 8707), the audience its tokens must carry.
+    pub mcp_resource: String,
     pub allow_dev_bearer: bool,
+}
+
+const DEFAULT_PUBLIC_API_ORIGIN: &str = "https://api.komikumo.com";
+
+pub fn mcp_resource_for(public_api_origin: Option<&str>) -> String {
+    let origin = public_api_origin
+        .map(|raw| raw.trim().trim_end_matches('/'))
+        .filter(|origin| {
+            url::Url::parse(origin)
+                .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.path() == "/")
+                && !origin.contains(['"', '\\', '?', '#', '@'])
+        })
+        .unwrap_or(DEFAULT_PUBLIC_API_ORIGIN);
+    format!("{origin}/mcp")
 }
 
 impl OidcConfig {
@@ -54,6 +70,7 @@ impl OidcConfig {
             issuer,
             audience,
             userinfo_url,
+            mcp_resource: mcp_resource_for(std::env::var("PUBLIC_API_ORIGIN").ok().as_deref()),
             allow_dev_bearer,
         }
     }
@@ -65,6 +82,7 @@ impl OidcConfig {
             issuer: None,
             audience: None,
             userinfo_url: None,
+            mcp_resource: mcp_resource_for(None),
             allow_dev_bearer: true,
         }
     }
@@ -138,6 +156,12 @@ fn parse_audiences(raw: Option<&str>) -> Vec<&str> {
     .unwrap_or_default()
 }
 
+#[derive(Clone, Copy)]
+enum TokenUse {
+    Rest,
+    Mcp,
+}
+
 impl AuthVerifier {
     pub fn new(config: OidcConfig) -> Self {
         if config.jwks_url.is_some() && parse_audiences(config.audience.as_deref()).is_empty() {
@@ -161,12 +185,29 @@ impl AuthVerifier {
         self.config.issuer.as_deref()
     }
 
+    pub fn mcp_resource(&self) -> &str {
+        &self.config.mcp_resource
+    }
+
     #[cfg(test)]
     pub fn configured_audiences(&self) -> Vec<&str> {
         parse_audiences(self.config.audience.as_deref())
     }
 
     pub async fn authenticate(&self, headers: &HeaderMap) -> Option<ActorIdentity> {
+        self.authenticate_for(headers, TokenUse::Rest).await
+    }
+
+    /// Accepts only tokens issued for the MCP resource, as the MCP authorization spec requires.
+    pub async fn authenticate_mcp(&self, headers: &HeaderMap) -> Option<ActorIdentity> {
+        self.authenticate_for(headers, TokenUse::Mcp).await
+    }
+
+    async fn authenticate_for(
+        &self,
+        headers: &HeaderMap,
+        token_use: TokenUse,
+    ) -> Option<ActorIdentity> {
         let auth = headers.get("authorization")?.to_str().ok()?.trim();
         let (scheme, rest) = auth.split_once(' ')?;
         if !scheme.eq_ignore_ascii_case("bearer") {
@@ -178,7 +219,7 @@ impl AuthVerifier {
         }
 
         if let Some(jwks_url) = self.config.jwks_url.as_deref() {
-            return self.verify_oidc_jwt(token, jwks_url).await;
+            return self.verify_oidc_jwt(token, jwks_url, token_use).await;
         }
 
         if self.config.allow_dev_bearer {
@@ -188,7 +229,12 @@ impl AuthVerifier {
         None
     }
 
-    async fn verify_oidc_jwt(&self, token: &str, jwks_url: &str) -> Option<ActorIdentity> {
+    async fn verify_oidc_jwt(
+        &self,
+        token: &str,
+        jwks_url: &str,
+        token_use: TokenUse,
+    ) -> Option<ActorIdentity> {
         let header = match decode_header(token) {
             Ok(h) => h,
             Err(err) => {
@@ -223,11 +269,22 @@ impl AuthVerifier {
         if let Some(iss) = self.config.issuer.as_deref() {
             validation.set_issuer(&[iss]);
         }
-        let audiences = parse_audiences(self.config.audience.as_deref());
-        if !audiences.is_empty() {
-            validation.set_audience(&audiences);
-        } else {
-            validation.validate_aud = false;
+        match token_use {
+            TokenUse::Mcp => {
+                validation.set_audience(&[self.mcp_resource()]);
+                // Without this a token that has no `aud` at all would pass.
+                validation.set_required_spec_claims(&["exp", "aud"]);
+            }
+            TokenUse::Rest => {
+                let mut audiences = parse_audiences(self.config.audience.as_deref());
+                if audiences.is_empty() {
+                    validation.validate_aud = false;
+                } else {
+                    // Tokens a user grants to an MCP client must not open the rest of the API.
+                    audiences.retain(|aud| *aud != self.mcp_resource());
+                    validation.set_audience(&audiences);
+                }
+            }
         }
 
         let data = match decode::<OidcClaims>(token, &decoding_key, &validation) {
@@ -400,6 +457,7 @@ mod tests {
             issuer: None,
             audience: None,
             userinfo_url: None,
+            mcp_resource: mcp_resource_for(None),
             allow_dev_bearer: false,
         });
         let mut headers = HeaderMap::new();
@@ -469,6 +527,7 @@ mod tests {
                 "https://account.glcode.id/oauth/userinfo, https://api.komikumo.com/mcp , ".into(),
             ),
             userinfo_url: None,
+            mcp_resource: mcp_resource_for(None),
             allow_dev_bearer: false,
         });
         assert_eq!(verifier.oidc_issuer(), Some("https://account.glcode.id"));
@@ -481,5 +540,130 @@ mod tests {
         );
         assert!(parse_audiences(None).is_empty());
         assert!(parse_audiences(Some(" ,  ")).is_empty());
+    }
+
+    // PKCS#8 wrapping of the fixed Ed25519 seed [7; 32], and its public key.
+    const TEST_KEY_PREFIX: [u8; 16] = [
+        0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04,
+        0x20,
+    ];
+    const TEST_KEY_X: &str = "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw";
+    const USERINFO: &str = "https://account.glcode.id/oauth/userinfo";
+    const MCP: &str = "https://api.komikumo.com/mcp";
+
+    fn token(aud: Option<serde_json::Value>) -> HeaderMap {
+        let mut der = TEST_KEY_PREFIX.to_vec();
+        der.extend([7u8; 32]);
+        let mut claims = serde_json::json!({
+            "sub": "user-1",
+            "iss": "https://account.glcode.id",
+            "exp": 4_102_444_800u64,
+            "preferred_username": "alice",
+        });
+        if let Some(aud) = aud {
+            claims["aud"] = aud;
+        }
+        let jwt = jsonwebtoken::encode(
+            &jsonwebtoken::Header::new(Algorithm::EdDSA),
+            &claims,
+            &jsonwebtoken::EncodingKey::from_ed_der(&der),
+        )
+        .unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(AUTHORIZATION, format!("Bearer {jwt}").parse().unwrap());
+        headers
+    }
+
+    async fn verifier(audience: Option<&str>) -> AuthVerifier {
+        let verifier = AuthVerifier::new(OidcConfig {
+            jwks_url: Some("http://jwks.invalid".into()),
+            issuer: Some("https://account.glcode.id".into()),
+            audience: audience.map(str::to_string),
+            userinfo_url: None,
+            mcp_resource: mcp_resource_for(None),
+            allow_dev_bearer: false,
+        });
+        *verifier.cache.write().await = Some(CachedJwks {
+            jwks: serde_json::from_value(serde_json::json!({
+                "keys": [{ "kty": "OKP", "crv": "Ed25519", "alg": "EdDSA", "x": TEST_KEY_X }]
+            }))
+            .unwrap(),
+            fetched_at: Instant::now(),
+        });
+        verifier
+    }
+
+    #[tokio::test]
+    async fn mcp_and_rest_accept_only_tokens_issued_for_them() {
+        let both = format!("{USERINFO},{MCP}");
+        for (configured, aud, rest, mcp) in [
+            (
+                Some(both.as_str()),
+                Some(serde_json::json!(USERINFO)),
+                true,
+                false,
+            ),
+            (
+                Some(both.as_str()),
+                Some(serde_json::json!(MCP)),
+                false,
+                true,
+            ),
+            (
+                Some(both.as_str()),
+                Some(serde_json::json!([USERINFO, MCP])),
+                true,
+                true,
+            ),
+            (
+                Some(both.as_str()),
+                Some(serde_json::json!("https://other.example")),
+                false,
+                false,
+            ),
+            (Some(USERINFO), Some(serde_json::json!(MCP)), false, true),
+            (Some(MCP), Some(serde_json::json!(MCP)), false, true),
+            (None, Some(serde_json::json!(USERINFO)), true, false),
+            (None, None, true, false),
+        ] {
+            let verifier = verifier(configured).await;
+            let headers = token(aud.clone());
+            assert_eq!(
+                verifier.authenticate(&headers).await.is_some(),
+                rest,
+                "REST, configured {configured:?}, aud {aud:?}"
+            );
+            assert_eq!(
+                verifier.authenticate_mcp(&headers).await.is_some(),
+                mcp,
+                "MCP, configured {configured:?}, aud {aud:?}"
+            );
+        }
+        assert!(verifier(Some(&both))
+            .await
+            .authenticate_mcp(&token(None))
+            .await
+            .is_none());
+    }
+
+    #[test]
+    fn mcp_resource_comes_from_a_clean_public_origin() {
+        assert_eq!(
+            mcp_resource_for(Some(" https://custom.komikumo.com/ ")),
+            "https://custom.komikumo.com/mcp"
+        );
+        assert_eq!(
+            mcp_resource_for(Some("http://localhost:8080")),
+            "http://localhost:8080/mcp"
+        );
+        for bad in [
+            None,
+            Some(""),
+            Some("ftp://x"),
+            Some("https://x\"y"),
+            Some("https://x/api"),
+        ] {
+            assert_eq!(mcp_resource_for(bad), MCP, "{bad:?}");
+        }
     }
 }

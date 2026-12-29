@@ -334,6 +334,18 @@ pub enum CreatorBackend {
     Postgres(PgPool),
 }
 
+/// A cleaned `CreateSeriesRequest`.
+pub struct NewSeries {
+    title: String,
+    synopsis: String,
+    status: String,
+    visibility: String,
+    lang: String,
+    tags: Vec<String>,
+    support_url: Option<String>,
+    cover_asset_id: Option<String>,
+}
+
 impl CreatorBackend {
     pub fn memory() -> Self {
         Self::Memory(RwLock::new(MemCreatorState::default()))
@@ -407,14 +419,12 @@ impl CreatorBackend {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub async fn create_series(
+    /// Everything `create_series` can reject, without writing anything.
+    pub async fn check_new_series(
         &self,
-        work_id: String,
         owner_sub: &str,
-        author_handle: &str,
-        req: CreateSeriesRequest,
-    ) -> Result<CreatorSeriesSummary, CreatorError> {
+        req: &CreateSeriesRequest,
+    ) -> Result<NewSeries, CreatorError> {
         if !req.original_work_attested {
             return Err(CreatorError::BadRequest(
                 "originalWorkAttested must be true",
@@ -445,6 +455,37 @@ impl CreatorBackend {
                 return Err(CreatorError::BadRequest("invalid coverAssetId"));
             }
         }
+
+        Ok(NewSeries {
+            title,
+            synopsis,
+            status,
+            visibility,
+            lang,
+            tags,
+            support_url,
+            cover_asset_id,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_series(
+        &self,
+        work_id: String,
+        owner_sub: &str,
+        author_handle: &str,
+        req: CreateSeriesRequest,
+    ) -> Result<CreatorSeriesSummary, CreatorError> {
+        let NewSeries {
+            title,
+            synopsis,
+            status,
+            visibility,
+            lang,
+            tags,
+            support_url,
+            cover_asset_id,
+        } = self.check_new_series(owner_sub, &req).await?;
 
         let series_id = format!("crs_{}", Uuid::new_v4().simple());
         let slug = slugify_series_title(&title);
