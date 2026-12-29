@@ -1,10 +1,15 @@
 import { FAQ_ITEMS } from "./faqData.ts";
 import type { Lang } from "./i18n.ts";
 import { routeToPath, type PageRoute } from "./routing.ts";
+import {
+  INDEX_ROBOTS,
+  NOINDEX_ROBOTS,
+  OG_IMAGE_EN,
+  OG_IMAGE_ID,
+  SITE_ORIGIN,
+} from "../../worker/sitePolicy.mjs";
 
-export const SITE_ORIGIN = "https://komikumo.com";
-const OG_IMAGE_ID = `${SITE_ORIGIN}/assets/og-card.png`;
-const OG_IMAGE_EN = `${SITE_ORIGIN}/assets/og-card-en.png`;
+export { SITE_ORIGIN };
 
 export interface SeoWorkContext {
   workId: string;
@@ -112,7 +117,8 @@ export function buildRouteSeo({
   const defaultOgImage = isId ? OG_IMAGE_ID : OG_IMAGE_EN;
   const defaultOgAlt = "Komikumo — Manga, Manhwa, Manhua Community Catalog & Multi-Device Sync";
   const ogLocale = isId ? "id_ID" : "en_US";
-  const indexRobots = "index, follow, max-image-preview:large, max-snippet:-1";
+  const indexRobots = INDEX_ROBOTS;
+  const noindexRobots = NOINDEX_ROBOTS;
 
   if (page === "lists" && (activeList || listSlug)) {
     const slug = activeList?.slug || listSlug || "";
@@ -142,7 +148,7 @@ export function buildRouteSeo({
       title,
       description: truncateDescription(activeList?.description || fallbackDesc),
       canonicalUrl,
-      robots: isPrivateOrNsfw ? "noindex, nofollow" : indexRobots,
+      robots: isPrivateOrNsfw ? noindexRobots : indexRobots,
       ogType: "article",
       ogLocale,
       ogImage,
@@ -309,7 +315,7 @@ export function buildRouteSeo({
           ? "Lacak status baca dan progres chapter pribadi milikmu di Komikumo."
           : "Track your personal reading status and chapter progress in Komikumo.",
         canonicalUrl,
-        robots: "noindex, nofollow",
+        robots: noindexRobots,
         ogType: "website",
         ogLocale,
         ogImage: defaultOgImage,
@@ -323,7 +329,7 @@ export function buildRouteSeo({
           ? "Ringkasan komentar, unduhan, dan telemetri untuk admin Komikumo."
           : "Comment, download, and telemetry overview for Komikumo admins.",
         canonicalUrl,
-        robots: "noindex, nofollow",
+        robots: noindexRobots,
         ogType: "website",
         ogLocale,
         ogImage: defaultOgImage,

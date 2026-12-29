@@ -49,11 +49,28 @@ const MIGRATION_0008: &str = include_str!("../migrations/0008_catalog_seeder_sig
 const MIGRATION_0009: &str = include_str!("../migrations/0009_user_lists.sql");
 const MIGRATION_0010: &str = include_str!("../migrations/0010_catalog_and_library_indexes.sql");
 const MIGRATION_0011: &str = include_str!("../migrations/0011_catalog_proposals.sql");
-const MIGRATION_0012: &str = include_str!("../migrations/0012_work_redirects.sql");
+const MIGRATION_0012: &str = include_str!("../migrations/0012_perf_rollups_and_tag_keys.sql");
+const MIGRATION_0013: &str = include_str!("../migrations/0013_work_redirects.sql");
+
+/// Holds a PostgreSQL session advisory lock on a dedicated pooled connection until released or dropped.
+pub struct PgAdvisoryLock {
+    conn: sqlx::pool::PoolConnection<sqlx::Postgres>,
+    key: i64,
+}
+
+impl PgAdvisoryLock {
+    pub async fn release(mut self) {
+        let _ = sqlx::query("SELECT pg_advisory_unlock($1)")
+            .bind(self.key)
+            .execute(&mut *self.conn)
+            .await;
+    }
+}
 
 #[derive(Clone)]
 pub struct PgCatalogStore {
     pool: PgPool,
+    merges_duplicates: bool,
 }
 
 impl PgCatalogStore {
@@ -76,11 +93,39 @@ impl PgCatalogStore {
         sqlx::raw_sql(MIGRATION_0010).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0011).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0012).execute(&pool).await?;
-        Ok(Self { pool })
+        sqlx::raw_sql(MIGRATION_0013).execute(&pool).await?;
+        let merges_duplicates =
+            std::env::var("MSYNC_MERGE_DUPLICATE_WORKS").ok().as_deref() == Some("1");
+        Ok(Self {
+            pool,
+            merges_duplicates,
+        })
+    }
+
+    #[cfg(test)]
+    pub fn with_duplicate_merging(mut self, enabled: bool) -> Self {
+        self.merges_duplicates = enabled;
+        self
     }
 
     pub fn pool(&self) -> PgPool {
         self.pool.clone()
+    }
+
+    pub async fn try_acquire_advisory_lock(
+        &self,
+        key: i64,
+    ) -> Result<Option<PgAdvisoryLock>, sqlx::Error> {
+        let mut conn = self.pool.acquire().await?;
+        let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
+            .bind(key)
+            .fetch_one(&mut *conn)
+            .await?;
+        if acquired {
+            Ok(Some(PgAdvisoryLock { conn, key }))
+        } else {
+            Ok(None)
+        }
     }
 
     pub async fn health_check(&self) -> Result<(), sqlx::Error> {
@@ -497,13 +542,11 @@ impl PgCatalogStore {
 
         let format_clause = match norm_format.as_deref() {
             Some("manhwa") => {
-                "AND EXISTS (SELECT 1 FROM unnest(w.canonical_tags) AS ft WHERE lower(ft) IN ('manhwa', 'webtoon', 'webtoons', 'korean', 'long strip', 'long-strip'))"
+                "AND w.canonical_tag_keys && ARRAY['manhwa', 'webtoon', 'webtoons', 'korean', 'long strip']::TEXT[]"
             }
-            Some("manhua") => {
-                "AND EXISTS (SELECT 1 FROM unnest(w.canonical_tags) AS ft WHERE lower(ft) IN ('manhua', 'chinese'))"
-            }
+            Some("manhua") => "AND w.canonical_tag_keys && ARRAY['manhua', 'chinese']::TEXT[]",
             Some("manga") => {
-                "AND NOT EXISTS (SELECT 1 FROM unnest(w.canonical_tags) AS ft WHERE lower(ft) IN ('manhwa', 'webtoon', 'webtoons', 'korean', 'long strip', 'long-strip', 'manhua', 'chinese'))"
+                "AND NOT (w.canonical_tag_keys && ARRAY['manhwa', 'webtoon', 'webtoons', 'korean', 'long strip', 'manhua', 'chinese']::TEXT[])"
             }
             _ => "",
         };
@@ -525,25 +568,30 @@ impl PgCatalogStore {
                     w.kitsu_id,
                     w.mangadex_id,
                     w.mangaupdates_id,
-                    COALESCE(ROUND(AVG(r.stars)::numeric, 1)::float8, 0.0) AS average_rating,
-                    COUNT(DISTINCT r.user_sub)::bigint AS rating_count,
-                    (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) AS comment_count,
-                    (SELECT r2.stars FROM work_ratings r2 WHERE r2.work_id = w.work_id AND r2.user_sub = $2) AS user_rating,
-                    (SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id) AS chapter_count,
-                    (SELECT MAX(wc.chapter_number) FROM work_chapters wc WHERE wc.work_id = w.work_id) AS latest_chapter,
-                    (CASE WHEN EXISTS (SELECT 1 FROM work_chapters wc WHERE wc.work_id = w.work_id) THEN 1 ELSE 0 END) AS has_chapters,
+                    CASE
+                        WHEN COALESCE(s.rating_count, 0) > 0
+                            THEN ROUND((s.rating_sum::numeric / s.rating_count::numeric), 1)::float8
+                        ELSE 0.0
+                    END AS average_rating,
+                    COALESCE(s.rating_count, 0)::bigint AS rating_count,
+                    COALESCE(s.comment_count, 0)::bigint AS comment_count,
+                    ur.stars AS user_rating,
+                    COALESCE(s.chapter_count, 0)::bigint AS chapter_count,
+                    s.latest_chapter AS latest_chapter,
+                    (CASE WHEN COALESCE(s.chapter_count, 0) > 0 THEN 1 ELSE 0 END) AS has_chapters,
                     (
-                        (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) * 5
-                        + COUNT(DISTINCT r.user_sub)::bigint * 6
-                        + (SELECT COUNT(*)::bigint FROM user_reading_list rl WHERE rl.work_id = w.work_id) * 8
-                        + COALESCE((SELECT SUM(sa.report_count)::bigint FROM work_source_availability sa WHERE sa.work_id = w.work_id), 0) * 6
-                        + LEAST((SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id), 200)
+                        COALESCE(s.comment_count, 0) * 5
+                        + COALESCE(s.rating_count, 0) * 6
+                        + COALESCE(s.reader_count, 0) * 8
+                        + COALESCE(s.source_report_sum, 0) * 6
+                        + LEAST(COALESCE(s.chapter_count, 0), 200)
                         + CASE WHEN w.cover_url IS NOT NULL THEN 20 ELSE 0 END
                         + LEAST(GREATEST(COALESCE(w.anilist_popularity, 0), 0)::bigint / 2500, 120)
                         + GREATEST(COALESCE(w.anilist_score, 0), 0)::bigint / 2
                     ) AS trending_score
                 FROM canonical_works w
-                LEFT JOIN work_ratings r ON r.work_id = w.work_id
+                LEFT JOIN work_stats s ON s.work_id = w.work_id
+                LEFT JOIN work_ratings ur ON ur.work_id = w.work_id AND ur.user_sub = $2
                 WHERE (
                     w.normalized_title LIKE '%' || $1 || '%'
                     OR (w.normalized_author IS NOT NULL AND w.normalized_author LIKE '%' || $1 || '%')
@@ -554,16 +602,11 @@ impl PgCatalogStore {
                     )
                 )
                   AND ($3::TEXT IS NULL OR w.status = $3)
-                  AND ($4::TEXT IS NULL OR EXISTS (
-                      SELECT 1 FROM unnest(w.canonical_tags) AS t WHERE replace(replace(lower(trim(t)), '-', ' '), '_', ' ') = $4
-                  ))
-                  AND ($5::TEXT IS NULL OR EXISTS (
-                      SELECT 1 FROM unnest(w.canonical_tags) AS t WHERE replace(replace(lower(trim(t)), '-', ' '), '_', ' ') = $5
-                  ))
+                  AND ($4::TEXT IS NULL OR w.canonical_tag_keys @> ARRAY[$4]::TEXT[])
+                  AND ($5::TEXT IS NULL OR w.canonical_tag_keys @> ARRAY[$5]::TEXT[])
                   AND ($6::SMALLINT IS NULL OR w.release_year >= $6)
                   AND ($7::SMALLINT IS NULL OR w.release_year <= $7)
                   {format_clause}
-                GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id, w.anilist_popularity, w.anilist_score
                 ORDER BY similarity(w.normalized_title, $1) DESC, {order_clause}
                 LIMIT $8 OFFSET $9
                 "#,
@@ -585,36 +628,36 @@ impl PgCatalogStore {
                     w.kitsu_id,
                     w.mangadex_id,
                     w.mangaupdates_id,
-                    COALESCE(ROUND(AVG(r.stars)::numeric, 1)::float8, 0.0) AS average_rating,
-                    COUNT(DISTINCT r.user_sub)::bigint AS rating_count,
-                    (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) AS comment_count,
-                    (SELECT r2.stars FROM work_ratings r2 WHERE r2.work_id = w.work_id AND r2.user_sub = $1) AS user_rating,
-                    (SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id) AS chapter_count,
-                    (SELECT MAX(wc.chapter_number) FROM work_chapters wc WHERE wc.work_id = w.work_id) AS latest_chapter,
-                    (CASE WHEN EXISTS (SELECT 1 FROM work_chapters wc WHERE wc.work_id = w.work_id) THEN 1 ELSE 0 END) AS has_chapters,
+                    CASE
+                        WHEN COALESCE(s.rating_count, 0) > 0
+                            THEN ROUND((s.rating_sum::numeric / s.rating_count::numeric), 1)::float8
+                        ELSE 0.0
+                    END AS average_rating,
+                    COALESCE(s.rating_count, 0)::bigint AS rating_count,
+                    COALESCE(s.comment_count, 0)::bigint AS comment_count,
+                    ur.stars AS user_rating,
+                    COALESCE(s.chapter_count, 0)::bigint AS chapter_count,
+                    s.latest_chapter AS latest_chapter,
+                    (CASE WHEN COALESCE(s.chapter_count, 0) > 0 THEN 1 ELSE 0 END) AS has_chapters,
                     (
-                        (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) * 5
-                        + COUNT(DISTINCT r.user_sub)::bigint * 6
-                        + (SELECT COUNT(*)::bigint FROM user_reading_list rl WHERE rl.work_id = w.work_id) * 8
-                        + COALESCE((SELECT SUM(sa.report_count)::bigint FROM work_source_availability sa WHERE sa.work_id = w.work_id), 0) * 6
-                        + LEAST((SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id), 200)
+                        COALESCE(s.comment_count, 0) * 5
+                        + COALESCE(s.rating_count, 0) * 6
+                        + COALESCE(s.reader_count, 0) * 8
+                        + COALESCE(s.source_report_sum, 0) * 6
+                        + LEAST(COALESCE(s.chapter_count, 0), 200)
                         + CASE WHEN w.cover_url IS NOT NULL THEN 20 ELSE 0 END
                         + LEAST(GREATEST(COALESCE(w.anilist_popularity, 0), 0)::bigint / 2500, 120)
                         + GREATEST(COALESCE(w.anilist_score, 0), 0)::bigint / 2
                     ) AS trending_score
                 FROM canonical_works w
-                LEFT JOIN work_ratings r ON r.work_id = w.work_id
+                LEFT JOIN work_stats s ON s.work_id = w.work_id
+                LEFT JOIN work_ratings ur ON ur.work_id = w.work_id AND ur.user_sub = $1
                 WHERE ($2::TEXT IS NULL OR w.status = $2)
-                  AND ($3::TEXT IS NULL OR EXISTS (
-                      SELECT 1 FROM unnest(w.canonical_tags) AS t WHERE replace(replace(lower(trim(t)), '-', ' '), '_', ' ') = $3
-                  ))
-                  AND ($4::TEXT IS NULL OR EXISTS (
-                      SELECT 1 FROM unnest(w.canonical_tags) AS t WHERE replace(replace(lower(trim(t)), '-', ' '), '_', ' ') = $4
-                  ))
+                  AND ($3::TEXT IS NULL OR w.canonical_tag_keys @> ARRAY[$3]::TEXT[])
+                  AND ($4::TEXT IS NULL OR w.canonical_tag_keys @> ARRAY[$4]::TEXT[])
                   AND ($5::SMALLINT IS NULL OR w.release_year >= $5)
                   AND ($6::SMALLINT IS NULL OR w.release_year <= $6)
                   {format_clause}
-                GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id, w.anilist_popularity, w.anilist_score
                 ORDER BY {order_clause}
                 LIMIT $7 OFFSET $8
                 "#,
@@ -672,16 +715,20 @@ impl PgCatalogStore {
                 w.kitsu_id,
                 w.mangadex_id,
                 w.mangaupdates_id,
-                COALESCE(ROUND(AVG(r.stars)::numeric, 1)::float8, 0.0) AS average_rating,
-                COUNT(DISTINCT r.user_sub)::bigint AS rating_count,
-                (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) AS comment_count,
-                (SELECT r2.stars FROM work_ratings r2 WHERE r2.work_id = w.work_id AND r2.user_sub = $2) AS user_rating,
-                (SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id) AS chapter_count,
-                (SELECT MAX(wc.chapter_number) FROM work_chapters wc WHERE wc.work_id = w.work_id) AS latest_chapter
+                CASE
+                    WHEN COALESCE(s.rating_count, 0) > 0
+                        THEN ROUND((s.rating_sum::numeric / s.rating_count::numeric), 1)::float8
+                    ELSE 0.0
+                END AS average_rating,
+                COALESCE(s.rating_count, 0)::bigint AS rating_count,
+                COALESCE(s.comment_count, 0)::bigint AS comment_count,
+                ur.stars AS user_rating,
+                COALESCE(s.chapter_count, 0)::bigint AS chapter_count,
+                s.latest_chapter AS latest_chapter
             FROM canonical_works w
-            LEFT JOIN work_ratings r ON r.work_id = w.work_id
+            LEFT JOIN work_stats s ON s.work_id = w.work_id
+            LEFT JOIN work_ratings ur ON ur.work_id = w.work_id AND ur.user_sub = $2
             WHERE w.work_id = $1
-            GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id
             "#,
         )
         .bind(work_id)
@@ -1500,7 +1547,7 @@ impl PgCatalogStore {
 
         // Removes titles that were attached to this work by mistake: AniList does not list them here,
         // and a work with another AniList ID carries them as its own title.
-        if let Some(anilist) = identity.ids.anilist {
+        if let Some(anilist) = identity.ids.anilist.filter(|_| self.merges_duplicates) {
             sqlx::query(
                 r#"
                 DELETE FROM work_aliases a
@@ -1578,7 +1625,7 @@ impl PgCatalogStore {
     }
 
     /// Merges the works that `identity` proves to be the same comic as `work_id`, and returns the
-    /// ID that is left.
+    /// ID that is left. A merge cannot be undone, so unless merging is turned on this only logs it.
     async fn merge_duplicates(
         &self,
         work_id: &str,
@@ -1618,15 +1665,29 @@ impl PgCatalogStore {
                 .await?
                 .into_iter()
                 .collect();
-        let works = works
+        let works: Vec<WorkCandidate> = works
             .into_iter()
             .map(|(_, w)| w)
             .filter(|w| !originals.contains(&w.work_id))
+            .collect();
+        let titles: HashMap<String, String> = works
+            .iter()
+            .map(|w| (w.work_id.clone(), w.titles[0].clone()))
             .collect();
 
         let Some((kept, absorbed)) = identity.plan_merge(work_id, works) else {
             return Ok(work_id.to_string());
         };
+        if !self.merges_duplicates {
+            tracing::info!(
+                kept = ?titles.get(&kept),
+                absorbed = ?absorbed.iter().map(|id| titles.get(id)).collect::<Vec<_>>(),
+                kept_id = %kept,
+                absorbed_ids = ?absorbed,
+                "Would merge duplicate works"
+            );
+            return Ok(work_id.to_string());
+        }
         for from in &absorbed {
             merge_works(&mut tx, &kept, from, now_ms()).await?;
         }
@@ -1743,18 +1804,262 @@ impl PgCatalogStore {
         items: &[CatalogCheckItem],
         viewer_sub: Option<&str>,
     ) -> Result<Vec<CatalogCheckResult>, sqlx::Error> {
+        if items.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let queries: Vec<WorkQuery> = items.iter().map(WorkQuery::from_check).collect();
+
+        let mut titles_set = HashSet::<String>::new();
+        let mut mal_set = HashSet::<i64>::new();
+        let mut anilist_set = HashSet::<i64>::new();
+        let mut kitsu_set = HashSet::<i64>::new();
+        let mut mangadex_set = HashSet::<String>::new();
+        let mut mangaupdates_set = HashSet::<String>::new();
+
+        for q in &queries {
+            if !q.title.is_empty() {
+                titles_set.insert(q.title.clone());
+            }
+            if let Some(v) = q.ids.mal {
+                mal_set.insert(v);
+            }
+            if let Some(v) = q.ids.anilist {
+                anilist_set.insert(v);
+            }
+            if let Some(v) = q.ids.kitsu {
+                kitsu_set.insert(v);
+            }
+            if let Some(ref v) = q.ids.mangadex {
+                mangadex_set.insert(v.clone());
+            }
+            if let Some(ref v) = q.ids.mangaupdates {
+                mangaupdates_set.insert(v.clone());
+            }
+        }
+
+        let titles_vec: Vec<String> = titles_set.into_iter().collect();
+        let mal_vec: Vec<i64> = mal_set.into_iter().collect();
+        let anilist_vec: Vec<i64> = anilist_set.into_iter().collect();
+        let kitsu_vec: Vec<i64> = kitsu_set.into_iter().collect();
+        let mangadex_vec: Vec<String> = mangadex_set.into_iter().collect();
+        let mangaupdates_vec: Vec<String> = mangaupdates_set.into_iter().collect();
+
+        struct IndexedCandidate {
+            canonical_norm_title: String,
+            created_at_ms: i64,
+            candidate: WorkCandidate,
+        }
+
+        let candidate_rows = sqlx::query(&format!(
+            r#"
+            SELECT {CANDIDATE_COLUMNS}, w.created_at_ms
+            FROM canonical_works w
+            WHERE w.work_id IN (
+                SELECT work_id FROM canonical_works WHERE normalized_title = ANY($1)
+                UNION SELECT work_id FROM work_aliases WHERE normalized_alias = ANY($1)
+                UNION SELECT work_id FROM canonical_works WHERE mal_id = ANY($2)
+                UNION SELECT work_id FROM canonical_works WHERE anilist_id = ANY($3)
+                UNION SELECT work_id FROM canonical_works WHERE kitsu_id = ANY($4)
+                UNION SELECT work_id FROM canonical_works WHERE mangadex_id = ANY($5)
+                UNION SELECT work_id FROM canonical_works WHERE mangaupdates_id = ANY($6)
+            )
+            "#
+        ))
+        .bind(&titles_vec)
+        .bind(&mal_vec)
+        .bind(&anilist_vec)
+        .bind(&kitsu_vec)
+        .bind(&mangadex_vec)
+        .bind(&mangaupdates_vec)
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut all_candidates = Vec::with_capacity(candidate_rows.len());
+        let mut by_title = HashMap::<String, Vec<usize>>::new();
+        let mut by_mal = HashMap::<i64, Vec<usize>>::new();
+        let mut by_anilist = HashMap::<i64, Vec<usize>>::new();
+        let mut by_kitsu = HashMap::<i64, Vec<usize>>::new();
+        let mut by_mangadex = HashMap::<String, Vec<usize>>::new();
+        let mut by_mangaupdates = HashMap::<String, Vec<usize>>::new();
+
+        for row in candidate_rows {
+            let canonical_norm_title: String = row.try_get("normalized_title")?;
+            let created_at_ms: i64 = row.try_get("created_at_ms")?;
+            let candidate = row_to_candidate(row)?;
+            let idx = all_candidates.len();
+            for t in &candidate.titles {
+                by_title.entry(t.clone()).or_default().push(idx);
+            }
+            if let Some(v) = candidate.ids.mal {
+                by_mal.entry(v).or_default().push(idx);
+            }
+            if let Some(v) = candidate.ids.anilist {
+                by_anilist.entry(v).or_default().push(idx);
+            }
+            if let Some(v) = candidate.ids.kitsu {
+                by_kitsu.entry(v).or_default().push(idx);
+            }
+            if let Some(ref v) = candidate.ids.mangadex {
+                by_mangadex.entry(v.clone()).or_default().push(idx);
+            }
+            if let Some(ref v) = candidate.ids.mangaupdates {
+                by_mangaupdates.entry(v.clone()).or_default().push(idx);
+            }
+            all_candidates.push(IndexedCandidate {
+                canonical_norm_title,
+                created_at_ms,
+                candidate,
+            });
+        }
+
+        let mut matched_work_ids: Vec<Option<String>> = Vec::with_capacity(items.len());
+        let mut trgm_conn: Option<sqlx::pool::PoolConnection<sqlx::Postgres>> = None;
+
+        for query in &queries {
+            let mut seen = HashSet::<usize>::new();
+            let mut idxs = Vec::<usize>::new();
+            let mut collect = |slice: Option<&Vec<usize>>| {
+                if let Some(list) = slice {
+                    for &idx in list {
+                        if seen.insert(idx) {
+                            idxs.push(idx);
+                        }
+                    }
+                }
+            };
+            if !query.title.is_empty() {
+                collect(by_title.get(&query.title));
+            }
+            if let Some(v) = query.ids.mal {
+                collect(by_mal.get(&v));
+            }
+            if let Some(v) = query.ids.anilist {
+                collect(by_anilist.get(&v));
+            }
+            if let Some(v) = query.ids.kitsu {
+                collect(by_kitsu.get(&v));
+            }
+            if let Some(ref v) = query.ids.mangadex {
+                collect(by_mangadex.get(v));
+            }
+            if let Some(ref v) = query.ids.mangaupdates {
+                collect(by_mangaupdates.get(v));
+            }
+
+            idxs.sort_by(|&a, &b| {
+                let ca = &all_candidates[a];
+                let cb = &all_candidates[b];
+                let a_exact = ca.canonical_norm_title == query.title;
+                let b_exact = cb.canonical_norm_title == query.title;
+                b_exact
+                    .cmp(&a_exact)
+                    .then_with(|| ca.created_at_ms.cmp(&cb.created_at_ms))
+                    .then_with(|| ca.candidate.work_id.cmp(&cb.candidate.work_id))
+            });
+
+            let item_candidates: Vec<WorkCandidate> = idxs
+                .into_iter()
+                .map(|i| all_candidates[i].candidate.clone())
+                .collect();
+
+            let found = if let Some(exact) = pick_match(query, &item_candidates) {
+                Some(exact)
+            } else if !query.title.is_empty() {
+                let conn = match trgm_conn.as_mut() {
+                    Some(c) => c,
+                    None => trgm_conn.insert(self.pool.acquire().await?),
+                };
+                match_candidates(&mut *conn, query, &[]).await?
+            } else {
+                None
+            };
+            matched_work_ids.push(found.map(|m| m.work_id));
+        }
+
+        drop(trgm_conn);
+
+        let unique_work_ids: Vec<String> = matched_work_ids
+            .iter()
+            .flatten()
+            .cloned()
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+
+        let mut summaries_by_id = HashMap::<String, WorkSummary>::new();
+        let mut aliases_by_id = HashMap::<String, Vec<String>>::new();
+
+        if !unique_work_ids.is_empty() {
+            let summary_rows = sqlx::query(
+                r#"
+                SELECT
+                    w.work_id,
+                    w.canonical_title,
+                    w.author,
+                    w.synopsis,
+                    w.status,
+                    w.release_year,
+                    w.cover_url,
+                    w.canonical_tags,
+                    w.mal_id,
+                    w.anilist_id,
+                    w.kitsu_id,
+                    w.mangadex_id,
+                    w.mangaupdates_id,
+                    CASE
+                        WHEN COALESCE(s.rating_count, 0) > 0
+                            THEN ROUND((s.rating_sum::numeric / s.rating_count::numeric), 1)::float8
+                        ELSE 0.0
+                    END AS average_rating,
+                    COALESCE(s.rating_count, 0)::bigint AS rating_count,
+                    COALESCE(s.comment_count, 0)::bigint AS comment_count,
+                    ur.stars AS user_rating,
+                    COALESCE(s.chapter_count, 0)::bigint AS chapter_count,
+                    s.latest_chapter AS latest_chapter
+                FROM canonical_works w
+                LEFT JOIN work_stats s ON s.work_id = w.work_id
+                LEFT JOIN work_ratings ur ON ur.work_id = w.work_id AND ur.user_sub = $2
+                WHERE w.work_id = ANY($1)
+                "#,
+            )
+            .bind(&unique_work_ids)
+            .bind(viewer_sub)
+            .fetch_all(&self.pool)
+            .await?;
+
+            for row in summary_rows {
+                let summary = row_to_summary(row);
+                summaries_by_id.insert(summary.work_id.clone(), summary);
+            }
+
+            let alias_rows: Vec<(String, String)> = sqlx::query_as(
+                r#"
+                SELECT work_id, raw_title
+                FROM (
+                    SELECT work_id, raw_title, ROW_NUMBER() OVER (PARTITION BY work_id ORDER BY id ASC) AS rn
+                    FROM work_aliases
+                    WHERE work_id = ANY($1)
+                ) ranked
+                WHERE rn <= 16
+                ORDER BY work_id, rn
+                "#,
+            )
+            .bind(&unique_work_ids)
+            .fetch_all(&self.pool)
+            .await
+            .unwrap_or_default();
+
+            for (work_id, raw_title) in alias_rows {
+                aliases_by_id.entry(work_id).or_default().push(raw_title);
+            }
+        }
+
         let mut results = Vec::with_capacity(items.len());
-        for item in items {
-            let found = self.find_work(&WorkQuery::from_check(item)).await?;
-            if let Some(WorkMatch { work_id, .. }) = found {
-                if let Some(summary) = self.get_work(&work_id, viewer_sub).await? {
-                    let aliases: Vec<String> = sqlx::query_scalar(
-                        "SELECT raw_title FROM work_aliases WHERE work_id = $1 ORDER BY id ASC LIMIT 16",
-                    )
-                    .bind(&work_id)
-                    .fetch_all(&self.pool)
-                    .await
-                    .unwrap_or_default();
+        for (item, maybe_work_id) in items.iter().zip(matched_work_ids) {
+            if let Some(work_id) = maybe_work_id {
+                if let Some(summary) = summaries_by_id.get(&work_id).cloned() {
+                    let aliases = aliases_by_id.get(&work_id).cloned().unwrap_or_default();
                     let needs_metadata = summary.synopsis.is_none()
                         || summary.author.is_none()
                         || summary.cover_url.is_none();
@@ -2140,15 +2445,35 @@ impl PgCatalogStore {
         })
     }
 
-    pub async fn sitemap_index(&self) -> Result<SitemapIndexResponse, sqlx::Error> {
+    pub fn pool_stats(&self) -> (u32, usize) {
+        (self.pool.size(), self.pool.num_idle())
+    }
+
+    pub async fn sitemap_index_page(
+        &self,
+        page: usize,
+        page_size: usize,
+    ) -> Result<SitemapIndexResponse, sqlx::Error> {
+        let clamped_page = page.max(1);
+        let clamped_size = page_size.clamp(1, 25_000);
+        let offset = clamped_page.saturating_sub(1).saturating_mul(clamped_size) as i64;
+
+        let total_works_i64: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM canonical_works")
+            .fetch_one(&self.pool)
+            .await?;
+        let total_works = total_works_i64.max(0) as usize;
+        let total_pages = total_works.div_ceil(clamped_size).max(1);
+
         let work_rows = sqlx::query(
             r#"
             SELECT work_id, updated_at_ms
             FROM canonical_works
             ORDER BY updated_at_ms DESC, work_id ASC
-            LIMIT 25000
+            LIMIT $1 OFFSET $2
             "#,
         )
+        .bind(clamped_size as i64)
+        .bind(offset)
         .fetch_all(&self.pool)
         .await?;
         let works = work_rows
@@ -2159,48 +2484,59 @@ impl PgCatalogStore {
             })
             .collect();
 
-        let list_rows = sqlx::query(
-            r#"
-            SELECT slug, updated_at_ms
-            FROM user_lists
-            WHERE visibility = 'public' AND is_nsfw = FALSE
-            ORDER BY updated_at_ms DESC, slug ASC
-            LIMIT 10000
-            "#,
-        )
-        .fetch_all(&self.pool)
-        .await?;
-        let lists = list_rows
-            .into_iter()
-            .map(|r| SitemapSlugEntry {
-                slug: r.get("slug"),
-                updated_at_ms: r.get("updated_at_ms"),
-            })
-            .collect();
+        // Lists and creator series are only attached to page 1 so partitioned sitemaps don't duplicate them.
+        let (lists, creator_series) = if clamped_page == 1 {
+            let list_rows = sqlx::query(
+                r#"
+                SELECT slug, updated_at_ms
+                FROM user_lists
+                WHERE visibility = 'public' AND is_nsfw = FALSE
+                ORDER BY updated_at_ms DESC, slug ASC
+                LIMIT 10000
+                "#,
+            )
+            .fetch_all(&self.pool)
+            .await?;
+            let lists = list_rows
+                .into_iter()
+                .map(|r| SitemapSlugEntry {
+                    slug: r.get("slug"),
+                    updated_at_ms: r.get("updated_at_ms"),
+                })
+                .collect();
 
-        let series_rows = sqlx::query(
-            r#"
-            SELECT slug, updated_at_ms
-            FROM creator_series
-            WHERE visibility = 'published' AND is_nsfw = FALSE
-            ORDER BY updated_at_ms DESC, slug ASC
-            LIMIT 10000
-            "#,
-        )
-        .fetch_all(&self.pool)
-        .await?;
-        let creator_series = series_rows
-            .into_iter()
-            .map(|r| SitemapSlugEntry {
-                slug: r.get("slug"),
-                updated_at_ms: r.get("updated_at_ms"),
-            })
-            .collect();
+            let series_rows = sqlx::query(
+                r#"
+                SELECT slug, updated_at_ms
+                FROM creator_series
+                WHERE visibility = 'published' AND is_nsfw = FALSE
+                ORDER BY updated_at_ms DESC, slug ASC
+                LIMIT 10000
+                "#,
+            )
+            .fetch_all(&self.pool)
+            .await?;
+            let creator_series = series_rows
+                .into_iter()
+                .map(|r| SitemapSlugEntry {
+                    slug: r.get("slug"),
+                    updated_at_ms: r.get("updated_at_ms"),
+                })
+                .collect();
+
+            (lists, creator_series)
+        } else {
+            (Vec::new(), Vec::new())
+        };
 
         Ok(SitemapIndexResponse {
             works,
             lists,
             creator_series,
+            page: clamped_page,
+            page_size: clamped_size,
+            total_works,
+            total_pages,
         })
     }
 
@@ -3254,13 +3590,11 @@ impl PgCatalogStore {
 
         let format_clause = match norm_format.as_deref() {
             Some("manhwa") => {
-                "AND EXISTS (SELECT 1 FROM unnest(w.canonical_tags) AS ft WHERE lower(ft) IN ('manhwa', 'webtoon', 'webtoons', 'korean', 'long strip', 'long-strip'))"
+                "AND w.canonical_tag_keys && ARRAY['manhwa', 'webtoon', 'webtoons', 'korean', 'long strip']::TEXT[]"
             }
-            Some("manhua") => {
-                "AND EXISTS (SELECT 1 FROM unnest(w.canonical_tags) AS ft WHERE lower(ft) IN ('manhua', 'chinese'))"
-            }
+            Some("manhua") => "AND w.canonical_tag_keys && ARRAY['manhua', 'chinese']::TEXT[]",
             Some("manga") => {
-                "AND NOT EXISTS (SELECT 1 FROM unnest(w.canonical_tags) AS ft WHERE lower(ft) IN ('manhwa', 'webtoon', 'webtoons', 'korean', 'long strip', 'long-strip', 'manhua', 'chinese'))"
+                "AND NOT (w.canonical_tag_keys && ARRAY['manhwa', 'webtoon', 'webtoons', 'korean', 'long strip', 'manhua', 'chinese']::TEXT[])"
             }
             _ => "",
         };
@@ -3281,36 +3615,36 @@ impl PgCatalogStore {
                 w.kitsu_id,
                 w.mangadex_id,
                 w.mangaupdates_id,
-                COALESCE(ROUND(AVG(r.stars)::numeric, 1)::float8, 0.0) AS average_rating,
-                COUNT(DISTINCT r.user_sub)::bigint AS rating_count,
-                (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) AS comment_count,
-                (SELECT r2.stars FROM work_ratings r2 WHERE r2.work_id = w.work_id AND r2.user_sub = $1) AS user_rating,
-                (SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id) AS chapter_count,
-                (SELECT MAX(wc.chapter_number) FROM work_chapters wc WHERE wc.work_id = w.work_id) AS latest_chapter,
-                (SELECT COUNT(*)::bigint FROM user_reading_list rl WHERE rl.work_id = w.work_id) AS reader_count,
-                (SELECT COUNT(*)::bigint FROM work_source_availability sa WHERE sa.work_id = w.work_id) AS source_count,
+                CASE
+                    WHEN COALESCE(s.rating_count, 0) > 0
+                        THEN ROUND((s.rating_sum::numeric / s.rating_count::numeric), 1)::float8
+                    ELSE 0.0
+                END AS average_rating,
+                COALESCE(s.rating_count, 0)::bigint AS rating_count,
+                COALESCE(s.comment_count, 0)::bigint AS comment_count,
+                ur.stars AS user_rating,
+                COALESCE(s.chapter_count, 0)::bigint AS chapter_count,
+                s.latest_chapter AS latest_chapter,
+                COALESCE(s.reader_count, 0)::bigint AS reader_count,
+                COALESCE(s.source_count, 0)::bigint AS source_count,
                 (
-                    COALESCE(ROUND(AVG(r.stars)::numeric * COUNT(DISTINCT r.user_sub)::numeric * 12), 0)::bigint
-                    + (SELECT COUNT(*)::bigint FROM user_reading_list rl WHERE rl.work_id = w.work_id) * 10
-                    + (SELECT COUNT(*)::bigint FROM user_reading_list rl WHERE rl.work_id = w.work_id AND rl.is_favorite = TRUE) * 6
-                    + (SELECT COUNT(*)::bigint FROM work_comments c WHERE c.work_id = w.work_id AND c.deleted_at_ms IS NULL AND c.hidden_at_ms IS NULL) * 5
-                    + COALESCE((SELECT SUM(sa.report_count)::bigint FROM work_source_availability sa WHERE sa.work_id = w.work_id), 0) * 8
-                    + LEAST((SELECT COUNT(*)::bigint FROM work_chapters wc WHERE wc.work_id = w.work_id), 250)
+                    COALESCE(s.rating_sum, 0) * 12
+                    + COALESCE(s.reader_count, 0) * 10
+                    + COALESCE(s.favorite_reader_count, 0) * 6
+                    + COALESCE(s.comment_count, 0) * 5
+                    + COALESCE(s.source_report_sum, 0) * 8
+                    + LEAST(COALESCE(s.chapter_count, 0), 250)
                     + CASE WHEN w.cover_url IS NOT NULL THEN 25 ELSE 0 END
                     + CASE WHEN w.anilist_id IS NOT NULL OR w.mal_id IS NOT NULL THEN 10 ELSE 0 END
                     + LEAST(GREATEST(COALESCE(w.anilist_popularity, 0), 0)::bigint / 2000, 140)
                     + GREATEST(COALESCE(w.anilist_score, 0), 0)::bigint / 2
                 ) AS rank_score
             FROM canonical_works w
-            LEFT JOIN work_ratings r ON r.work_id = w.work_id
-            WHERE ($2::TEXT IS NULL OR EXISTS (
-                SELECT 1 FROM unnest(w.canonical_tags) AS t WHERE replace(replace(lower(trim(t)), '-', ' '), '_', ' ') = $2
-            ))
-              AND ($3::TEXT IS NULL OR EXISTS (
-                SELECT 1 FROM unnest(w.canonical_tags) AS t WHERE replace(replace(lower(trim(t)), '-', ' '), '_', ' ') = $3
-            ))
+            LEFT JOIN work_stats s ON s.work_id = w.work_id
+            LEFT JOIN work_ratings ur ON ur.work_id = w.work_id AND ur.user_sub = $1
+            WHERE ($2::TEXT IS NULL OR w.canonical_tag_keys @> ARRAY[$2]::TEXT[])
+              AND ($3::TEXT IS NULL OR w.canonical_tag_keys @> ARRAY[$3]::TEXT[])
               {format_clause}
-            GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id, w.anilist_popularity, w.anilist_score
             ORDER BY rank_score DESC, average_rating DESC, chapter_count DESC, w.work_id ASC
             LIMIT $4
             "#,

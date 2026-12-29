@@ -122,7 +122,7 @@ impl AnilistIdentity {
 /// Moves everything that belongs to `from` into `into`, then deletes `from`.
 ///
 /// Deleting a work cascades, so a table that references `canonical_works` and is not handled here
-/// loses its rows. The caller must hold `FOR UPDATE` locks on both works.
+/// loses its rows (`work_stats` is recounted by triggers). The caller must hold `FOR UPDATE` locks on both works.
 pub async fn merge_works(
     conn: &mut PgConnection,
     into: &str,

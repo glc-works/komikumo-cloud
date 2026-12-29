@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
+import { Button, Popover, PopoverContent, PopoverTrigger } from "@glc-works/glui";
 import type { Lang } from "../lib/i18n";
 import {
   formatAccountLabel,
@@ -29,27 +30,8 @@ export function AccountMenu({
   onOpenLibrary,
 }: AccountMenuProps) {
   const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLDivElement>(null);
   const isId = lang === "id";
   const oidcHost = getOidcHostLabel();
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (ev: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(ev.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
 
   if (!token && !oidcConfigured) {
     return null;
@@ -58,44 +40,35 @@ export function AccountMenu({
   const account = formatAccountLabel(userProfile);
 
   return (
-    <div className="account-menu-wrap" ref={wrapRef}>
-      {token ? (
-        <button
-          type="button"
-          className="btn-ghost btn-sm header-auth-btn account-trigger-btn"
-          aria-expanded={open}
-          aria-haspopup="dialog"
-          onClick={() => setOpen((prev) => !prev)}
-          title={`${account.displayName} (${account.secondary})`}
-        >
-          <span className="account-avatar" aria-hidden="true">
-            {account.initial}
-          </span>
-          <span className="account-trigger-label">{account.shortLabel}</span>
-          <span className="account-caret" aria-hidden="true">
-            ▾
-          </span>
-        </button>
-      ) : (
-        <button
-          type="button"
-          className="btn-primary btn-sm header-auth-btn account-trigger-btn"
-          aria-expanded={open}
-          aria-haspopup="dialog"
-          onClick={() => setOpen((prev) => !prev)}
-        >
-          <span>{isId ? "Masuk GL ID" : "GL ID Sign in"}</span>
-          <span className="account-caret" aria-hidden="true">
-            ▾
-          </span>
-        </button>
-      )}
+    <div className="account-menu-wrap">
+      <Popover open={open} onOpenChange={setOpen}>
+        {token ? (
+          <PopoverTrigger
+            className="btn-ghost btn-sm header-auth-btn account-trigger-btn glui-tactile"
+            title={`${account.displayName} (${account.secondary})`}
+          >
+            <span className="account-avatar" aria-hidden="true">
+              {account.initial}
+            </span>
+            <span className="account-trigger-label">{account.shortLabel}</span>
+            <span className="account-caret" aria-hidden="true">
+              ▾
+            </span>
+          </PopoverTrigger>
+        ) : (
+          <PopoverTrigger className="btn-primary btn-sm header-auth-btn account-trigger-btn glui-tactile">
+            <span>{isId ? "Masuk GL ID" : "GL ID Sign in"}</span>
+            <span className="account-caret" aria-hidden="true">
+              ▾
+            </span>
+          </PopoverTrigger>
+        )}
 
-      {open && (
-        <div
-          className="account-popover"
-          role="dialog"
+        <PopoverContent
+          align="end"
+          sideOffset={8}
           aria-label={isId ? "Menu Akun GL ID" : "GL ID Account Menu"}
+          className="account-popover"
         >
           {token ? (
             <>
@@ -114,36 +87,39 @@ export function AccountMenu({
                 </div>
               </div>
               <div className="account-popover-actions">
-                <button
-                  type="button"
-                  className="btn-secondary btn-sm account-action-btn"
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="account-action-btn w-full justify-start"
                   onClick={() => {
                     setOpen(false);
                     onOpenLibrary();
                   }}
                 >
                   {isId ? "Buka Pustakaku" : "Open My Library"}
-                </button>
-                <button
-                  type="button"
-                  className="btn-ghost btn-sm account-action-btn"
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="account-action-btn w-full justify-start"
                   onClick={() => {
                     setOpen(false);
                     onSwitchAccount();
                   }}
                 >
                   {isId ? "Ganti Akun GL ID" : "Switch GL ID Account"}
-                </button>
-                <button
-                  type="button"
-                  className="btn-ghost btn-sm account-action-btn account-signout-btn"
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="account-action-btn account-signout-btn w-full justify-start"
                   onClick={() => {
                     setOpen(false);
                     onSignOut();
                   }}
                 >
                   {isId ? "Keluar" : "Sign out"}
-                </button>
+                </Button>
               </div>
             </>
           ) : (
@@ -160,41 +136,44 @@ export function AccountMenu({
                 </p>
               </div>
               <div className="account-popover-actions">
-                <button
-                  type="button"
-                  className="btn-primary btn-sm account-action-btn"
+                <Button
+                  variant="primary"
+                  size="sm"
+                  className="account-action-btn w-full justify-start"
                   onClick={() => {
                     setOpen(false);
                     onSignIn({ prompt: "login" });
                   }}
                 >
                   {isId ? "Pilih / Masuk Akun GL ID" : "Choose / Sign in to GL ID"}
-                </button>
-                <button
-                  type="button"
-                  className="btn-secondary btn-sm account-action-btn"
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="account-action-btn w-full justify-start"
                   onClick={() => {
                     setOpen(false);
                     onSignIn({ useActiveSession: true });
                   }}
                 >
                   {isId ? "Lanjutkan Sesi GL ID Aktif" : "Continue Active GL ID Session"}
-                </button>
-                <button
-                  type="button"
-                  className="btn-ghost btn-sm account-action-btn"
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="account-action-btn w-full justify-start"
                   onClick={() => {
                     setOpen(false);
                     onSignIn({ prompt: "create" });
                   }}
                 >
                   {isId ? "Buat Akun GL ID Gratis (500 MB) ↗" : "Create Free GL ID (500 MB) ↗"}
-                </button>
+                </Button>
               </div>
             </>
           )}
-        </div>
-      )}
+        </PopoverContent>
+      </Popover>
     </div>
   );
 }

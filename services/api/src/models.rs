@@ -762,4 +762,8 @@ pub struct SitemapIndexResponse {
     pub works: Vec<SitemapWorkEntry>,
     pub lists: Vec<SitemapSlugEntry>,
     pub creator_series: Vec<SitemapSlugEntry>,
+    pub page: usize,
+    pub page_size: usize,
+    pub total_works: usize,
+    pub total_pages: usize,
 }

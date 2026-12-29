@@ -212,6 +212,7 @@ export function UiSelect({
         className={(state) =>
           [
             "ui-select-trigger",
+            "glui-tactile",
             size === "sm" ? "ui-select-sm" : "",
             active ? "is-active" : "",
             fullWidth ? "is-full" : "",
@@ -256,7 +257,11 @@ export function UiSelect({
         align="start"
         sideOffset={6}
         collisionPadding={12}
-        className={searchable ? "ui-select-content is-searchable" : "ui-select-content"}
+        className={
+          searchable
+            ? "ui-select-content glui-motion-popover is-searchable"
+            : "ui-select-content glui-motion-popover"
+        }
       >
         {searchable ? (
           <>
