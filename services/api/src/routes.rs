@@ -4939,6 +4939,115 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pg_api_merging_combines_what_both_works_hold() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let pool = raw_pg_pool().await;
+        let null = serde_json::Value::Null;
+        let alice = Some("dev:alice");
+        let none = serde_json::json!({});
+        let kept = submit_title(&app, "Solo Leveling", none.clone()).await;
+        let old = submit_title(&app, "Na Honjaman Level Up", none.clone()).await;
+        let other = submit_title(&app, "Only I Level Up", none).await;
+        for (work, kitsu) in [(&old, 1_i64), (&other, 2)] {
+            sqlx::query("UPDATE canonical_works SET kitsu_id = $2 WHERE work_id = $1")
+                .bind(work)
+                .bind(kitsu)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        for (work, count) in [(&kept, 2_i64), (&old, 3)] {
+            sqlx::query(
+                "INSERT INTO catalog_proposals (id, work_id, dedupe_key, payload, submit_count, created_at_ms, updated_at_ms) VALUES ($1, $1, 'work:' || $1 || ':00ff', '{}', $2, 1, 1)",
+            )
+            .bind(work)
+            .bind(count)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let list = |first: &str, second: &str| {
+            serde_json::json!({ "title": "Favorit", "items": [
+                { "workId": first, "note": "first note" },
+                { "workId": second, "note": "second note" }
+            ]})
+        };
+        let (status, created) = send(&app, "POST", "/v1/me/lists", alice, list(&kept, &old)).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let list_uri = format!("/v1/lists/{}", created["slug"].as_str().unwrap());
+        let (status, _) = send(
+            &app,
+            "PUT",
+            &format!("/v1/works/{old}/rating"),
+            alice,
+            serde_json::json!({ "stars": 5 }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        // An edit that has not committed yet when the merge starts.
+        let mut edit = pool.begin().await.unwrap();
+        sqlx::query("UPDATE work_ratings SET stars = 2 WHERE work_id = $1")
+            .bind(&old)
+            .execute(&mut *edit)
+            .await
+            .unwrap();
+        let merge = tokio::spawn(async move {
+            let record = anilist_record(
+                105_398,
+                "Solo Leveling",
+                "Chugong",
+                &["Na Honjaman Level Up", "Only I Level Up"],
+            );
+            store.upsert_seeded_work(record).await.unwrap()
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(!merge.is_finished());
+        edit.commit().await.unwrap();
+        assert_eq!(merge.await.unwrap(), Some(kept.clone()));
+
+        let (_, work) = send(
+            &app,
+            "GET",
+            &format!("/v1/works/{old}"),
+            alice,
+            null.clone(),
+        )
+        .await;
+        assert_eq!(work["workId"], kept.as_str());
+        assert_eq!(work["userRating"], 2);
+        // Its Kitsu ID differs from the one the kept work just took over.
+        let (_, work) = send(
+            &app,
+            "GET",
+            &format!("/v1/works/{other}"),
+            None,
+            null.clone(),
+        )
+        .await;
+        assert_eq!(work["workId"], other.as_str());
+        let proposals: Vec<(String, i64)> =
+            sqlx::query_as("SELECT work_id, submit_count FROM catalog_proposals")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(proposals, [(kept.clone(), 5)]);
+        let (_, detail) = send(&app, "GET", &list_uri, alice, null.clone()).await;
+        assert_eq!(detail["items"].as_array().unwrap().len(), 1);
+        assert_eq!(detail["items"][0]["note"], "first note\nsecond note");
+
+        // An app that still knows both IDs gets one item.
+        let (_, created) = send(&app, "POST", "/v1/me/lists", alice, list(&old, &kept)).await;
+        let list_uri = format!("/v1/lists/{}", created["slug"].as_str().unwrap());
+        let (_, detail) = send(&app, "GET", &list_uri, alice, null).await;
+        assert_eq!(detail["items"].as_array().unwrap().len(), 1);
+        assert_eq!(detail["items"][0]["work"]["workId"], kept.as_str());
+        assert_eq!(detail["items"][0]["note"], "first note");
+    }
+
+    #[tokio::test]
     async fn pg_api_duplicates_stay_until_merging_is_turned_on() {
         let Some((app, _store, _guard)) = pg_test_router().await else {
             return;

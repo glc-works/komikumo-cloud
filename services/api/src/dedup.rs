@@ -9,6 +9,7 @@ use crate::anilist::AnilistEnrichment;
 use crate::models::WireExternalIds;
 use crate::normalize::normalize_text;
 use crate::proposals::{ids_conflict, ids_overlap, title_fits, WorkCandidate};
+use crate::store::merge_external_ids;
 
 /// What AniList says about one comic, normalized for comparison.
 pub struct AnilistIdentity {
@@ -110,11 +111,15 @@ impl AnilistIdentity {
             return None;
         }
         let kept = same.remove(0);
-        let absorbed: Vec<String> = same
-            .into_iter()
-            .filter(|w| !ids_conflict(&w.ids, &kept.ids))
-            .map(|w| w.work_id)
-            .collect();
+        // The kept work takes over the IDs of each absorbed one, so the next must fit those too.
+        let mut ids = kept.ids;
+        let mut absorbed = Vec::new();
+        for work in same {
+            if !ids_conflict(&work.ids, &ids) {
+                merge_external_ids(&mut ids, &work.ids);
+                absorbed.push(work.work_id);
+            }
+        }
         (!absorbed.is_empty()).then_some((kept.work_id, absorbed))
     }
 }
@@ -122,7 +127,9 @@ impl AnilistIdentity {
 /// Moves everything that belongs to `from` into `into`, then deletes `from`.
 ///
 /// Deleting a work cascades, so a table that references `canonical_works` and is not handled here
-/// loses its rows (`work_stats` is recounted by triggers). The caller must hold `FOR UPDATE` locks on both works.
+/// loses its rows (`work_stats` is recounted by triggers). The caller must hold `FOR UPDATE` locks
+/// on both works. Reader rows are locked as well: updating one does not lock its work, so an edit
+/// made between the copy and the delete would be lost.
 pub async fn merge_works(
     conn: &mut PgConnection,
     into: &str,
@@ -157,7 +164,7 @@ pub async fn merge_works(
         r#"
         INSERT INTO work_ratings (work_id, user_sub, author_handle, stars, review, updated_at_ms)
         SELECT $1, user_sub, author_handle, stars, review, updated_at_ms
-        FROM work_ratings WHERE work_id = $2
+        FROM work_ratings WHERE work_id = $2 FOR UPDATE
         ON CONFLICT (work_id, user_sub) DO UPDATE SET
             author_handle = EXCLUDED.author_handle,
             stars = EXCLUDED.stars,
@@ -189,7 +196,7 @@ pub async fn merge_works(
         r#"
         INSERT INTO user_reading_list (user_sub, work_id, status, progress_chapter, is_favorite, updated_at_ms)
         SELECT user_sub, $1, status, progress_chapter, is_favorite, updated_at_ms
-        FROM user_reading_list WHERE work_id = $2
+        FROM user_reading_list WHERE work_id = $2 FOR UPDATE
         ON CONFLICT (user_sub, work_id) DO UPDATE SET
             status = CASE
                 WHEN EXCLUDED.updated_at_ms > user_reading_list.updated_at_ms THEN EXCLUDED.status
@@ -202,11 +209,22 @@ pub async fn merge_works(
         r#"
         INSERT INTO user_list_items (list_id, work_id, position, note, added_at_ms)
         SELECT list_id, $1, position, note, added_at_ms
-        FROM user_list_items WHERE work_id = $2
+        FROM user_list_items WHERE work_id = $2 FOR UPDATE
         ON CONFLICT (list_id, work_id) DO UPDATE SET
-            note = CASE WHEN user_list_items.note = '' THEN EXCLUDED.note ELSE user_list_items.note END
+            note = CASE
+                WHEN user_list_items.note IN ('', EXCLUDED.note) THEN EXCLUDED.note
+                WHEN EXCLUDED.note = '' THEN user_list_items.note
+                ELSE user_list_items.note || E'\n' || EXCLUDED.note
+            END
         "#,
         // The key embeds the work ID, see `proposals::dedupe_key`.
+        r#"
+        UPDATE catalog_proposals o
+        SET submit_count = o.submit_count + p.submit_count,
+            updated_at_ms = GREATEST(o.updated_at_ms, p.updated_at_ms)
+        FROM catalog_proposals p
+        WHERE p.work_id = $2 AND o.dedupe_key = replace(p.dedupe_key, $2, $1)
+        "#,
         r#"
         UPDATE catalog_proposals p
         SET work_id = $1, dedupe_key = replace(p.dedupe_key, $2, $1)
@@ -385,5 +403,23 @@ mod tests {
         assert_eq!(op.plan_merge("old", works()), plan);
         assert_eq!(op.plan_merge("holder", works()), plan);
         assert_eq!(op.plan_merge("naruto", works()), None);
+    }
+
+    #[test]
+    fn absorbed_works_must_not_conflict_with_each_other() {
+        let with_kitsu = |id: &str, kitsu| {
+            let mut w = work(id, "One Piece", None, None);
+            w.ids.kitsu = Some(kitsu);
+            w
+        };
+        let works = vec![
+            work("kept", "One Piece", None, Some(30013)),
+            with_kitsu("first", 1),
+            with_kitsu("second", 2),
+        ];
+        assert_eq!(
+            one_piece().plan_merge("kept", works),
+            Some(("kept".to_string(), vec!["first".to_string()]))
+        );
     }
 }

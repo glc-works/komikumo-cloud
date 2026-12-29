@@ -1280,18 +1280,58 @@ impl CatalogStore {
             .collect();
         for key in moved {
             if let Some(entry) = library.remove(&key) {
-                library.entry((key.0, into.to_string())).or_insert(entry);
+                library
+                    .entry((key.0, into.to_string()))
+                    .and_modify(|cur| {
+                        if entry.updated_at_ms > cur.updated_at_ms {
+                            cur.status = entry.status.clone();
+                            cur.updated_at_ms = entry.updated_at_ms;
+                        }
+                        if entry.progress_chapter > cur.progress_chapter {
+                            cur.progress_chapter = entry.progress_chapter;
+                        }
+                        cur.is_favorite |= entry.is_favorite;
+                    })
+                    .or_insert(entry);
             }
         }
         drop(library);
         let mut lists = self.user_lists.write().expect("user lists lock");
         for list in lists.values_mut() {
+            let Some(at) = list.items.iter().position(|i| i.work_id == from) else {
+                continue;
+            };
             if list.items.iter().any(|i| i.work_id == into) {
-                list.items.retain(|i| i.work_id != from);
-            } else if let Some(item) = list.items.iter_mut().find(|i| i.work_id == from) {
-                item.work_id = into.to_string();
+                let note = list.items.remove(at).note;
+                for item in list.items.iter_mut().filter(|i| i.work_id == into) {
+                    if item.note.is_empty() {
+                        item.note = note.clone();
+                    } else if !note.is_empty() && item.note != note {
+                        item.note = format!("{}\n{note}", item.note);
+                    }
+                }
+            } else {
+                list.items[at].work_id = into.to_string();
             }
         }
+    }
+
+    fn move_proposals(&self, from: &str, into: &str, into_title: &str) {
+        let mut guard = self.proposals.write().expect("proposals lock");
+        let (moved, mut rest): (Vec<_>, Vec<_>) = guard
+            .drain(..)
+            .partition(|p| p.record.work_id.as_deref() == Some(from));
+        for mut p in moved {
+            p.key = p.key.replace(from, into);
+            if let Some(same) = rest.iter_mut().find(|o| o.key == p.key) {
+                same.record.submit_count += p.record.submit_count;
+            } else {
+                p.record.work_id = Some(into.to_string());
+                p.record.work_title = Some(into_title.to_string());
+                rest.push(p);
+            }
+        }
+        *guard = rest;
     }
 
     pub fn enrich_work_metadata(
@@ -1322,6 +1362,7 @@ impl CatalogStore {
                 if let (Some(dup), Some(primary)) =
                     (guard.remove(dup_id), guard.get_mut(&primary_id))
                 {
+                    self.move_proposals(dup_id, &primary_id, &primary.canonical_title);
                     if !dup.normalized_title.is_empty()
                         && dup.normalized_title != primary.normalized_title
                         && !primary.aliases.contains(&dup.normalized_title)
@@ -3433,7 +3474,7 @@ fn find_in(works: &HashMap<String, WorkRecord>, query: &WorkQuery) -> Option<Wor
     })
 }
 
-fn merge_external_ids(target: &mut WireExternalIds, incoming: &WireExternalIds) {
+pub(crate) fn merge_external_ids(target: &mut WireExternalIds, incoming: &WireExternalIds) {
     if target.mal.is_none() {
         target.mal = incoming.mal;
     }

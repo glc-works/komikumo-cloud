@@ -3959,6 +3959,13 @@ async fn follow_item_redirects(
     items: &mut [UserListItemInput],
 ) -> Result<(), sqlx::Error> {
     let ids: Vec<String> = items.iter().map(|i| i.work_id.clone()).collect();
+    // Waits for a merge in progress and holds off new ones, so the IDs stay valid until commit.
+    sqlx::query(
+        "SELECT 1 FROM canonical_works WHERE work_id = ANY($1) ORDER BY work_id FOR KEY SHARE",
+    )
+    .bind(&ids)
+    .execute(&mut *conn)
+    .await?;
     let moved = redirects(conn, &ids).await?;
     for item in items {
         if let Some(work_id) = moved.get(&item.work_id) {
