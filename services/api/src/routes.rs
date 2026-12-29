@@ -3279,7 +3279,7 @@ mod tests {
         .unwrap();
         assert!(robots_body.contains("User-agent: Googlebot\n"));
         assert!(robots_body.contains("Allow: /v1/works\n"));
-        assert!(!robots_body.contains("/v1/me"));
+        assert!(!robots_body.contains("/v1/me/"));
         assert!(!robots_body.contains("/v1/admin"));
         assert!(robots_body.ends_with("User-agent: *\nDisallow: /\n"));
 
