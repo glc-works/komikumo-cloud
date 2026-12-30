@@ -55,8 +55,8 @@ use self::lists::{
 
 const COMMENT_RATE_WINDOW: Duration = Duration::from_secs(60);
 const COMMENT_RATE_MAX_PER_WINDOW: usize = 5;
-const MEDIA_RATE_WINDOW: Duration = Duration::from_secs(300);
-const MEDIA_RATE_MAX_PER_WINDOW: usize = 120;
+pub(crate) const MEDIA_RATE_WINDOW: Duration = Duration::from_secs(300);
+pub(crate) const MEDIA_RATE_MAX_PER_WINDOW: usize = 120;
 const CHAPTER_SYNC_RATE_WINDOW: Duration = Duration::from_secs(60);
 const CHAPTER_SYNC_RATE_MAX_PER_WINDOW: usize = 60;
 const ENRICH_RATE_WINDOW: Duration = Duration::from_secs(60);
@@ -77,16 +77,20 @@ const WRITE_RATE_MAX_PER_WINDOW: usize = 60;
 const INSPECT_SITE_RATE_WINDOW: Duration = Duration::from_secs(60);
 const INSPECT_SITE_RATE_MAX_PER_WINDOW: usize = 12;
 pub const INSPECT_SITE_MAX_CONCURRENT: usize = 8;
-const LIST_WORKS_MAX_LIMIT: usize = 60;
+pub(crate) const LIST_WORKS_MAX_LIMIT: usize = 60;
 const LIST_WORKS_ANON_MAX_OFFSET: usize = 1_800;
-const LIST_WORKS_AUTH_MAX_OFFSET: usize = 10_000;
-const MAX_SEARCH_QUERY_CHARS: usize = 120;
+pub(crate) const LIST_WORKS_AUTH_MAX_OFFSET: usize = 10_000;
+pub(crate) const MAX_SEARCH_QUERY_CHARS: usize = 120;
 const ADMIN_CHAPTERS_MAX_LIMIT: usize = 100;
 const ADMIN_CHAPTERS_MAX_OFFSET: usize = 1_000_000;
 const ADMIN_PROPOSALS_LIMIT: usize = 25;
 const ADMIN_TELEMETRY_MAX_DAYS: u16 = 365;
 
-fn check_read_rate(state: &AppState, headers: &HeaderMap, viewer_sub: Option<&str>) -> bool {
+pub(crate) fn check_read_rate(
+    state: &AppState,
+    headers: &HeaderMap,
+    viewer_sub: Option<&str>,
+) -> bool {
     match viewer_sub {
         Some(sub) => state.rate_limiter.allow(
             &format!("read:sub:{sub}"),
@@ -101,7 +105,7 @@ fn check_read_rate(state: &AppState, headers: &HeaderMap, viewer_sub: Option<&st
     }
 }
 
-fn check_write_rate(state: &AppState, actor_sub: &str, scope: &str) -> bool {
+pub(crate) fn check_write_rate(state: &AppState, actor_sub: &str, scope: &str) -> bool {
     state.rate_limiter.allow(
         &format!("write:{scope}:{actor_sub}"),
         WRITE_RATE_MAX_PER_WINDOW,
@@ -222,8 +226,8 @@ pub struct ListCreatorSeriesQuery {
 }
 
 // CORS_ALLOWED_ORIGIN is a comma-separated list; unset or blank means any origin (local dev); deploy/compose.yaml sets it.
-fn cors_layer(origins: Option<String>) -> CorsLayer {
-    let parsed: Vec<header::HeaderValue> = origins
+fn parse_origins(origins: Option<String>) -> Vec<header::HeaderValue> {
+    origins
         .map(|list| {
             list.split(',')
                 .map(str::trim)
@@ -234,11 +238,14 @@ fn cors_layer(origins: Option<String>) -> CorsLayer {
                 })
                 .collect()
         })
-        .unwrap_or_default();
-    let allow = if parsed.is_empty() {
+        .unwrap_or_default()
+}
+
+fn cors_layer(origins: Vec<header::HeaderValue>) -> CorsLayer {
+    let allow = if origins.is_empty() {
         AllowOrigin::any()
     } else {
-        AllowOrigin::list(parsed)
+        AllowOrigin::list(origins)
     };
     CorsLayer::new()
         .allow_origin(allow)
@@ -247,7 +254,8 @@ fn cors_layer(origins: Option<String>) -> CorsLayer {
 }
 
 pub fn build_router(state: AppState) -> Router {
-    let cors = cors_layer(std::env::var("CORS_ALLOWED_ORIGIN").ok());
+    let origins = parse_origins(std::env::var("CORS_ALLOWED_ORIGIN").ok());
+    let cors = cors_layer(origins.clone());
     let metrics_handle = Arc::clone(&state.metrics);
 
     let media_upload_route = Router::new()
@@ -258,10 +266,28 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/works/contribute-batch", post(contribute_works_batch))
         .layer(DefaultBodyLimit::max(MAX_BATCH_CONTRIBUTE_BODY_BYTES));
 
+    let mcp_route = Router::new()
+        .route(
+            "/mcp",
+            post(crate::mcp::handle_mcp_post)
+                .get(crate::mcp::mcp_method_not_allowed)
+                .delete(crate::mcp::mcp_method_not_allowed),
+        )
+        .layer(DefaultBodyLimit::max(crate::mcp::MCP_MAX_BODY_BYTES))
+        .layer(from_fn_with_state(origins.into(), crate::mcp::check_origin));
+
     let api = Router::new()
         .route("/health", get(health))
         .route("/metrics", get(get_metrics))
         .route("/robots.txt", get(api_robots_txt))
+        .route(
+            "/.well-known/oauth-protected-resource",
+            get(crate::mcp::oauth_protected_resource_metadata),
+        )
+        .route(
+            "/.well-known/oauth-protected-resource/mcp",
+            get(crate::mcp::oauth_protected_resource_metadata),
+        )
         .route("/v1/stats", get(get_stats))
         .route("/v1/sitemap", get(get_sitemap))
         .route("/v1/admin/overview", get(get_admin_overview))
@@ -362,6 +388,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/plugins/inspect-site", post(inspect_plugin_site))
         .merge(media_upload_route)
         .merge(batch_contribute_route)
+        .merge(mcp_route)
         .layer(axum::middleware::from_fn_with_state(
             metrics_handle,
             track_http_metrics,
@@ -1518,9 +1545,9 @@ mod tests {
     async fn cors_allows_only_the_configured_origins() {
         let app: Router = Router::new()
             .route("/", get(|| async {}))
-            .layer(cors_layer(Some(
+            .layer(cors_layer(parse_origins(Some(
                 "https://komikumo.com, https://app.komikumo.com, https://msync.glcode.id, https://msync-app.glcode.id".into(),
-            )));
+            ))));
         for (origin, allowed) in [
             ("https://komikumo.com", true),
             ("https://app.komikumo.com", true),
@@ -1684,6 +1711,7 @@ mod tests {
             issuer: Some("https://accounts.example.invalid".into()),
             audience: None,
             userinfo_url: None,
+            mcp_resource: crate::auth::mcp_resource_for(None),
             allow_dev_bearer: false,
         };
         let app = build_router(test_state(strict_cfg));
@@ -5600,11 +5628,12 @@ mod tests {
 
     #[tokio::test]
     async fn cors_filters_empty_entries_without_panicking() {
-        let app: Router = Router::new()
-            .route("/", get(|| async {}))
-            .layer(cors_layer(Some(
-                "https://komikumo.com, , https://www.komikumo.com, ".into(),
-            )));
+        let app: Router =
+            Router::new()
+                .route("/", get(|| async {}))
+                .layer(cors_layer(parse_origins(Some(
+                    "https://komikumo.com, , https://www.komikumo.com, ".into(),
+                ))));
         for (origin, allowed) in [
             ("https://komikumo.com", true),
             ("https://www.komikumo.com", true),
@@ -5622,7 +5651,7 @@ mod tests {
         // Blank string falls back cleanly to AllowOrigin::any()
         let open_app: Router = Router::new()
             .route("/", get(|| async {}))
-            .layer(cors_layer(Some(" , ".into())));
+            .layer(cors_layer(parse_origins(Some(" , ".into()))));
         let res = open_app
             .oneshot(
                 Request::get("/")
@@ -6231,6 +6260,730 @@ mod tests {
         assert_eq!(
             proxied_metrics_res.headers().get(header::WWW_AUTHENTICATE),
             Some(&axum::http::HeaderValue::from_static("Bearer"))
+        );
+    }
+
+    async fn mcp_post(
+        app: &Router,
+        token: Option<&str>,
+        payload: serde_json::Value,
+    ) -> axum::response::Response {
+        let mut req = Request::builder()
+            .method("POST")
+            .uri("/mcp")
+            .header("host", "api.komikumo.com")
+            .header("x-forwarded-proto", "https")
+            .header("content-type", "application/json");
+        if let Some(tok) = token {
+            req = req.header("authorization", format!("Bearer {tok}"));
+        }
+        app.clone()
+            .oneshot(req.body(Body::from(payload.to_string())).unwrap())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn mcp_rejects_browser_origins_outside_the_allowlist() {
+        let app = |origins: &str| -> Router {
+            Router::new()
+                .route("/mcp", post(|| async {}))
+                .layer(from_fn_with_state(
+                    parse_origins(Some(origins.into())).into(),
+                    crate::mcp::check_origin,
+                ))
+        };
+        for (allowlist, origin, status) in [
+            ("https://komikumo.com", None, StatusCode::OK),
+            (
+                "https://komikumo.com",
+                Some("https://komikumo.com"),
+                StatusCode::OK,
+            ),
+            (
+                "https://komikumo.com",
+                Some("https://evil.example"),
+                StatusCode::FORBIDDEN,
+            ),
+            ("https://komikumo.com", Some("null"), StatusCode::FORBIDDEN),
+            ("", Some("http://localhost:3000"), StatusCode::OK),
+        ] {
+            let mut req = Request::post("/mcp");
+            if let Some(origin) = origin {
+                req = req.header("origin", origin);
+            }
+            let res = app(allowlist)
+                .oneshot(req.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(res.status(), status, "{allowlist:?} {origin:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn mcp_rejects_unsupported_protocol_version_header() {
+        let app = build_router(test_state(OidcConfig::dev_only()));
+        for (method, version, status) in [
+            ("ping", None, StatusCode::OK),
+            ("ping", Some("2025-06-18"), StatusCode::OK),
+            ("ping", Some("2099-01-01"), StatusCode::BAD_REQUEST),
+            ("initialize", Some("2099-01-01"), StatusCode::OK),
+        ] {
+            let mut req = Request::post("/mcp").header("authorization", "Bearer dev:mcp-user");
+            if let Some(version) = version {
+                req = req.header("mcp-protocol-version", version);
+            }
+            let body = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": method});
+            let res = app
+                .clone()
+                .oneshot(req.body(Body::from(body.to_string())).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(res.status(), status, "{method} {version:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn mcp_oauth_metadata_and_auth_challenge() {
+        let app = build_router(test_state(OidcConfig::dev_only()));
+
+        // 1. RFC 9728 Protected Resource Metadata on both standard paths
+        for path in [
+            "/.well-known/oauth-protected-resource",
+            "/.well-known/oauth-protected-resource/mcp",
+        ] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(path)
+                        .header("host", "api.komikumo.com")
+                        .header("x-forwarded-proto", "https")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            let meta: serde_json::Value =
+                serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes())
+                    .unwrap();
+            assert_eq!(meta["resource"], "https://api.komikumo.com/mcp");
+            assert_eq!(
+                meta["authorization_servers"][0],
+                "https://account.glcode.id"
+            );
+            assert_eq!(meta["bearer_methods_supported"][0], "header");
+            assert_eq!(
+                meta["scopes_supported"],
+                serde_json::json!(["openid", "profile"])
+            );
+        }
+
+        // 2. Unauthenticated POST /mcp returns 401 with RFC 9728 WWW-Authenticate header
+        let unauth = mcp_post(
+            &app,
+            None,
+            serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}),
+        )
+        .await;
+        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+        let www_auth = unauth
+            .headers()
+            .get(header::WWW_AUTHENTICATE)
+            .and_then(|v| v.to_str().ok())
+            .expect("WWW-Authenticate header");
+        assert!(www_auth.contains(
+            "resource_metadata=\"https://api.komikumo.com/.well-known/oauth-protected-resource/mcp\""
+        ));
+        assert!(www_auth.contains("scope=\"openid profile\""));
+        assert_eq!(
+            unauth
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+
+        // 3. Authenticated GET /mcp returns 405 Method Not Allowed
+        let get_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/mcp")
+                    .header("authorization", "Bearer dev:mcp-user")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(get_res.status(), StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(
+            get_res
+                .headers()
+                .get(header::ALLOW)
+                .and_then(|v| v.to_str().ok()),
+            Some("POST, OPTIONS")
+        );
+
+        // 4. initialize + notifications/initialized + ping + tools/list
+        let init_res = mcp_post(
+            &app,
+            Some("dev:mcp-user"),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": { "protocolVersion": "2025-06-18" }
+            }),
+        )
+        .await;
+        assert_eq!(init_res.status(), StatusCode::OK);
+        let init_json: serde_json::Value =
+            serde_json::from_slice(&init_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(init_json["result"]["protocolVersion"], "2025-06-18");
+        assert_eq!(init_json["result"]["serverInfo"]["name"], "komikumo-mcp");
+
+        let notif_res = mcp_post(
+            &app,
+            Some("dev:mcp-user"),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/initialized"
+            }),
+        )
+        .await;
+        assert_eq!(notif_res.status(), StatusCode::ACCEPTED);
+
+        let list_res = mcp_post(
+            &app,
+            Some("dev:mcp-user"),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/list"
+            }),
+        )
+        .await;
+        assert_eq!(list_res.status(), StatusCode::OK);
+        let list_json: serde_json::Value =
+            serde_json::from_slice(&list_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        let tools = list_json["result"]["tools"].as_array().unwrap();
+        assert!(tools.iter().any(|t| t["name"] == "komikumo_upload_media"));
+        assert!(tools.iter().any(|t| t["name"] == "komikumo_create_series"));
+        assert!(tools
+            .iter()
+            .any(|t| t["name"] == "komikumo_publish_chapter"));
+        assert!(tools.iter().any(|t| t["name"] == "komikumo_search_catalog"));
+    }
+
+    #[tokio::test]
+    async fn pg_api_mcp_creator_publish_and_catalog_lifecycle() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let (bluelock_id, _, _) = seed_pg_catalog_fixtures(&store).await;
+        let alice = "dev:mcp-alice-creator";
+        let bob = "dev:mcp-bob-other";
+
+        for path in [
+            "/.well-known/oauth-protected-resource",
+            "/.well-known/oauth-protected-resource/mcp",
+        ] {
+            let res = app
+                .clone()
+                .oneshot(Request::get(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "{path}");
+            let meta: serde_json::Value =
+                serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes())
+                    .unwrap();
+            assert_eq!(meta["resource"], "https://api.komikumo.com/mcp");
+        }
+
+        // 1. whoami + catalog search + library read over PostgreSQL
+        let who_res = mcp_post(
+            &app,
+            Some(alice),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "tools/call",
+                "params": { "name": "komikumo_whoami", "arguments": {} }
+            }),
+        )
+        .await;
+        assert_eq!(who_res.status(), StatusCode::OK);
+        let who_json: serde_json::Value =
+            serde_json::from_slice(&who_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(who_json["result"]["isError"], false);
+        assert!(who_json["result"]["structuredContent"]["sub"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty()));
+
+        let search_res = mcp_post(
+            &app,
+            Some(alice),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 11,
+                "method": "tools/call",
+                "params": {
+                    "name": "komikumo_search_catalog",
+                    "arguments": { "q": "Blue Lock", "limit": 5 }
+                }
+            }),
+        )
+        .await;
+        assert_eq!(search_res.status(), StatusCode::OK);
+        let search_json: serde_json::Value =
+            serde_json::from_slice(&search_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(search_json["result"]["isError"], false);
+        assert_eq!(
+            search_json["result"]["structuredContent"]["works"][0]["canonicalTitle"],
+            "Blue Lock"
+        );
+
+        let upsert_lib = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/v1/me/library/{bluelock_id}"))
+                    .header("authorization", format!("Bearer {alice}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"status":"reading","chaptersRead":42}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(upsert_lib.status(), StatusCode::OK);
+
+        let lib_res = mcp_post(
+            &app,
+            Some(alice),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 12,
+                "method": "tools/call",
+                "params": {
+                    "name": "komikumo_list_my_library",
+                    "arguments": { "status": "reading" }
+                }
+            }),
+        )
+        .await;
+        let lib_json: serde_json::Value =
+            serde_json::from_slice(&lib_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(lib_json["result"]["isError"], false);
+        assert_eq!(
+            lib_json["result"]["structuredContent"]["entries"][0]["work"]["workId"],
+            bluelock_id
+        );
+
+        // 2. Upload media: reject non-image bytes, accept valid PNG base64
+        let bad_upload = mcp_post(
+            &app,
+            Some(alice),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 13,
+                "method": "tools/call",
+                "params": {
+                    "name": "komikumo_upload_media",
+                    "arguments": { "dataBase64": "SGVsbG8gd29ybGQh" }
+                }
+            }),
+        )
+        .await;
+        let bad_upload_json: serde_json::Value =
+            serde_json::from_slice(&bad_upload.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(bad_upload_json["result"]["isError"], true);
+
+        const ONE_BY_ONE_PNG_DATA_URI: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        let cover_res = mcp_post(
+            &app,
+            Some(alice),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 14,
+                "method": "tools/call",
+                "params": {
+                    "name": "komikumo_upload_media",
+                    "arguments": { "dataBase64": ONE_BY_ONE_PNG_DATA_URI }
+                }
+            }),
+        )
+        .await;
+        let cover_json: serde_json::Value =
+            serde_json::from_slice(&cover_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(cover_json["result"]["isError"], false);
+        let cover_asset_id = cover_json["result"]["structuredContent"]["assetId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(cover_asset_id.starts_with("ast_"));
+
+        // 3. Create series requires originalWorkAttested=true
+        let unattested_res = mcp_post(
+            &app,
+            Some(alice),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 15,
+                "method": "tools/call",
+                "params": {
+                    "name": "komikumo_create_series",
+                    "arguments": {
+                        "title": "Panduan Komik Komikumo",
+                        "originalWorkAttested": false
+                    }
+                }
+            }),
+        )
+        .await;
+        let unattested_json: serde_json::Value = serde_json::from_slice(
+            &unattested_res
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes(),
+        )
+        .unwrap();
+        assert_eq!(unattested_json["result"]["isError"], true);
+
+        // A series that is refused leaves no work behind in the catalog.
+        let works_before = store.stats().await.unwrap().work_count;
+        let stolen_cover = mcp_post(
+            &app,
+            Some(bob),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 100,
+                "method": "tools/call",
+                "params": {
+                    "name": "komikumo_create_series",
+                    "arguments": {
+                        "title": "Komik Dengan Sampul Orang Lain",
+                        "coverAssetId": cover_asset_id,
+                        "originalWorkAttested": true
+                    }
+                }
+            }),
+        )
+        .await;
+        let stolen_json: serde_json::Value =
+            serde_json::from_slice(&stolen_cover.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(stolen_json["result"]["isError"], true);
+        assert_eq!(store.stats().await.unwrap().work_count, works_before);
+
+        // The catalog would show a draft to everyone, so it is refused before anything is written.
+        let draft_series = mcp_post(
+            &app,
+            Some(alice),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 101,
+                "method": "tools/call",
+                "params": {
+                    "name": "komikumo_create_series",
+                    "arguments": { "title": "Komik Rahasia", "originalWorkAttested": true, "visibility": "draft" }
+                }
+            }),
+        )
+        .await;
+        let draft_series: serde_json::Value =
+            serde_json::from_slice(&draft_series.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(draft_series["result"]["isError"], true);
+        assert_eq!(store.stats().await.unwrap().work_count, works_before);
+
+        let create_res = mcp_post(
+            &app,
+            Some(alice),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 16,
+                "method": "tools/call",
+                "params": {
+                    "name": "komikumo_create_series",
+                    "arguments": {
+                        "title": "Panduan Komik Komikumo",
+                        "synopsis": "Komik tutorial resmi bersama Kumo.",
+                        "lang": "id",
+                        "status": "ongoing",
+                        "tags": ["Tutorial", "Slice of Life"],
+                        "coverAssetId": format!(" {cover_asset_id} "),
+                        "originalWorkAttested": true,
+                        "visibility": "published"
+                    }
+                }
+            }),
+        )
+        .await;
+        let create_json: serde_json::Value =
+            serde_json::from_slice(&create_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(create_json["result"]["isError"], false);
+        let series_id = create_json["result"]["structuredContent"]["seriesId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let slug = create_json["result"]["structuredContent"]["slug"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let work_id = create_json["result"]["structuredContent"]["workId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let created_work = store.get_work(&work_id, None).await.unwrap().unwrap();
+        assert!(created_work.cover_url.is_some());
+
+        // 4. Cross-user update must be rejected (Forbidden), owner update succeeds
+        let bob_update = mcp_post(
+            &app,
+            Some(bob),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 17,
+                "method": "tools/call",
+                "params": {
+                    "name": "komikumo_update_series",
+                    "arguments": {
+                        "seriesId": series_id,
+                        "synopsis": "Hijacked"
+                    }
+                }
+            }),
+        )
+        .await;
+        let bob_update_json: serde_json::Value =
+            serde_json::from_slice(&bob_update.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(bob_update_json["result"]["isError"], true);
+
+        let alice_update = mcp_post(
+            &app,
+            Some(alice),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 18,
+                "method": "tools/call",
+                "params": {
+                    "name": "komikumo_update_series",
+                    "arguments": {
+                        "seriesId": series_id,
+                        "synopsis": "Baca, Sesuai Ritmemu — Panduan Komik Komikumo."
+                    }
+                }
+            }),
+        )
+        .await;
+        let alice_update_json: serde_json::Value =
+            serde_json::from_slice(&alice_update.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(alice_update_json["result"]["isError"], false);
+        assert_eq!(
+            alice_update_json["result"]["structuredContent"]["synopsis"],
+            "Baca, Sesuai Ritmemu — Panduan Komik Komikumo."
+        );
+
+        // 5. Upload chapter page + publish chapter + verify synced work_chapters
+        let page_res = mcp_post(
+            &app,
+            Some(alice),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 19,
+                "method": "tools/call",
+                "params": {
+                    "name": "komikumo_upload_media",
+                    "arguments": { "dataBase64": ONE_BY_ONE_PNG_DATA_URI }
+                }
+            }),
+        )
+        .await;
+        let page_json: serde_json::Value =
+            serde_json::from_slice(&page_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        let page_asset_id = page_json["result"]["structuredContent"]["assetId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let pub_res = mcp_post(
+            &app,
+            Some(alice),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 20,
+                "method": "tools/call",
+                "params": {
+                    "name": "komikumo_publish_chapter",
+                    "arguments": {
+                        "seriesId": series_id,
+                        "chapterNumber": 1.0,
+                        "title": "Halo, Komikumo!",
+                        "pageAssetIds": [page_asset_id],
+                        "originalWorkAttested": true,
+                        "visibility": "published"
+                    }
+                }
+            }),
+        )
+        .await;
+        let pub_json: serde_json::Value =
+            serde_json::from_slice(&pub_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(pub_json["result"]["isError"], false);
+        let chapter_id = pub_json["result"]["structuredContent"]["chapterId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        assert!(pub_json["result"]["structuredContent"]["warning"].is_null());
+
+        let too_high = mcp_post(
+            &app,
+            Some(alice),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 102,
+                "method": "tools/call",
+                "params": {
+                    "name": "komikumo_publish_chapter",
+                    "arguments": { "seriesId": series_id, "chapterNumber": 100001, "title": "Terlalu tinggi", "pageAssetIds": [page_asset_id], "originalWorkAttested": true }
+                }
+            }),
+        )
+        .await;
+        let too_high: serde_json::Value =
+            serde_json::from_slice(&too_high.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(too_high["result"]["isError"], true);
+
+        let work_ch_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/v1/works/{work_id}/chapters"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(work_ch_res.status(), StatusCode::OK);
+        let work_chapters: WorkChaptersResponse =
+            serde_json::from_slice(&work_ch_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(work_chapters.chapters.len(), 1);
+        assert_eq!(work_chapters.chapters[0].chapter_title, "Halo, Komikumo!");
+
+        // 6. List mine + get detail by slug
+        let list_mine = mcp_post(
+            &app,
+            Some(alice),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 21,
+                "method": "tools/call",
+                "params": {
+                    "name": "komikumo_list_creator_series",
+                    "arguments": { "mine": true }
+                }
+            }),
+        )
+        .await;
+        let list_mine_json: serde_json::Value =
+            serde_json::from_slice(&list_mine.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(
+            list_mine_json["result"]["structuredContent"]["series"][0]["seriesId"],
+            series_id
+        );
+
+        let detail_res = mcp_post(
+            &app,
+            Some(alice),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 22,
+                "method": "tools/call",
+                "params": {
+                    "name": "komikumo_get_creator_series",
+                    "arguments": { "idOrSlug": slug }
+                }
+            }),
+        )
+        .await;
+        let detail_json: serde_json::Value =
+            serde_json::from_slice(&detail_res.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(
+            detail_json["result"]["structuredContent"]["chapters"][0]["chapterId"],
+            chapter_id
+        );
+
+        // 7. Cross-user chapter delete fails; owner delete succeeds
+        let bob_del = mcp_post(
+            &app,
+            Some(bob),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 23,
+                "method": "tools/call",
+                "params": {
+                    "name": "komikumo_delete_chapter",
+                    "arguments": {
+                        "seriesId": series_id,
+                        "chapterId": chapter_id
+                    }
+                }
+            }),
+        )
+        .await;
+        let bob_del_json: serde_json::Value =
+            serde_json::from_slice(&bob_del.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(bob_del_json["result"]["isError"], true);
+
+        let alice_del = mcp_post(
+            &app,
+            Some(alice),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 24,
+                "method": "tools/call",
+                "params": {
+                    "name": "komikumo_delete_chapter",
+                    "arguments": {
+                        "seriesId": series_id,
+                        "chapterId": chapter_id
+                    }
+                }
+            }),
+        )
+        .await;
+        let alice_del_json: serde_json::Value =
+            serde_json::from_slice(&alice_del.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(alice_del_json["result"]["isError"], false);
+        assert_eq!(
+            alice_del_json["result"]["structuredContent"]["deleted"],
+            true
         );
     }
 }
