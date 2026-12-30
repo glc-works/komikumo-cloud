@@ -314,9 +314,9 @@ function buildWorkBodyHtml(work) {
     metaParts.push(`${work.chapterCount} chapter`);
   }
   const metaLine = metaParts.length > 0 ? `<p>${escapeHtml(metaParts.join(" · "))}</p>` : "";
-  const synopsisClean = work.synopsis
-    ? truncateText(work.synopsis, 600)
-    : `Sinopsis, rating pembaca, dan diskusi per chapter untuk ${work.canonicalTitle} di katalog komunitas Komikumo.`;
+  const synopsisClean =
+    truncateText(work.synopsis || "", 600) ||
+    `Sinopsis, rating pembaca, dan diskusi per chapter untuk ${work.canonicalTitle} di katalog komunitas Komikumo.`;
   const tagsHtml =
     Array.isArray(work.tags) && work.tags.length > 0
       ? `<section><h2>Genre &amp; Tag</h2><ul>${work.tags
@@ -387,7 +387,7 @@ async function handleWorkRoute(workId, search, template, apiOrigin, fetchImpl, c
     template,
     {
       title: `${data.canonicalTitle} — Komikumo`,
-      description: truncateText(data.synopsis || fallbackDesc, 160),
+      description: truncateText(data.synopsis || "", 160) || truncateText(fallbackDesc, 160),
       robots: noindex ? NOINDEX_ROBOTS : INDEX_ROBOTS,
       canonicalUrl,
       ogType: "article",
@@ -431,12 +431,11 @@ async function handleListRoute(slug, template, apiOrigin, fetchImpl, isHead) {
   const coverUrl = !list.isNsfw && Array.isArray(list.previewCovers) ? list.previewCovers[0] : null;
   const itemLines = items
     .slice(0, 30)
-    .map((item) => {
-      const itemTitle = item.canonicalTitle || item.title || item.workId;
-      return item.workId
-        ? `<li><a href="/work/${encodeURIComponent(item.workId)}">${escapeHtml(itemTitle)}</a></li>`
-        : `<li>${escapeHtml(itemTitle)}</li>`;
-    })
+    .filter((item) => item?.work?.workId)
+    .map(
+      ({ work }) =>
+        `<li><a href="/work/${encodeURIComponent(work.workId)}">${escapeHtml(work.canonicalTitle || work.workId)}</a></li>`,
+    )
     .join("");
   const bodyHtml =
     `<main style="max-width:720px;margin:0 auto;padding:24px">` +

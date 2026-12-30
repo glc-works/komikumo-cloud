@@ -952,7 +952,9 @@ export function App() {
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const updated = (await res.json()) as WorkSummary;
-      setSelected(updated);
+      // A slower answer to the page's own request would bring the old rating back.
+      if (updated.workId === routeWorkId) loadedRouteWorkIdRef.current = routeWorkId;
+      setSelected({ ...updated, noindex: selected.noindex });
       setReviewText("");
       setStatusMsg(`Saved ★ ${stars}`);
       worksCacheRef.current.clear();

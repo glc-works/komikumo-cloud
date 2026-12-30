@@ -86,7 +86,7 @@ impl AnilistIdentity {
     }
 
     /// Ignores name order and co-authors: "Oda Eiichiro" is "Eiichiro Oda".
-    fn wrote(&self, author: Option<&str>) -> bool {
+    pub fn wrote(&self, author: Option<&str>) -> bool {
         let (Some(a), Some(b)) = (self.author.as_deref(), author) else {
             return false;
         };

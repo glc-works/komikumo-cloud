@@ -5922,6 +5922,11 @@ mod tests {
             panic!("expected postgres backend");
         };
         let pool = pg.pool();
+        // Rows from before the column existed, to see which ones the migration marks.
+        sqlx::raw_sql("ALTER TABLE canonical_works DROP COLUMN creator_original")
+            .execute(&pool)
+            .await
+            .unwrap();
         sqlx::query(
             r#"
             INSERT INTO canonical_works
@@ -5930,9 +5935,10 @@ mod tests {
               ('wrk_plain', 'Plain', 'plain', 'someone', NULL, '{Action}', 1, 1),
               ('wrk_adult', 'Adult', 'adult title', 'someone', NULL, '{Romance,Hentai}', 1, 1),
               ('wrk_draft', 'Draft', 'draft', 'Cid', NULL, '{}', 1, 1),
+              ('wrk_enriched_draft', 'Enriched', 'enriched', 'cid', 30001, '{}', 1, 1),
               ('wrk_series_nsfw', 'Nsfw', 'nsfw title', 'cid', NULL, '{}', 1, 1),
               ('wrk_published', 'Published', 'published', 'cid', NULL, '{}', 1, 1),
-              ('wrk_known', 'Known', 'known', 'cid', 30002, '{}', 1, 1),
+              ('wrk_older', 'Older', 'older', 'cid', NULL, '{}', 1, 1),
               ('wrk_other_author', 'Other', 'other', 'someone', NULL, '{}', 1, 1)
             "#,
         )
@@ -5944,34 +5950,29 @@ mod tests {
             INSERT INTO creator_series
               (series_id, slug, work_id, owner_sub, author_handle, title, visibility, is_nsfw, created_at_ms, updated_at_ms)
             VALUES
-              ('s1', 's1', 'wrk_draft', 'u1', 'cid', 'Draft', 'draft', FALSE, 1, 1),
-              ('s2', 's2', 'wrk_series_nsfw', 'u1', 'cid', 'Nsfw', 'published', TRUE, 1, 1),
-              ('s3', 's3', 'wrk_published', 'u1', 'cid', 'Published', 'published', FALSE, 1, 1),
-              ('s4', 's4', 'wrk_published', 'u1', 'cid', 'Published 2', 'draft', FALSE, 1, 1),
-              ('s5', 's5', 'wrk_known', 'u1', 'cid', 'Known', 'draft', FALSE, 1, 1),
-              ('s6', 's6', 'wrk_other_author', 'u1', 'cid', 'Other', 'draft', FALSE, 1, 1)
+              ('s1', 's1', 'wrk_draft', 'u1', 'cid', 'Draft', 'draft', FALSE, 5, 5),
+              ('s2', 's2', 'wrk_enriched_draft', 'u1', 'cid', 'Enriched', 'draft', FALSE, 5, 5),
+              ('s3', 's3', 'wrk_series_nsfw', 'u1', 'cid', 'Nsfw', 'published', TRUE, 5, 5),
+              ('s4', 's4', 'wrk_published', 'u1', 'cid', 'Published', 'published', FALSE, 5, 5),
+              ('s5', 's5', 'wrk_published', 'u1', 'cid', 'Published 2', 'draft', FALSE, 5, 5),
+              ('s6', 's6', 'wrk_older', 'u1', 'cid', 'Older', 'draft', FALSE, 90000, 90000),
+              ('s7', 's7', 'wrk_other_author', 'u1', 'cid', 'Other', 'draft', FALSE, 5, 5)
             "#,
         )
         .execute(&pool)
         .await
         .unwrap();
+        // The API runs every migration at each start.
+        for _ in 0..2 {
+            sqlx::raw_sql(include_str!("../migrations/0014_creator_original.sql"))
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
 
-        let get_json = |uri: String| {
-            let app = app.clone();
-            async move {
-                let res = app
-                    .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
-                    .await
-                    .unwrap();
-                assert_eq!(res.status(), StatusCode::OK);
-                serde_json::from_slice::<serde_json::Value>(
-                    &res.into_body().collect().await.unwrap().to_bytes(),
-                )
-                .unwrap()
-            }
-        };
-
-        let sitemap = get_json("/v1/sitemap".into()).await;
+        let (status, sitemap) =
+            send(&app, "GET", "/v1/sitemap", None, serde_json::Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
         let mut listed: Vec<&str> = sitemap["works"]
             .as_array()
             .unwrap()
@@ -5979,40 +5980,123 @@ mod tests {
             .filter_map(|v| v["workId"].as_str())
             .collect();
         listed.sort_unstable();
-        // A draft by one creator must never hide a title that exists elsewhere.
-        let public = [
-            "wrk_known",
-            "wrk_other_author",
-            "wrk_plain",
-            "wrk_published",
-        ];
-        assert_eq!(listed, public);
+        // A draft by one creator must never hide a title that was already there.
+        assert_eq!(
+            listed,
+            [
+                "wrk_older",
+                "wrk_other_author",
+                "wrk_plain",
+                "wrk_published"
+            ]
+        );
         assert_eq!(sitemap["totalWorks"], 4);
-
-        for id in public {
-            let work = get_json(format!("/v1/works/{id}")).await;
-            assert_eq!(work["workId"], id);
-            assert!(work.get("noindex").is_none(), "{id}");
-        }
-        for id in ["wrk_adult", "wrk_draft", "wrk_series_nsfw"] {
-            let work = get_json(format!("/v1/works/{id}")).await;
-            assert_eq!(work["noindex"], true, "{id}");
+        for (id, noindex) in [
+            ("wrk_plain", false),
+            ("wrk_adult", true),
+            ("wrk_draft", true),
+            ("wrk_enriched_draft", true),
+            ("wrk_series_nsfw", true),
+            ("wrk_published", false),
+            ("wrk_older", false),
+            ("wrk_other_author", false),
+        ] {
+            assert_eq!(is_noindex(&app, id).await, noindex, "{id}");
         }
 
         // Deleting the series must not bring its work back into search.
         let creators = CreatorBackend::postgres(pool);
-        for series in ["s1", "s3", "s4", "s5", "s6"] {
+        for series in ["s1", "s4", "s5", "s6", "s7"] {
             creators.delete_series(series, "u1").await.unwrap();
         }
         for (id, noindex) in [
             ("wrk_draft", true),
             ("wrk_published", true),
-            ("wrk_known", false),
+            ("wrk_older", false),
             ("wrk_other_author", false),
         ] {
-            let work = get_json(format!("/v1/works/{id}")).await;
-            assert_eq!(work["noindex"] == true, noindex, "{id}");
+            assert_eq!(is_noindex(&app, id).await, noindex, "{id}");
         }
+    }
+
+    async fn is_noindex(app: &Router, work_id: &str) -> bool {
+        let uri = format!("/v1/works/{work_id}");
+        let (status, work) = send(app, "GET", &uri, None, serde_json::Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(work["workId"], work_id);
+        work["noindex"] == true
+    }
+
+    #[tokio::test]
+    async fn pg_api_creator_drafts_stay_apart_from_published_comics_with_the_same_title() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let creator = Some("creator_alice_123456");
+        let draft = |title: &str| {
+            serde_json::json!({
+                "title": title,
+                "synopsis": "Not ready for readers.",
+                "visibility": "draft",
+                "originalWorkAttested": true
+            })
+        };
+
+        // The title is already in the catalog without an author, so the draft must not hide it.
+        let known = submit_title(&app, "Known Stub", serde_json::json!({})).await;
+        let long_ago = "UPDATE canonical_works SET created_at_ms = 1 WHERE work_id = $1";
+        let CatalogBackend::Postgres(pg) = store.as_ref() else {
+            panic!("expected postgres backend");
+        };
+        sqlx::query(long_ago)
+            .bind(&known)
+            .execute(&pg.pool())
+            .await
+            .unwrap();
+        let (status, series) = send(
+            &app,
+            "POST",
+            "/v1/creators/series",
+            creator,
+            draft("Known Stub"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(series["workId"], known.as_str());
+        assert!(!is_noindex(&app, &known).await);
+
+        let (status, series) = send(
+            &app,
+            "POST",
+            "/v1/creators/series",
+            creator,
+            draft("Love Letter"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let original = series["workId"].as_str().unwrap();
+        assert!(is_noindex(&app, original).await);
+
+        // AniList and readers know another comic by that name.
+        let published = anilist_record(77001, "Love Letter", "Mika Tan", &[]);
+        store
+            .enrich_work_metadata(original, published.clone(), None)
+            .await
+            .unwrap();
+        let ids = serde_json::json!({
+            "fingerprint": {
+                "normalizedTitle": "love letter",
+                "externalIds": { "anilist": 77001 }
+            }
+        });
+        assert_eq!(submit_title(&app, "Love Letter", ids).await, original);
+        let work = store.get_work(original, None).await.unwrap().unwrap();
+        assert_eq!(work.external_ids.and_then(|ids| ids.anilist), None);
+
+        let seeded = store.upsert_seeded_work(published).await.unwrap().unwrap();
+        assert_ne!(seeded, original);
+        assert!(!is_noindex(&app, &seeded).await);
+        assert!(is_noindex(&app, original).await);
     }
 
     #[tokio::test]

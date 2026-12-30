@@ -151,7 +151,7 @@ test("/l/:slug honors public indexability vs private/NSFW noindex and redirects 
             isNsfw: false,
             previewCovers: ["https://api.komikumo.com/v1/media/covers/c1"],
           },
-          items: [{ workId: "wrk_1", canonicalTitle: "Vinland Saga" }],
+          items: [{ work: { workId: "wrk_1", canonicalTitle: "Vinland Saga" }, position: 0 }],
         }),
         { status: 200 },
       );
@@ -181,7 +181,7 @@ test("/l/:slug honors public indexability vs private/NSFW noindex and redirects 
   assert.equal(pubRes.headers.get("x-robots-tag"), null);
   const pubHtml = await pubRes.text();
   assert.ok(pubHtml.includes('<link rel="canonical" href="https://komikumo.com/l/top-seinen" />'));
-  assert.ok(pubHtml.includes("Vinland Saga"));
+  assert.ok(pubHtml.includes('<li><a href="/work/wrk_1">Vinland Saga</a></li>'));
 
   const nsfwRes = await handleEdgeRequest(
     new Request("https://komikumo.com/l/secret-vault"),
@@ -567,4 +567,24 @@ test("a synopsis made of endless labels cannot stall the edge worker", async () 
   );
   assert.equal(res.status, 200);
   assert.ok(performance.now() - started < 1000);
+});
+
+test("a synopsis made only of site labels falls back to a description of the title", async () => {
+  const res = await handleEdgeRequest(
+    new Request("https://komikumo.com/work/wrk_stars"),
+    makeEnv(),
+    {},
+    async () =>
+      new Response(
+        JSON.stringify({
+          workId: "wrk_stars",
+          canonicalTitle: "Star Title",
+          synopsis: "★★★★✬ 9.15",
+        }),
+        { status: 200 },
+      ),
+  );
+  const html = await res.text();
+  assert.match(html, /name="description" content="[^"]*Star Title/);
+  assert.match(html, /<h2>Sinopsis<\/h2><p>[^<]*Star Title/);
 });

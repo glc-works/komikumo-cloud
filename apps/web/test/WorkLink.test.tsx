@@ -37,4 +37,16 @@ describe("WorkLink", () => {
     expect(seen).toEqual([false, false, false, false]);
     expect(onOpen).toHaveBeenCalledTimes(2);
   });
+
+  test("offline samples open in the app and link to no page", async () => {
+    const onOpen = vi.fn();
+    render(
+      <WorkLink workId="preview-frieren" className="catalog-card" onOpen={onOpen}>
+        Sample
+      </WorkLink>,
+    );
+    expect(screen.queryByRole("link")).toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Sample" }));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
 });

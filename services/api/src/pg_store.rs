@@ -38,31 +38,18 @@ use crate::store::{
     MAX_SYNC_CATEGORIES_BATCH, PRIVATE_INDEX_TAGS,
 };
 
-/// True for works `w` that search engines should skip; `$1` is `PRIVATE_INDEX_TAGS`. Besides adult
-/// works, these are creator originals with no public series, or whose series was deleted. An original has the creator as author
-/// and is unknown to trackers and sources, so nobody can hide a real title by drafting its name.
+/// True for works `w` that search engines should skip; `$1` is `PRIVATE_INDEX_TAGS`. These are adult
+/// works, and creators' own comics without a public series.
 macro_rules! kept_from_search_sql {
     () => {
         r#"(
             EXISTS (SELECT 1 FROM unnest(w.canonical_tags) AS t WHERE LOWER(BTRIM(t)) = ANY($1))
             OR (
-                w.mal_id IS NULL AND w.anilist_id IS NULL AND w.kitsu_id IS NULL
-                AND w.mangadex_id IS NULL AND w.mangaupdates_id IS NULL
-                AND (
-                    w.creator_withdrawn
-                    OR EXISTS (
-                        SELECT 1 FROM creator_series cs
-                        WHERE cs.work_id = w.work_id
-                          AND LOWER(BTRIM(cs.author_handle)) = LOWER(BTRIM(w.author))
-                    )
-                )
+                w.creator_original
                 AND NOT EXISTS (
                     SELECT 1 FROM creator_series cs
                     WHERE cs.work_id = w.work_id
                       AND cs.visibility = 'published' AND cs.is_nsfw = FALSE
-                )
-                AND NOT EXISTS (
-                    SELECT 1 FROM work_source_availability sa WHERE sa.work_id = w.work_id
                 )
             )
         )"#
@@ -82,7 +69,7 @@ const MIGRATION_0010: &str = include_str!("../migrations/0010_catalog_and_librar
 const MIGRATION_0011: &str = include_str!("../migrations/0011_catalog_proposals.sql");
 const MIGRATION_0012: &str = include_str!("../migrations/0012_perf_rollups_and_tag_keys.sql");
 const MIGRATION_0013: &str = include_str!("../migrations/0013_work_redirects.sql");
-const MIGRATION_0014: &str = include_str!("../migrations/0014_creator_withdrawn.sql");
+const MIGRATION_0014: &str = include_str!("../migrations/0014_creator_original.sql");
 
 /// Holds a PostgreSQL session advisory lock on a dedicated pooled connection until released or dropped.
 pub struct PgAdvisoryLock {
@@ -214,7 +201,23 @@ impl PgCatalogStore {
         let matched_id = if verified_owner.is_some() {
             verified_owner
         } else {
-            match match_candidates(&mut tx, &query, &candidates).await? {
+            let mut found = match_candidates(&mut tx, &query, &candidates).await?;
+            if let Some(m) = found.as_mut().filter(|m| m.agrees) {
+                // A creator's own comic may share its title with a published one.
+                let someone_elses_original: bool = sqlx::query_scalar(
+                    r#"
+                    SELECT creator_original AND normalized_author IS DISTINCT FROM $2
+                    FROM canonical_works WHERE work_id = $1
+                    "#,
+                )
+                .bind(&m.work_id)
+                .bind(query.author.as_deref())
+                .fetch_optional(&mut *tx)
+                .await?
+                .unwrap_or(false);
+                m.agrees = !someone_elses_original;
+            }
+            match found {
                 Some(found) if !found.agrees && !verified => return Ok(found.work_id),
                 Some(found) if !found.agrees => None,
                 found => found.map(|m| m.work_id),
@@ -1450,22 +1453,22 @@ impl PgCatalogStore {
         touch_updated_at: bool,
     ) -> Result<Option<WorkSummary>, sqlx::Error> {
         let identity = AnilistIdentity::new(&enrichment);
-        let Some(work) = sqlx::query(&format!(
-            "SELECT {CANDIDATE_COLUMNS} FROM canonical_works w WHERE w.work_id = $1"
+        let Some(row) = sqlx::query(&format!(
+            "SELECT {CANDIDATE_COLUMNS}, w.creator_original FROM canonical_works w WHERE w.work_id = $1"
         ))
         .bind(work_id)
         .fetch_optional(&self.pool)
         .await?
-        .map(row_to_candidate)
-        .transpose()?
         else {
             return Ok(None);
         };
-        if !identity.describes(
-            &work.titles[0],
-            work.normalized_author.as_deref(),
-            &work.ids,
-        ) {
+        let creator_original: bool = row.try_get("creator_original")?;
+        let work = row_to_candidate(row)?;
+        let author = work.normalized_author.as_deref();
+        if !identity.describes(&work.titles[0], author, &work.ids)
+            // A creator's own comic may share its title with a published one.
+            || (creator_original && !identity.wrote(author))
+        {
             return self.get_work(work_id, viewer_sub).await;
         }
 

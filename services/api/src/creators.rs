@@ -479,6 +479,7 @@ impl CreatorBackend {
                 count
             }
             Self::Postgres(pool) => {
+                let mut tx = pool.begin().await.map_err(|_| CreatorError::Db)?;
                 sqlx::query(
                     r#"
                     INSERT INTO creator_series (
@@ -505,9 +506,26 @@ impl CreatorBackend {
                 .bind(req.is_nsfw)
                 .bind(&visibility)
                 .bind(ts)
-                .execute(pool)
+                .execute(&mut *tx)
                 .await
                 .map_err(|_| CreatorError::Db)?;
+
+                // Marks the work as the creator's own only when this request added it to the catalog,
+                // so nobody can hide a title that was already there by drafting its name.
+                sqlx::query(
+                    r#"
+                    UPDATE canonical_works SET creator_original = TRUE
+                    WHERE work_id = $1 AND LOWER(BTRIM(author)) = LOWER(BTRIM($2))
+                      AND $3 - created_at_ms BETWEEN 0 AND 60000
+                    "#,
+                )
+                .bind(&work_id)
+                .bind(author_handle)
+                .bind(ts)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| CreatorError::Db)?;
+                tx.commit().await.map_err(|_| CreatorError::Db)?;
 
                 let count: i64 = sqlx::query_scalar(
                     "SELECT COUNT(*) FROM creator_follows WHERE creator_sub = $1",
@@ -1105,26 +1123,12 @@ impl CreatorBackend {
                 if db_owner != owner_sub {
                     return Err(CreatorError::Forbidden);
                 }
-                let mut tx = pool.begin().await.map_err(|_| CreatorError::Db)?;
-                // The catalog keeps the work, so note that its creator took it back.
-                sqlx::query(
-                    r#"
-                    UPDATE canonical_works w SET creator_withdrawn = TRUE
-                    FROM creator_series cs
-                    WHERE cs.series_id = $1 AND cs.work_id = w.work_id
-                      AND LOWER(BTRIM(cs.author_handle)) = LOWER(BTRIM(w.author))
-                    "#,
-                )
-                .bind(series_id)
-                .execute(&mut *tx)
-                .await
-                .map_err(|_| CreatorError::Db)?;
                 sqlx::query("DELETE FROM creator_series WHERE series_id = $1")
                     .bind(series_id)
-                    .execute(&mut *tx)
+                    .execute(pool)
                     .await
                     .map_err(|_| CreatorError::Db)?;
-                tx.commit().await.map_err(|_| CreatorError::Db)
+                Ok(())
             }
         }
     }

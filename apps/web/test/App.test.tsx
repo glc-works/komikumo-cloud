@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { App } from "../src/App";
@@ -183,6 +183,31 @@ describe("App links to /work/:id", () => {
     await waitFor(() => expect(api.workCalls(FIRST.workId)).toHaveLength(1));
     sendWork(Response.json({ ...FIRST, userRating: 4, averageRating: 4, ratingCount: 731 }));
     expect(await screen.findByText("(731)")).toBeInTheDocument();
+  });
+
+  test("a rating saved during a slow page request stays on screen", async () => {
+    setStoredToken("reader-token");
+    embedWork(FIRST);
+    let sendWork: (res: Response) => void = () => {};
+    const api = mockApi({
+      [`/v1/works/${FIRST.workId}`]: () =>
+        new Promise<Response>((resolve) => {
+          sendWork = resolve;
+        }),
+      [`/v1/works/${FIRST.workId}/rating`]: () =>
+        Response.json({ ...FIRST, userRating: 5, averageRating: 5, ratingCount: 732 }),
+    });
+    render(<App />);
+
+    await findTitle(FIRST.canonicalTitle);
+    await waitFor(() => expect(api.workCalls(FIRST.workId)).toHaveLength(1));
+    const form = document.querySelector("form.stack");
+    if (!form) throw new Error("no rating form");
+    fireEvent.submit(form);
+    expect(await screen.findByText("(732)")).toBeInTheDocument();
+
+    await act(async () => sendWork(Response.json({ ...FIRST, ratingCount: 731 })));
+    expect(screen.getByText("(732)")).toBeInTheDocument();
   });
 
   test("a trending copy never replaces the title that is already open", async () => {
