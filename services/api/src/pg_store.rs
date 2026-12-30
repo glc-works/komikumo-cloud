@@ -86,6 +86,15 @@ impl PgAdvisoryLock {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Submitter {
+    Reader,
+    /// Someone adding a comic of their own.
+    Creator,
+    /// AniList data, whose IDs can be trusted.
+    Seeder,
+}
+
 #[derive(Clone)]
 pub struct PgCatalogStore {
     pool: PgPool,
@@ -158,9 +167,26 @@ impl PgCatalogStore {
         req: WorkResolveRequest,
         viewer_sub: Option<&str>,
     ) -> Result<WorkSummary, sqlx::Error> {
+        self.resolve_from(Submitter::Reader, req, viewer_sub).await
+    }
+
+    pub async fn resolve_creator_original(
+        &self,
+        req: WorkResolveRequest,
+        viewer_sub: Option<&str>,
+    ) -> Result<WorkSummary, sqlx::Error> {
+        self.resolve_from(Submitter::Creator, req, viewer_sub).await
+    }
+
+    async fn resolve_from(
+        &self,
+        from: Submitter,
+        req: WorkResolveRequest,
+        viewer_sub: Option<&str>,
+    ) -> Result<WorkSummary, sqlx::Error> {
         let mut last_err = None;
         for attempt in 0..2 {
-            match self.resolve_or_create_tx(&req, false).await {
+            match self.resolve_or_create_tx(&req, from).await {
                 Ok(work_id) => {
                     return self
                         .get_work(&work_id, viewer_sub)
@@ -176,13 +202,13 @@ impl PgCatalogStore {
         Err(last_err.unwrap_or(sqlx::Error::RowNotFound))
     }
 
-    /// `verified` marks AniList data from the seeder, which may merge into the work holding its ID
-    /// under any title but never into one whose IDs differ. Everyone else merges only when title and
-    /// IDs agree.
+    /// Only `Submitter::Seeder` may merge into the work holding its ID under any title, though never
+    /// into one whose IDs differ. Everyone else merges only when title and IDs agree. A reader whose
+    /// submission doesn't agree gets the matching work unchanged; the others get a work of their own.
     async fn resolve_or_create_tx(
         &self,
         req: &WorkResolveRequest,
-        verified: bool,
+        from: Submitter,
     ) -> Result<String, sqlx::Error> {
         let query = WorkQuery::from_request(req);
         let clean_author = sanitize_author(req.author.as_deref());
@@ -196,29 +222,15 @@ impl PgCatalogStore {
         let candidates = exact_candidates(&mut tx, &query).await?;
         let verified_owner = candidates
             .iter()
-            .find(|c| verified && ids_overlap(&c.ids, &query.ids))
+            .find(|c| from == Submitter::Seeder && ids_overlap(&c.ids, &query.ids))
             .map(|c| c.work_id.clone());
         let matched_id = if verified_owner.is_some() {
             verified_owner
         } else {
-            let mut found = match_candidates(&mut tx, &query, &candidates).await?;
-            if let Some(m) = found.as_mut().filter(|m| m.agrees) {
-                // A creator's own comic may share its title with a published one.
-                let someone_elses_original: bool = sqlx::query_scalar(
-                    r#"
-                    SELECT creator_original AND normalized_author IS DISTINCT FROM $2
-                    FROM canonical_works WHERE work_id = $1
-                    "#,
-                )
-                .bind(&m.work_id)
-                .bind(query.author.as_deref())
-                .fetch_optional(&mut *tx)
-                .await?
-                .unwrap_or(false);
-                m.agrees = !someone_elses_original;
-            }
-            match found {
-                Some(found) if !found.agrees && !verified => return Ok(found.work_id),
+            match match_candidates(&mut tx, &query, &candidates).await? {
+                Some(found) if !found.agrees && from == Submitter::Reader => {
+                    return Ok(found.work_id)
+                }
                 Some(found) if !found.agrees => None,
                 found => found.map(|m| m.work_id),
             }
@@ -291,9 +303,9 @@ impl PgCatalogStore {
                     work_id, canonical_title, normalized_title, normalized_author,
                     author, synopsis, status, release_year, cover_url,
                     mal_id, anilist_id, kitsu_id, mangadex_id, mangaupdates_id,
-                    canonical_tags, created_at_ms, updated_at_ms
+                    canonical_tags, created_at_ms, updated_at_ms, creator_original
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16, $17)
                 "#,
             )
             .bind(&new_id)
@@ -312,6 +324,7 @@ impl PgCatalogStore {
             .bind(incoming.mangaupdates.as_deref())
             .bind(&clean_tags)
             .bind(now)
+            .bind(from == Submitter::Creator)
             .execute(&mut *tx)
             .await?;
             sqlx::query("DELETE FROM catalog_proposals WHERE dedupe_key = $1")
@@ -1453,21 +1466,21 @@ impl PgCatalogStore {
         touch_updated_at: bool,
     ) -> Result<Option<WorkSummary>, sqlx::Error> {
         let identity = AnilistIdentity::new(&enrichment);
-        let Some(row) = sqlx::query(&format!(
-            "SELECT {CANDIDATE_COLUMNS}, w.creator_original FROM canonical_works w WHERE w.work_id = $1"
+        let Some(work) = sqlx::query(&format!(
+            "SELECT {CANDIDATE_COLUMNS} FROM canonical_works w WHERE w.work_id = $1"
         ))
         .bind(work_id)
         .fetch_optional(&self.pool)
         .await?
+        .map(row_to_candidate)
+        .transpose()?
         else {
             return Ok(None);
         };
-        let creator_original: bool = row.try_get("creator_original")?;
-        let work = row_to_candidate(row)?;
         let author = work.normalized_author.as_deref();
         if !identity.describes(&work.titles[0], author, &work.ids)
             // A creator's own comic may share its title with a published one.
-            || (creator_original && !identity.wrote(author))
+            || (work.creator_original && !identity.wrote(author))
         {
             return self.get_work(work_id, viewer_sub).await;
         }
@@ -3761,7 +3774,7 @@ impl PgCatalogStore {
 
         let mut work_id = None;
         for attempt in 0..2 {
-            match self.resolve_or_create_tx(&req, true).await {
+            match self.resolve_or_create_tx(&req, Submitter::Seeder).await {
                 Ok(id) => {
                     work_id = Some(id);
                     break;
@@ -3864,7 +3877,7 @@ async fn known_titles(pool: &PgPool, work_id: &str) -> Result<Vec<String>, sqlx:
 
 const CANDIDATE_COLUMNS: &str = r#"
     w.work_id, w.normalized_title, w.normalized_author,
-    w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id,
+    w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id, w.creator_original,
     ARRAY(SELECT a.normalized_alias FROM work_aliases a WHERE a.work_id = w.work_id) AS aliases
 "#;
 
@@ -3882,6 +3895,7 @@ fn row_to_candidate(row: sqlx::postgres::PgRow) -> Result<WorkCandidate, sqlx::E
             mangadex: row.try_get("mangadex_id")?,
             mangaupdates: row.try_get("mangaupdates_id")?,
         },
+        creator_original: row.try_get("creator_original")?,
     })
 }
 
@@ -3938,7 +3952,8 @@ async fn match_candidates(
             WHEN $2::TEXT IS NOT NULL AND w.normalized_author = $2 THEN 0.72
             ELSE 0.84
         END
-        ORDER BY similarity(w.normalized_title, $1) DESC
+        ORDER BY (w.creator_original AND w.normalized_author IS DISTINCT FROM $2::TEXT),
+            similarity(w.normalized_title, $1) DESC
         LIMIT 1
         "#
     ))

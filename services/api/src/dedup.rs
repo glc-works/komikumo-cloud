@@ -350,6 +350,7 @@ mod tests {
                 anilist,
                 ..Default::default()
             },
+            creator_original: false,
         }
     }
 

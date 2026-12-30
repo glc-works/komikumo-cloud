@@ -6044,15 +6044,6 @@ mod tests {
 
         // The title is already in the catalog without an author, so the draft must not hide it.
         let known = submit_title(&app, "Known Stub", serde_json::json!({})).await;
-        let long_ago = "UPDATE canonical_works SET created_at_ms = 1 WHERE work_id = $1";
-        let CatalogBackend::Postgres(pg) = store.as_ref() else {
-            panic!("expected postgres backend");
-        };
-        sqlx::query(long_ago)
-            .bind(&known)
-            .execute(&pg.pool())
-            .await
-            .unwrap();
         let (status, series) = send(
             &app,
             "POST",
@@ -6097,6 +6088,37 @@ mod tests {
         assert_ne!(seeded, original);
         assert!(!is_noindex(&app, &seeded).await);
         assert!(is_noindex(&app, original).await);
+
+        // From now on readers' apps mean the published comic, whose chapters stay off the draft.
+        let chapters = serde_json::json!({ "chapters": [{ "chapterNumber": 1.0 }] });
+        assert_eq!(submit_title(&app, "Love Letter", chapters).await, seeded);
+        let work = store.get_work(original, None).await.unwrap().unwrap();
+        assert_eq!(work.chapter_count, 0);
+
+        // Another creator's comic of that name must not open the first one's draft to search.
+        let first = send(
+            &app,
+            "POST",
+            "/v1/creators/series",
+            creator,
+            draft("Moon Garden"),
+        )
+        .await
+        .1;
+        let mut published_too = draft("Moon Garden");
+        published_too["visibility"] = "published".into();
+        let second = send(
+            &app,
+            "POST",
+            "/v1/creators/series",
+            Some("creator_bob_123456"),
+            published_too,
+        )
+        .await
+        .1;
+        assert_ne!(first["workId"], second["workId"]);
+        assert!(is_noindex(&app, first["workId"].as_str().unwrap()).await);
+        assert!(!is_noindex(&app, second["workId"].as_str().unwrap()).await);
     }
 
     #[tokio::test]

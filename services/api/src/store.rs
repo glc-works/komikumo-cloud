@@ -581,7 +581,7 @@ impl CatalogStore {
         self.resolve_inner(req, viewer_sub, false)
     }
 
-    /// See `PgCatalogStore::resolve_or_create_tx` for `verified`.
+    /// `verified` is `Submitter::Seeder` in `PgCatalogStore::resolve_or_create_tx`.
     fn resolve_inner(
         &self,
         req: WorkResolveRequest,
@@ -2880,6 +2880,18 @@ impl CatalogBackend {
         }
     }
 
+    /// Like `resolve_or_create`, for a comic its own creator adds.
+    pub async fn resolve_creator_original(
+        &self,
+        req: WorkResolveRequest,
+        viewer_sub: Option<&str>,
+    ) -> Result<WorkSummary, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.resolve_or_create(req, viewer_sub)),
+            Self::Postgres(pg) => pg.resolve_creator_original(req, viewer_sub).await,
+        }
+    }
+
     pub async fn find_work(&self, query: &WorkQuery) -> Result<Option<WorkMatch>, sqlx::Error> {
         match self {
             Self::Memory(s) => Ok(s.find_work(query)),
@@ -3470,6 +3482,7 @@ fn to_candidate(work: &WorkRecord) -> WorkCandidate {
         normalized_author: work.normalized_author.clone(),
         titles,
         ids: work.external_ids.clone(),
+        creator_original: false,
     }
 }
 

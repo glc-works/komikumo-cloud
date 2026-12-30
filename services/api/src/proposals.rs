@@ -70,6 +70,21 @@ pub struct WorkCandidate {
     /// Normalized canonical title first, then aliases.
     pub titles: Vec<String>,
     pub ids: WireExternalIds,
+    /// Added by a creator as their own comic, which may share its title with a published one.
+    pub creator_original: bool,
+}
+
+impl WorkCandidate {
+    fn is_someone_elses_original(&self, query: &WorkQuery) -> bool {
+        self.creator_original && self.normalized_author != query.author
+    }
+
+    /// A title alone may still mean the creator's comic. Another author or a tracker ID does not.
+    fn is_another_comic(&self, query: &WorkQuery) -> bool {
+        self.is_someone_elses_original(query)
+            && !ids_overlap(&self.ids, &query.ids)
+            && (query.author.is_some() || query.ids != WireExternalIds::default())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,8 +134,13 @@ pub fn pick_match(query: &WorkQuery, candidates: &[WorkCandidate]) -> Option<Wor
     let chosen = candidates
         .iter()
         .find(|c| has_id(c) && has_title(c))
-        .or_else(|| candidates.iter().find(has_title))
-        .or_else(|| candidates.iter().find(has_id))?;
+        .or_else(|| {
+            candidates
+                .iter()
+                .find(|c| has_title(c) && !c.is_someone_elses_original(query))
+        })
+        .or_else(|| candidates.iter().find(has_id))
+        .or_else(|| candidates.iter().find(has_title))?;
 
     let ids_owned_elsewhere = candidates
         .iter()
@@ -129,6 +149,7 @@ pub fn pick_match(query: &WorkQuery, candidates: &[WorkCandidate]) -> Option<Wor
     Some(WorkMatch {
         work_id: chosen.work_id.clone(),
         agrees: !ids_owned_elsewhere
+            && !chosen.is_another_comic(query)
             && !ids_conflict(&chosen.ids, &query.ids)
             && title_fits(&query.title, &chosen.titles, same_author),
         ids_owned_elsewhere,
@@ -139,7 +160,7 @@ pub fn pick_match(query: &WorkQuery, candidates: &[WorkCandidate]) -> Option<Wor
 pub fn similar_match(query: &WorkQuery, candidate: &WorkCandidate) -> WorkMatch {
     WorkMatch {
         work_id: candidate.work_id.clone(),
-        agrees: !ids_conflict(&candidate.ids, &query.ids),
+        agrees: !candidate.is_another_comic(query) && !ids_conflict(&candidate.ids, &query.ids),
         ids_owned_elsewhere: false,
     }
 }
@@ -297,6 +318,7 @@ mod tests {
                 anilist,
                 ..Default::default()
             },
+            creator_original: false,
         }
     }
 
@@ -372,5 +394,41 @@ mod tests {
         assert!(!similar_match(&query("one piece x", Some(1)), &one_piece).agrees);
         assert!(similar_match(&query("one piece x", None), &one_piece).agrees);
         assert_eq!(pick_match(&query("bleach", None), &[]), None);
+    }
+
+    #[test]
+    fn a_creators_own_comic_stays_apart_from_a_published_one() {
+        let mut original = work("cid", &["love letter"], None);
+        original.normalized_author = Some("cid".into());
+        original.creator_original = true;
+        let published = work("pub", &["love letter"], Some(77001));
+        let by = |author: &str| WorkQuery {
+            author: Some(author.into()),
+            ..query("love letter", None)
+        };
+        let pick = |q: &WorkQuery, works: &[WorkCandidate]| {
+            let m = pick_match(q, works).unwrap();
+            (m.work_id, m.agrees)
+        };
+
+        let both = [original.clone(), published];
+        assert_eq!(
+            pick(&query("love letter", None), &both),
+            ("pub".into(), true)
+        );
+        assert_eq!(pick(&by("mika tan"), &both), ("pub".into(), true));
+        assert_eq!(pick(&by("cid"), &both), ("cid".into(), true));
+
+        let alone = &both[..1];
+        assert_eq!(
+            pick(&query("love letter", None), alone),
+            ("cid".into(), true)
+        );
+        assert_eq!(pick(&by("mika tan"), alone), ("cid".into(), false));
+        assert_eq!(
+            pick(&query("love letter", Some(77001)), alone),
+            ("cid".into(), false)
+        );
+        assert!(!similar_match(&by("mika tan"), &original).agrees);
     }
 }
