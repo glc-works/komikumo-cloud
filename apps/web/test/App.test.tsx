@@ -20,6 +20,8 @@ const FIRST = makeWork("wrk_first", "The Player Hides His Past");
 const SIMILAR = makeWork("wrk_similar", "A Similar Story");
 const NOT_FOUND = () => new Response("", { status: 404 });
 
+const EMPTY_ANSWER = { works: [], genres: [], comments: [], reviews: [], chapters: [] };
+
 type Handler = (init?: RequestInit) => Response | Promise<Response>;
 
 /** Answers API paths from `routes`; everything else is an empty catalog. */
@@ -31,7 +33,7 @@ function mockApi(routes: Record<string, Handler>) {
       const path = new URL(input instanceof Request ? input.url : input.toString()).pathname;
       calls.push({ path, headers: new Headers(init?.headers) });
       const handler = routes[path];
-      return handler ? handler(init) : Response.json({ works: [], genres: [] });
+      return handler ? handler(init) : Response.json(EMPTY_ANSWER);
     }),
   );
   return {
