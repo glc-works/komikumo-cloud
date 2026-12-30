@@ -234,6 +234,18 @@ impl PgCatalogStore {
                 found => found.map(|m| m.work_id),
             }
         };
+        if let (Submitter::Creator, Some(id)) = (from, &matched_id) {
+            // The catalog has no drafts, so a draft must not fill in a title that was already there.
+            let own: bool = sqlx::query_scalar(
+                "SELECT creator_original FROM canonical_works WHERE work_id = $1",
+            )
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if !own {
+                return Ok(id.clone());
+            }
+        }
         let WorkQuery {
             title: norm_title,
             author: norm_author,

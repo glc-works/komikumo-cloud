@@ -249,7 +249,8 @@ pub async fn merge_works(
         r#"
         DELETE FROM canonical_works WHERE work_id = $1
         RETURNING mal_id, anilist_id, kitsu_id, mangadex_id, mangaupdates_id, author,
-                  normalized_author, synopsis, status, release_year, cover_url, canonical_tags
+                  normalized_author, synopsis, status, release_year, cover_url, canonical_tags,
+                  creator_original
         "#,
     )
     .bind(from)
@@ -270,7 +271,8 @@ pub async fn merge_works(
             release_year = COALESCE(release_year, $11),
             cover_url = COALESCE(cover_url, $12),
             canonical_tags = CASE WHEN cardinality(canonical_tags) = 0 THEN $13 ELSE canonical_tags END,
-            updated_at_ms = $14
+            updated_at_ms = $14,
+            creator_original = creator_original AND $15
         WHERE work_id = $1
         "#,
     )
@@ -288,6 +290,7 @@ pub async fn merge_works(
     .bind(old.try_get::<Option<String>, _>("cover_url")?)
     .bind(old.try_get::<Vec<String>, _>("canonical_tags")?)
     .bind(now)
+    .bind(old.try_get::<bool, _>("creator_original")?)
     .execute(&mut *conn)
     .await?;
     sqlx::query(

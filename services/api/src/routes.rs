@@ -6046,6 +6046,29 @@ mod tests {
         ] {
             assert_eq!(is_noindex(&app, id).await, noindex, "{id}");
         }
+
+        // A public work stays public when it is merged into a creator's deleted one.
+        sqlx::query(
+            r#"
+            INSERT INTO canonical_works
+              (work_id, canonical_title, normalized_title, author, normalized_author, creator_original, created_at_ms, updated_at_ms)
+            VALUES
+              ('wrk_was_original', 'Same Comic', 'same comic', 'Mika Tan', 'mika tan', TRUE, 1, 1),
+              ('wrk_same_public', 'Same Comic', 'same comic', 'Mika Tan', 'mika tan', FALSE, 2, 2)
+            "#,
+        )
+        .execute(&pg.pool())
+        .await
+        .unwrap();
+        assert!(is_noindex(&app, "wrk_was_original").await);
+        let record = anilist_record(77002, "Same Comic", "Mika Tan", &[]);
+        let merged = store
+            .enrich_work_metadata("wrk_same_public", record, None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(merged.work_id, "wrk_was_original");
+        assert!(!is_noindex(&app, "wrk_was_original").await);
     }
 
     async fn is_noindex(app: &Router, work_id: &str) -> bool {
@@ -6084,13 +6107,15 @@ mod tests {
         assert_eq!(status, StatusCode::CREATED);
         assert_eq!(series["workId"], known.as_str());
         assert!(!is_noindex(&app, &known).await);
+        let work = store.get_work(&known, None).await.unwrap().unwrap();
+        assert_eq!((work.author, work.synopsis), (None, None));
 
         let (status, series) = send(
             &app,
             "POST",
             "/v1/creators/series",
             creator,
-            draft("Love Letter"),
+            draft("The Love Letter From Yesterday"),
         )
         .await;
         assert_eq!(status, StatusCode::CREATED);
@@ -6098,18 +6123,18 @@ mod tests {
         assert!(is_noindex(&app, original).await);
 
         // AniList and readers know another comic by that name.
-        let published = anilist_record(77001, "Love Letter", "Mika Tan", &[]);
+        let published = anilist_record(77001, "The Love Letter From Yesterday", "Mika Tan", &[]);
         store
             .enrich_work_metadata(original, published.clone(), None)
             .await
             .unwrap();
         let ids = serde_json::json!({
             "fingerprint": {
-                "normalizedTitle": "love letter",
+                "normalizedTitle": "the love letter from yesterday",
                 "externalIds": { "anilist": 77001 }
             }
         });
-        let submitted = submit_title(&app, "Love Letter", ids).await;
+        let submitted = submit_title(&app, "The Love Letter From Yesterday", ids).await;
         assert_ne!(submitted, original);
         let work = store.get_work(original, None).await.unwrap().unwrap();
         assert_eq!(work.external_ids.and_then(|ids| ids.anilist), None);
@@ -6121,9 +6146,31 @@ mod tests {
 
         // From now on readers' apps mean the published comic, whose chapters stay off the draft.
         let chapters = serde_json::json!({ "chapters": [{ "chapterNumber": 1.0 }] });
-        assert_eq!(submit_title(&app, "Love Letter", chapters).await, seeded);
+        assert_eq!(
+            submit_title(&app, "The Love Letter From Yesterday", chapters).await,
+            seeded
+        );
         let work = store.get_work(original, None).await.unwrap().unwrap();
         assert_eq!(work.chapter_count, 0);
+
+        let nearly = "The Love Letters From Yesterday";
+        assert_eq!(
+            submit_title(&app, nearly, serde_json::json!({})).await,
+            seeded
+        );
+        let check = serde_json::json!({
+            "items": [{ "key": "same", "normalizedTitle": "the love letter from yesterday" }]
+        });
+        let (status, checked) = send(
+            &app,
+            "POST",
+            "/v1/works/catalog-check",
+            Some("dev:contributor"),
+            check,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(checked["results"][0]["work"]["workId"], seeded.as_str());
 
         // Another creator's comic of that name must not open the first one's draft to search.
         let first = send(
