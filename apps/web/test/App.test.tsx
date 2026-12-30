@@ -1,16 +1,43 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { App } from "../src/App";
+import { setStoredToken } from "../src/oidc";
 
-const WORK = {
-  workId: "wrk_far_down",
-  canonicalTitle: "The Player Hides His Past",
-  averageRating: 0,
-  ratingCount: 0,
-  commentCount: 0,
-  synopsis: "Ho-young wakes up inside the game he made.",
-  tags: ["Action"],
-};
+function makeWork(workId: string, canonicalTitle: string) {
+  return {
+    workId,
+    canonicalTitle,
+    averageRating: 0,
+    ratingCount: 0,
+    commentCount: 0,
+    synopsis: `${canonicalTitle} synopsis.`,
+    tags: ["Action"],
+  };
+}
+
+const FIRST = makeWork("wrk_first", "The Player Hides His Past");
+const SIMILAR = makeWork("wrk_similar", "A Similar Story");
+const NOT_FOUND = () => new Response("", { status: 404 });
+
+type Handler = (init?: RequestInit) => Response | Promise<Response>;
+
+/** Answers API paths from `routes`; everything else is an empty catalog. */
+function mockApi(routes: Record<string, Handler>) {
+  const calls: { path: string; headers: Headers }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(input instanceof Request ? input.url : input.toString()).pathname;
+      calls.push({ path, headers: new Headers(init?.headers) });
+      const handler = routes[path];
+      return handler ? handler(init) : Response.json({ works: [], genres: [] });
+    }),
+  );
+  return {
+    workCalls: (id: string) => calls.filter((c) => c.path === `/v1/works/${id}`),
+  };
+}
 
 function embedWork(work: object) {
   const el = document.createElement("script");
@@ -20,25 +47,35 @@ function embedWork(work: object) {
   document.head.appendChild(el);
 }
 
-function canonicalHref() {
-  return document.head.querySelector('link[rel="canonical"]')?.getAttribute("href");
+const canonicalHref = () =>
+  document.head.querySelector('link[rel="canonical"]')?.getAttribute("href");
+const robots = () => document.head.querySelector('meta[name="robots"]')?.getAttribute("content");
+const findTitle = (name: string) => screen.findByRole("heading", { level: 2, name });
+
+/** What the browser does on Back: change the address, then tell the page. */
+function goBackTo(path: string) {
+  act(() => {
+    window.history.replaceState({}, "", path);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
 }
 
-describe("App direct links to /work/:id", () => {
+describe("App links to /work/:id", () => {
   beforeEach(() => {
-    window.history.replaceState({}, "", `/work/${WORK.workId}`);
+    window.history.replaceState({}, "", `/work/${FIRST.workId}`);
+    document.head.innerHTML = '<meta name="robots" content="sent by the edge worker" />';
     document.title = "Sent by the edge worker";
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
-    document.getElementById("komikumo-route-work")?.remove();
-    document.head.querySelector('link[rel="canonical"]')?.remove();
+    setStoredToken("");
+    document.head.innerHTML = "";
     window.history.replaceState({}, "", "/");
   });
 
   test("shows the work from the page itself when the API cannot be reached", async () => {
-    embedWork(WORK);
+    embedWork(FIRST);
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => {
@@ -47,38 +84,108 @@ describe("App direct links to /work/:id", () => {
     );
     render(<App />);
 
-    expect((await screen.findAllByText(WORK.canonicalTitle)).length).toBeGreaterThan(0);
-    await waitFor(() => expect(document.title).toContain(WORK.canonicalTitle));
-    expect(canonicalHref()).toBe(`https://komikumo.com/work/${WORK.workId}`);
+    expect(await findTitle(FIRST.canonicalTitle)).toBeInTheDocument();
+    expect(document.title).toContain(FIRST.canonicalTitle);
+    expect(canonicalHref()).toBe(`https://komikumo.com/work/${FIRST.workId}`);
   });
 
-  test("loads a work that is not on the first catalog page and never claims to be the homepage", async () => {
+  test("loads a work that is not in the catalog and never claims to be the homepage", async () => {
     let sendWork: (res: Response) => void = () => {};
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((input: RequestInfo | URL) => {
-        const url = input instanceof Request ? input.url : input.toString();
-        if (url.endsWith(`/v1/works/${WORK.workId}`)) {
-          return new Promise<Response>((resolve) => {
-            sendWork = resolve;
-          });
-        }
-        return Promise.resolve(Response.json({ works: [], genres: [] }));
-      }),
-    );
+    const api = mockApi({
+      [`/v1/works/${FIRST.workId}`]: () =>
+        new Promise<Response>((resolve) => {
+          sendWork = resolve;
+        }),
+    });
     render(<App />);
 
-    await waitFor(() =>
-      expect(fetch).toHaveBeenCalledWith(
-        expect.stringContaining(`/v1/works/${WORK.workId}`),
-        expect.anything(),
-      ),
-    );
+    await waitFor(() => expect(api.workCalls(FIRST.workId)).toHaveLength(1));
     expect(document.title).toBe("Sent by the edge worker");
     expect(canonicalHref()).toBeUndefined();
 
-    sendWork(Response.json(WORK));
-    await waitFor(() => expect(document.title).toContain(WORK.canonicalTitle));
-    expect(canonicalHref()).toBe(`https://komikumo.com/work/${WORK.workId}`);
+    sendWork(Response.json(FIRST));
+    expect(await findTitle(FIRST.canonicalTitle)).toBeInTheDocument();
+    expect(canonicalHref()).toBe(`https://komikumo.com/work/${FIRST.workId}`);
+  });
+
+  test("a missing work says so and keeps the server's noindex head", async () => {
+    mockApi({ [`/v1/works/${FIRST.workId}`]: NOT_FOUND });
+    render(<App />);
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(robots()).toBe("sent by the edge worker");
+    expect(canonicalHref()).toBeUndefined();
+  });
+
+  test("Back from a similar title shows the first title again", async () => {
+    const user = userEvent.setup();
+    embedWork(FIRST);
+    mockApi({
+      [`/v1/works/${FIRST.workId}`]: () => Response.json(FIRST),
+      [`/v1/works/${FIRST.workId}/details`]: () =>
+        Response.json({ workId: FIRST.workId, similarWorks: [SIMILAR] }),
+    });
+    render(<App />);
+    await findTitle(FIRST.canonicalTitle);
+
+    const link = await screen.findByRole("link", { name: new RegExp(SIMILAR.canonicalTitle) });
+    expect(link).toHaveAttribute("href", `/work/${SIMILAR.workId}`);
+    await user.click(link);
+    expect(await findTitle(SIMILAR.canonicalTitle)).toBeInTheDocument();
+    expect(window.location.pathname).toBe(`/work/${SIMILAR.workId}`);
+
+    goBackTo(`/work/${FIRST.workId}`);
+    expect(await findTitle(FIRST.canonicalTitle)).toBeInTheDocument();
+    await waitFor(() => expect(canonicalHref()).toBe(`https://komikumo.com/work/${FIRST.workId}`));
+  });
+
+  test("closing the title returns to the homepage and its own head", async () => {
+    const user = userEvent.setup();
+    embedWork(FIRST);
+    mockApi({});
+    render(<App />);
+    await findTitle(FIRST.canonicalTitle);
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(window.location.pathname).toBe("/"));
+    expect(screen.queryByRole("heading", { level: 2, name: FIRST.canonicalTitle })).toBeNull();
+    expect(canonicalHref()).toBe("https://komikumo.com/");
+  });
+
+  test("a merged work opens under its new address without repeated requests", async () => {
+    const merged = makeWork("wrk_new", "Merged Title");
+    const api = mockApi({ [`/v1/works/${FIRST.workId}`]: () => Response.json(merged) });
+    render(<App />);
+
+    expect(await findTitle(merged.canonicalTitle)).toBeInTheDocument();
+    await waitFor(() => expect(canonicalHref()).toBe("https://komikumo.com/work/wrk_new"));
+    expect(api.workCalls(FIRST.workId)).toHaveLength(1);
+  });
+
+  test("signed-in readers see the title at once, then their own copy, even if that request fails", async () => {
+    setStoredToken("reader-token");
+    embedWork(FIRST);
+    const api = mockApi({
+      [`/v1/works/${FIRST.workId}`]: () => new Response("", { status: 429 }),
+    });
+    render(<App />);
+
+    expect(await findTitle(FIRST.canonicalTitle)).toBeInTheDocument();
+    await waitFor(() => expect(api.workCalls(FIRST.workId)).toHaveLength(1));
+    expect(api.workCalls(FIRST.workId)[0].headers.get("authorization")).toBe("Bearer reader-token");
+    expect(await findTitle(FIRST.canonicalTitle)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("catalog cards are links that crawlers and new tabs can follow", async () => {
+    window.history.replaceState({}, "", "/");
+    mockApi({ "/v1/works": () => Response.json({ works: [FIRST] }) });
+    render(<App />);
+
+    const catalog = await screen.findByRole("main");
+    const card = await within(catalog).findByRole("link", {
+      name: new RegExp(FIRST.canonicalTitle),
+    });
+    expect(card).toHaveAttribute("href", `/work/${FIRST.workId}`);
   });
 });

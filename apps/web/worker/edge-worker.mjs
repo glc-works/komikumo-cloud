@@ -15,6 +15,9 @@ const FALLBACK_WORKS_PAGE_SIZE = 60;
 const FALLBACK_WORKS_MAX_PAGES = 25;
 const FALLBACK_WORKS_CONCURRENCY = 5;
 const UPSTREAM_RETRY_SECONDS = 120;
+const WORK_FRESH_MS = 5 * 60 * 1000;
+const WORK_STALE_SECONDS = 24 * 60 * 60;
+const WORK_CACHED_AT_HEADER = "X-Komikumo-Cached-At";
 
 const TRAILING_SLASH_STATIC_PAGES = new Set(PUBLIC_STATIC_ROUTES.map((r) => `${r.path}/`));
 
@@ -230,6 +233,37 @@ async function fetchJsonWithTimeout(url, fetchImpl, timeoutMs = API_TIMEOUT_MS) 
   }
 }
 
+/**
+ * Looks up a work through the edge cache. Crawlers open many titles a minute, and without the cache
+ * they would use up the API's rate limit and get 503. An older copy covers for a failing API.
+ */
+async function fetchWorkCached(url, fetchImpl, ctx) {
+  const cache = typeof caches !== "undefined" ? caches.default : null;
+  if (!cache) return fetchJsonWithTimeout(url, fetchImpl);
+  const cached = await cache.match(url);
+  const age = cached ? Date.now() - Number(cached.headers.get(WORK_CACHED_AT_HEADER)) : Infinity;
+  if (age < WORK_FRESH_MS) return { status: 200, data: await cached.json() };
+
+  const fresh = await fetchJsonWithTimeout(url, fetchImpl);
+  let update = null;
+  if (fresh.status === 200) {
+    const copy = Response.json(fresh.data, {
+      headers: {
+        "Cache-Control": `public, max-age=${WORK_STALE_SECONDS}`,
+        [WORK_CACHED_AT_HEADER]: String(Date.now()),
+      },
+    });
+    update = cache.put(url, copy);
+  } else if (fresh.status === 404) {
+    update = cache.delete(url);
+  } else if (cached) {
+    return { status: 200, data: await cached.json() };
+  }
+  if (update && ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(update);
+  else await update;
+  return fresh;
+}
+
 async function loadIndexTemplate(request, env) {
   const indexUrl = new URL("/", request.url);
   const res = await env.ASSETS.fetch(new Request(indexUrl.toString(), { method: "GET" }));
@@ -339,10 +373,11 @@ function renderNotFoundResponse(template, pathname, isHead) {
   });
 }
 
-async function handleWorkRoute(workId, template, apiOrigin, fetchImpl, isHead) {
-  const { status, data } = await fetchJsonWithTimeout(
+async function handleWorkRoute(workId, template, apiOrigin, fetchImpl, ctx, isHead) {
+  const { status, data } = await fetchWorkCached(
     `${apiOrigin}/v1/works/${encodeURIComponent(workId)}`,
     fetchImpl,
+    ctx,
   );
   if (status === 404) {
     return renderNotFoundResponse(template, `/work/${workId}`, isHead);
@@ -882,7 +917,7 @@ export async function handleEdgeRequest(request, env, ctx, fetchImpl = fetch) {
     } catch {
       return renderNotFoundResponse(template, pathname, isHead);
     }
-    return handleWorkRoute(workId, template, apiOrigin, fetchImpl, isHead);
+    return handleWorkRoute(workId, template, apiOrigin, fetchImpl, ctx, isHead);
   }
 
   const listMatch = pathname.match(/^\/l\/([^/]+)\/?$/);

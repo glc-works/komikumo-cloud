@@ -28,6 +28,10 @@ export function readEmbeddedWork(): WorkSummary | null {
   }
 }
 
+export function isSameWork(a: WorkSummary | null, b: WorkSummary): boolean {
+  return a !== null && JSON.stringify(a) === JSON.stringify(b);
+}
+
 export async function fetchWork(
   apiBase: string,
   workId: string,

@@ -376,12 +376,11 @@ pub fn build_router(state: AppState) -> Router {
         .layer(from_fn(keep_api_out_of_search))
 }
 
-/// Keeps raw API answers out of search results. Images stay eligible, since pages show them.
+/// Keeps API answers and creator uploads out of search results. Catalog covers stay eligible.
 async fn keep_api_out_of_search(req: Request, next: Next) -> axum::response::Response {
-    let path = req.uri().path();
-    let is_image = path.starts_with("/v1/media/covers/") || path.starts_with("/v1/creators/media/");
+    let is_cover = req.uri().path().starts_with("/v1/media/covers/");
     let mut response = next.run(req).await;
-    if !is_image {
+    if !is_cover {
         response
             .headers_mut()
             .insert("x-robots-tag", HeaderValue::from_static("noindex"));
@@ -605,7 +604,7 @@ async fn health(State(state): State<AppState>) -> (StatusCode, Json<serde_json::
 }
 
 /// Search engines run the site's JavaScript, so they must be able to fetch what public pages load.
-/// Everyone else stays out. `keep_api_out_of_search` stops these answers from being listed.
+/// Link previews only need the cover. `keep_api_out_of_search` stops the JSON from being listed.
 const API_ROBOTS_TXT: &str = "\
 User-agent: Googlebot
 User-agent: Bingbot
@@ -620,6 +619,16 @@ Allow: /v1/media/covers/
 Allow: /v1/genres
 Allow: /v1/rankings
 Allow: /v1/stats
+Disallow: /
+
+User-agent: facebookexternalhit
+User-agent: Twitterbot
+User-agent: LinkedInBot
+User-agent: Slackbot
+User-agent: Discordbot
+User-agent: TelegramBot
+User-agent: WhatsApp
+Allow: /v1/media/covers/
 Disallow: /
 
 User-agent: *
@@ -3286,6 +3295,7 @@ mod tests {
         // JSON answers are never listed in search results; cover images may be
         for (uri, expected) in [
             ("/v1/works", Some("noindex")),
+            ("/v1/creators/media/med_missing", Some("noindex")),
             ("/v1/media/covers/cov_missing", None),
         ] {
             let resp = app

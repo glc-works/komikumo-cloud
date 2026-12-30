@@ -70,3 +70,20 @@ test("buildRouteSeo emits CreativeWorkSeries JSON-LD with AggregateRating on /wo
     ratingCount: 42,
   });
 });
+
+test("/work/:id keeps the mirrored cover and a synopsis without Markdown once the app renders", () => {
+  const seo = buildRouteSeo({
+    page: "community",
+    lang: "id",
+    selectedWork: {
+      workId: "wrk_1",
+      title: "Mirrored",
+      synopsis: "**Year:** 2020\n---\nA **quiet** hero.",
+      coverUrl: "/v1/media/covers/cov_1",
+    },
+  });
+  assert.equal(seo.ogImage, "https://api.komikumo.com/v1/media/covers/cov_1");
+  assert.equal(seo.jsonLd.image, "https://api.komikumo.com/v1/media/covers/cov_1");
+  assert.equal(seo.description, "A quiet hero.");
+  assert.equal(seo.jsonLd.description, "A quiet hero.");
+});

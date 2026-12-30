@@ -10,6 +10,7 @@ import type { Lang } from "../lib/i18n";
 import type { WorkSummary } from "./CommunityDetail";
 import { UiSelect } from "./UiSelect";
 import { WorkCover } from "./WorkCover";
+import { WorkLink } from "./WorkLink";
 
 export interface GenreCount {
   tag: string;
@@ -416,10 +417,10 @@ export function TopRankingsSection({
 
             return (
               <li key={w.workId} className="rankings-row-wrap">
-                <button
-                  type="button"
+                <WorkLink
+                  workId={w.workId}
                   className={selectedWorkId === w.workId ? "rankings-row active" : "rankings-row"}
-                  onClick={() => onSelectWork(w)}
+                  onOpen={() => onSelectWork(w)}
                 >
                   <span className={`rankings-num${medalClass}`}>#{item.rank}</span>
                   <WorkCover
@@ -458,7 +459,7 @@ export function TopRankingsSection({
                     ) : null}
                     {chText && <span className="rankings-ch">{chText}</span>}
                   </div>
-                </button>
+                </WorkLink>
               </li>
             );
           })}

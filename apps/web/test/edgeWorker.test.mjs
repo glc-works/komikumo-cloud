@@ -465,3 +465,57 @@ test("work data embedded in the page cannot close its script tag", async () => {
   );
   assert.ok(!(await res.text()).includes("<script>alert(1)"));
 });
+
+test("works are cached at the edge, refreshed after five minutes, and served stale when the API fails", async () => {
+  const store = new Map();
+  const realNow = Date.now;
+  const realError = console.error;
+  let now = 1_000_000;
+  let calls = 0;
+  let upstream = () => Response.json({ workId: "wrk_c", canonicalTitle: "First Title" });
+  globalThis.caches = {
+    default: {
+      match: async (url) => store.get(url)?.clone(),
+      put: async (url, res) => void store.set(url, res),
+      delete: async (url) => store.delete(url),
+    },
+  };
+  Date.now = () => now;
+  console.error = () => {};
+  const open = async () => {
+    const res = await handleEdgeRequest(
+      new Request("https://komikumo.com/work/wrk_c"),
+      makeEnv(),
+      {},
+      async () => {
+        calls += 1;
+        return upstream();
+      },
+    );
+    return { status: res.status, html: await res.text() };
+  };
+  try {
+    assert.match((await open()).html, /<h1>First Title<\/h1>/);
+    await open();
+    assert.equal(calls, 1, "a second view within five minutes needs no API call");
+
+    now += 6 * 60 * 1000;
+    upstream = () => Response.json({ workId: "wrk_c", canonicalTitle: "New Title" });
+    assert.match((await open()).html, /<h1>New Title<\/h1>/);
+
+    now += 6 * 60 * 1000;
+    upstream = () => new Response("", { status: 429 });
+    const stale = await open();
+    assert.equal(stale.status, 200);
+    assert.match(stale.html, /<h1>New Title<\/h1>/);
+
+    upstream = () => new Response("", { status: 404 });
+    assert.equal((await open()).status, 404);
+    upstream = () => new Response("", { status: 500 });
+    assert.equal((await open()).status, 503, "a removed work leaves no copy behind");
+  } finally {
+    delete globalThis.caches;
+    Date.now = realNow;
+    console.error = realError;
+  }
+});

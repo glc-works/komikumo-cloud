@@ -205,6 +205,12 @@ a:hover {
   opacity: 0.85;
 }
 
+.catalog-card:hover,
+.rankings-row:hover,
+.similar-card:hover {
+  opacity: 1;
+}
+
 code {
   font-family: var(--font-mono);
   font-size: 0.84em;
