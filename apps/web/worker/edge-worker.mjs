@@ -7,6 +7,7 @@ import {
   SECURITY_HEADERS,
   SITE_ORIGIN,
 } from "./sitePolicy.mjs";
+import { cleanSynopsisForMeta } from "./synopsis.mjs";
 
 const API_TIMEOUT_MS = 4000;
 const SITEMAP_CACHE_SECONDS = 3600;
@@ -17,6 +18,7 @@ const FALLBACK_WORKS_CONCURRENCY = 5;
 const UPSTREAM_RETRY_SECONDS = 120;
 const WORK_FRESH_MS = 5 * 60 * 1000;
 const WORK_STALE_SECONDS = 24 * 60 * 60;
+const WORK_REFRESH_TIMEOUT_MS = 1500;
 const WORK_CACHED_AT_HEADER = "X-Komikumo-Cached-At";
 
 const TRAILING_SLASH_STATIC_PAGES = new Set(PUBLIC_STATIC_ROUTES.map((r) => `${r.path}/`));
@@ -53,17 +55,8 @@ function escapeXml(value) {
   return escapeHtml(value).replace(/'/g, "&apos;");
 }
 
-function stripMarkdownForMeta(text) {
-  return String(text ?? "")
-    .replace(/^[★☆✬✭✮✯\d.\s]+$/gm, " ")
-    .replace(/\*\*([^*\n]+)\*\*/g, "$1")
-    .replace(/^---+$/gm, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 function truncateText(text, maxLen = 160) {
-  const clean = stripMarkdownForMeta(text);
+  const clean = cleanSynopsisForMeta(text);
   if (clean.length <= maxLen) return clean;
   return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
 }
@@ -237,14 +230,19 @@ async function fetchJsonWithTimeout(url, fetchImpl, timeoutMs = API_TIMEOUT_MS) 
  * Looks up a work through the edge cache. Crawlers open many titles a minute, and without the cache
  * they would use up the API's rate limit and get 503. An older copy covers for a failing API.
  */
-async function fetchWorkCached(url, fetchImpl, ctx) {
+async function fetchWorkCached(workId, apiOrigin, fetchImpl, ctx) {
+  const path = `/v1/works/${encodeURIComponent(workId)}`;
+  const url = `${apiOrigin}${path}`;
+  // Not the API's own address, where browsers could be given this long-lived copy.
+  const cacheKey = `${SITE_ORIGIN}/__edge${path}`;
   const cache = typeof caches !== "undefined" ? caches.default : null;
   if (!cache) return fetchJsonWithTimeout(url, fetchImpl);
-  const cached = await cache.match(url);
+  const cached = await cache.match(cacheKey);
   const age = cached ? Date.now() - Number(cached.headers.get(WORK_CACHED_AT_HEADER)) : Infinity;
   if (age < WORK_FRESH_MS) return { status: 200, data: await cached.json() };
 
-  const fresh = await fetchJsonWithTimeout(url, fetchImpl);
+  const timeoutMs = cached ? WORK_REFRESH_TIMEOUT_MS : API_TIMEOUT_MS;
+  const fresh = await fetchJsonWithTimeout(url, fetchImpl, timeoutMs);
   let update = null;
   if (fresh.status === 200) {
     const copy = Response.json(fresh.data, {
@@ -253,9 +251,9 @@ async function fetchWorkCached(url, fetchImpl, ctx) {
         [WORK_CACHED_AT_HEADER]: String(Date.now()),
       },
     });
-    update = cache.put(url, copy);
+    update = cache.put(cacheKey, copy);
   } else if (fresh.status === 404) {
-    update = cache.delete(url);
+    update = cache.delete(cacheKey);
   } else if (cached) {
     return { status: 200, data: await cached.json() };
   }
@@ -373,27 +371,27 @@ function renderNotFoundResponse(template, pathname, isHead) {
   });
 }
 
-async function handleWorkRoute(workId, template, apiOrigin, fetchImpl, ctx, isHead) {
-  const { status, data } = await fetchWorkCached(
-    `${apiOrigin}/v1/works/${encodeURIComponent(workId)}`,
-    fetchImpl,
-    ctx,
-  );
+async function handleWorkRoute(workId, search, template, apiOrigin, fetchImpl, ctx, isHead) {
+  const { status, data } = await fetchWorkCached(workId, apiOrigin, fetchImpl, ctx);
   if (status === 404) {
     return renderNotFoundResponse(template, `/work/${workId}`, isHead);
   }
   if (status !== 200 || !data || !data.canonicalTitle) {
     return makeUpstreamErrorResponse(template, isHead);
   }
-  const canonicalId = data.workId || workId;
-  const canonicalUrl = `${SITE_ORIGIN}/work/${encodeURIComponent(canonicalId)}`;
+  if (data.workId && data.workId !== workId) {
+    // Merged into another work.
+    return makeRedirectResponse(`/work/${encodeURIComponent(data.workId)}${search}`, 301);
+  }
+  const noindex = data.noindex === true;
+  const canonicalUrl = `${SITE_ORIGIN}/work/${encodeURIComponent(workId)}`;
   const fallbackDesc = `Baca sinopsis, rating pembaca, dan diskusi per chapter untuk ${data.canonicalTitle} di katalog komunitas Komikumo.`;
   const html = applySeoToHtml(
     template,
     {
       title: `${data.canonicalTitle} — Komikumo`,
       description: truncateText(data.synopsis || fallbackDesc, 160),
-      robots: INDEX_ROBOTS,
+      robots: noindex ? NOINDEX_ROBOTS : INDEX_ROBOTS,
       canonicalUrl,
       ogType: "article",
       ogImage: safeHttpsImage(data.coverUrl, apiOrigin),
@@ -406,6 +404,7 @@ async function handleWorkRoute(workId, template, apiOrigin, fetchImpl, ctx, isHe
   return makeHtmlResponse(html, {
     status: 200,
     cacheControl: "public, max-age=300, stale-while-revalidate=600",
+    noindex,
     isHead,
   });
 }
@@ -917,7 +916,7 @@ export async function handleEdgeRequest(request, env, ctx, fetchImpl = fetch) {
     } catch {
       return renderNotFoundResponse(template, pathname, isHead);
     }
-    return handleWorkRoute(workId, template, apiOrigin, fetchImpl, ctx, isHead);
+    return handleWorkRoute(workId, url.search, template, apiOrigin, fetchImpl, ctx, isHead);
   }
 
   const listMatch = pathname.match(/^\/l\/([^/]+)\/?$/);

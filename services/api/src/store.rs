@@ -713,6 +713,24 @@ pub(crate) fn normalize_tag_key(raw: &str) -> String {
         .join(" ")
 }
 
+/// Tags whose works stay out of search results and public submissions. Keep in lowercase.
+pub(crate) const PRIVATE_INDEX_TAGS: &[&str] = &[
+    "nsfw",
+    "hentai",
+    "adult",
+    "erotica",
+    "18+",
+    "r18",
+    "smut",
+    "pornographic",
+    "doujinshi-18",
+];
+
+pub(crate) fn has_private_index_tag(tags: &[String]) -> bool {
+    tags.iter()
+        .any(|t| PRIVATE_INDEX_TAGS.contains(&t.trim().to_ascii_lowercase().as_str()))
+}
+
 fn work_has_tag(tags: &[String], norm_key: &str) -> bool {
     tags.iter().any(|t| normalize_tag_key(t) == norm_key)
 }
@@ -1753,6 +1771,7 @@ impl CatalogStore {
         let works_guard = self.works.read().expect("catalog lock");
         let mut all_works: Vec<SitemapWorkEntry> = works_guard
             .values()
+            .filter(|w| !has_private_index_tag(&w.tags))
             .map(|w| SitemapWorkEntry {
                 work_id: w.work_id.clone(),
                 updated_at_ms: 0,
@@ -2953,6 +2972,15 @@ impl CatalogBackend {
         match self {
             Self::Memory(s) => Ok(s.get_work(work_id, viewer_sub)),
             Self::Postgres(pg) => pg.get_work(work_id, viewer_sub).await,
+        }
+    }
+
+    /// Whether search engines should skip this work's page: adult works, and creator originals
+    /// that are not publicly published.
+    pub async fn is_kept_from_search(&self, work: &WorkSummary) -> Result<bool, sqlx::Error> {
+        match self {
+            Self::Memory(_) => Ok(has_private_index_tag(&work.tags)),
+            Self::Postgres(pg) => pg.is_kept_from_search(&work.work_id).await,
         }
     }
 

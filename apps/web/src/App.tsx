@@ -186,7 +186,8 @@ export function App() {
   const loadedRouteWorkIdRef = useRef<string | null>(
     selected && !token ? initialRoute.workId : null,
   );
-  // The embedded copy has no personal rating, so signed-in readers see it until the API answers.
+  // The embedded, shelf and "similar" copies have no personal rating, so signed-in readers see them
+  // only until the API answers.
   const publicCopyRouteIdRef = useRef<string | null>(
     selected && token ? initialRoute.workId : null,
   );
@@ -287,6 +288,7 @@ export function App() {
             genres: selected.tags,
             avgRating: selected.averageRating,
             ratingCount: selected.ratingCount,
+            noindex: selected.noindex,
           }
         : null,
     });
@@ -785,7 +787,6 @@ export function App() {
       return;
     }
     const inCatalog = sortedWorks.find((w) => w.workId === routeWorkId);
-    // Shelves carry no personal ratings, so they never replace a work that is already loaded.
     const onShelf =
       loadedRouteWorkIdRef.current === routeWorkId || publicCopyRouteIdRef.current === routeWorkId
         ? undefined
@@ -793,9 +794,15 @@ export function App() {
           updatedShelf.find((w) => w.workId === routeWorkId);
     const found = inCatalog || onShelf;
     if (found) {
-      loadedRouteWorkIdRef.current = routeWorkId;
-      publicCopyRouteIdRef.current = null;
-      setSelected((current) => (isSameWork(current, found) ? current : found));
+      const isPublicCopy = Boolean(token) && found === onShelf;
+      loadedRouteWorkIdRef.current = isPublicCopy ? null : routeWorkId;
+      publicCopyRouteIdRef.current = isPublicCopy ? routeWorkId : null;
+      setSelected((current) => {
+        // Catalog copies don't say whether the page is kept out of search, so carry that over.
+        const next =
+          current?.workId === found.workId && current.noindex ? { ...found, noindex: true } : found;
+        return isSameWork(current, next) ? current : next;
+      });
     }
   }, [sortedWorks, trendingShelf, updatedShelf, routeWorkId]);
 
@@ -803,13 +810,16 @@ export function App() {
   useEffect(() => {
     setWorkLinkFailed(false);
     if (!routeWorkId || loadedRouteWorkIdRef.current === routeWorkId) return;
-    const showsPublicCopy = publicCopyRouteIdRef.current === routeWorkId;
-    if (!showsPublicCopy) {
-      publicCopyRouteIdRef.current = null;
-      if (selected?.workId === routeWorkId) {
+    if (selected?.workId === routeWorkId) {
+      if (!token) {
         loadedRouteWorkIdRef.current = routeWorkId;
         return;
       }
+      publicCopyRouteIdRef.current = routeWorkId;
+    }
+    const showsPublicCopy = publicCopyRouteIdRef.current === routeWorkId;
+    if (!showsPublicCopy) {
+      publicCopyRouteIdRef.current = null;
       // Back or forward from another title: never show that title under this address.
       setSelected(null);
     }

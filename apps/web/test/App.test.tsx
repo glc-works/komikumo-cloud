@@ -30,9 +30,12 @@ function mockApi(routes: Record<string, Handler>) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = new URL(input instanceof Request ? input.url : input.toString()).pathname;
+      const url = new URL(input instanceof Request ? input.url : input.toString());
+      const path = url.pathname;
       calls.push({ path, headers: new Headers(init?.headers) });
-      const handler = routes[path];
+      const isTrendingShelf =
+        url.searchParams.get("sort") === "trending" && url.searchParams.get("limit") === "6";
+      const handler = (isTrendingShelf && routes[`${path}?sort=trending`]) || routes[path];
       return handler ? handler(init) : Response.json(EMPTY_ANSWER);
     }),
   );
@@ -164,7 +167,42 @@ describe("App links to /work/:id", () => {
     expect(api.workCalls(FIRST.workId)).toHaveLength(1);
   });
 
-  test("signed-in readers see the title at once, then their own copy, even if that request fails", async () => {
+  test("signed-in readers see the title at once, then the copy with their own rating", async () => {
+    setStoredToken("reader-token");
+    embedWork(FIRST);
+    let sendWork: (res: Response) => void = () => {};
+    const api = mockApi({
+      [`/v1/works/${FIRST.workId}`]: () =>
+        new Promise<Response>((resolve) => {
+          sendWork = resolve;
+        }),
+    });
+    render(<App />);
+
+    expect(await findTitle(FIRST.canonicalTitle)).toBeInTheDocument();
+    await waitFor(() => expect(api.workCalls(FIRST.workId)).toHaveLength(1));
+    sendWork(Response.json({ ...FIRST, userRating: 4, averageRating: 4, ratingCount: 731 }));
+    expect(await screen.findByText("(731)")).toBeInTheDocument();
+  });
+
+  test("a trending copy never replaces the title that is already open", async () => {
+    embedWork({ ...FIRST, ratingCount: 731 });
+    mockApi({
+      "/v1/works": () => Response.json({ works: [] }),
+      "/v1/works?sort=trending": () => Response.json({ works: [FIRST] }),
+    });
+    render(<App />);
+
+    // The trending shelf is on screen, so its copy has arrived.
+    await waitFor(() =>
+      expect(screen.getAllByRole("link", { name: new RegExp(FIRST.canonicalTitle) })).toHaveLength(
+        1,
+      ),
+    );
+    expect(screen.getByText("(731)")).toBeInTheDocument();
+  });
+
+  test("signed-in readers keep the title when their request fails", async () => {
     setStoredToken("reader-token");
     embedWork(FIRST);
     const api = mockApi({

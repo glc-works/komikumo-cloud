@@ -207,7 +207,9 @@ a:hover {
 
 .catalog-card:hover,
 .rankings-row:hover,
-.similar-card:hover {
+.similar-card:hover,
+.list-item-cover-btn:hover,
+.list-item-title-btn:hover {
   opacity: 1;
 }
 

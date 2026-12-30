@@ -129,7 +129,10 @@ describe("ListsPage", () => {
 
     fireEvent.click(screen.getByText(/Lanjutkan \(Saya 18\+\)/i));
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Solo Leveling" })).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Solo Leveling" })).toHaveAttribute(
+        "href",
+        expect.stringMatching(/^\/work\//),
+      );
     });
     expect(screen.getByText(/tanpa perlu memasang source/i)).toBeTruthy();
     const followBtn = screen.getByRole("button", { name: /\+ Ikuti List \(12\)/i });

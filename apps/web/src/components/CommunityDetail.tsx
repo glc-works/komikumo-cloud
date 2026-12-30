@@ -23,6 +23,8 @@ export interface WorkSummary {
   chapterCount?: number;
   latestChapter?: number | null;
   isPreview?: boolean;
+  /** Only sent for a single work: search engines should skip its page. */
+  noindex?: boolean;
 }
 
 export interface WorkChapterMetadata {

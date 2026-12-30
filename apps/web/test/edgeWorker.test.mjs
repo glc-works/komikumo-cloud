@@ -519,3 +519,42 @@ test("works are cached at the edge, refreshed after five minutes, and served sta
     console.error = realError;
   }
 });
+
+test("a merged work redirects to the work that replaced it", async () => {
+  const res = await handleEdgeRequest(
+    new Request("https://komikumo.com/work/wrk_old?ref=share"),
+    makeEnv(),
+    {},
+    async () => Response.json({ workId: "wrk_new", canonicalTitle: "Merged" }),
+  );
+  assert.equal(res.status, 301);
+  assert.equal(res.headers.get("location"), "/work/wrk_new?ref=share");
+});
+
+test("works the API keeps out of search are still readable but say noindex", async () => {
+  const res = await handleEdgeRequest(
+    new Request("https://komikumo.com/work/wrk_draft"),
+    makeEnv(),
+    {},
+    async () => Response.json({ workId: "wrk_draft", canonicalTitle: "Draft", noindex: true }),
+  );
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("x-robots-tag"), "noindex, nofollow");
+  const html = await res.text();
+  assert.ok(html.includes('name="robots" content="noindex, nofollow"'));
+  assert.ok(html.includes("<h1>Draft</h1>"));
+});
+
+test("link previews get the same clean synopsis as the app", async () => {
+  const synopsis =
+    "★★★★✬ 9.15\n**Year:** 2020 · **Views:** 147.9K\n---\nA **hero** rises.\n\n**Links:** - [AniList](https://anilist.co/1)";
+  const res = await handleEdgeRequest(
+    new Request("https://komikumo.com/work/wrk_s"),
+    makeEnv(),
+    {},
+    async () => Response.json({ workId: "wrk_s", canonicalTitle: "S", synopsis }),
+  );
+  const html = await res.text();
+  assert.ok(html.includes('<meta name="description" content="A hero rises." />'));
+  assert.ok(html.includes("<p>A hero rises.</p>"));
+});

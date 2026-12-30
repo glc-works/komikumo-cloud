@@ -13,7 +13,7 @@ use axum::{
     routing::{delete, get, patch, post, put},
     Json, Router,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 
@@ -35,7 +35,9 @@ use crate::normalize::normalize_text;
 use crate::proposals::{WorkMatch, WorkQuery};
 use crate::rate_limit::client_ip_key;
 pub use crate::rate_limit::WriteRateLimiter;
-use crate::store::{is_self_hosted_cover_url, CatalogBackend, DeleteCommentOutcome};
+use crate::store::{
+    has_private_index_tag, is_self_hosted_cover_url, CatalogBackend, DeleteCommentOutcome,
+};
 
 use self::admin::{
     approve_proposal, deny_non_admin, get_admin_overview, get_admin_telemetry,
@@ -111,26 +113,6 @@ fn check_write_rate(state: &AppState, actor_sub: &str, scope: &str) -> bool {
 
 fn rate_limited_response() -> axum::response::Response {
     (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, "60")]).into_response()
-}
-
-fn has_private_index_tag(tags: Option<&[String]>) -> bool {
-    let Some(tags) = tags else {
-        return false;
-    };
-    tags.iter().any(|t| {
-        matches!(
-            t.trim().to_ascii_lowercase().as_str(),
-            "nsfw"
-                | "hentai"
-                | "adult"
-                | "erotica"
-                | "18+"
-                | "r18"
-                | "smut"
-                | "pornographic"
-                | "doujinshi-18"
-        )
-    })
 }
 
 #[derive(Clone)]
@@ -831,7 +813,12 @@ async fn submit_work(
         .await?;
 
     if viewer_sub.is_none() || found.as_ref().is_some_and(|m| !m.agrees) {
-        if !has_private_index_tag(item.fingerprint.canonical_tags.as_deref()) {
+        if !has_private_index_tag(
+            item.fingerprint
+                .canonical_tags
+                .as_deref()
+                .unwrap_or_default(),
+        ) {
             state.store.propose(found.as_ref(), &item).await?;
         }
         let work = match found {
@@ -1038,7 +1025,12 @@ async fn contribute_works_batch(
 
     for item in req.items {
         if normalize_text(&item.title).is_empty()
-            || has_private_index_tag(item.fingerprint.canonical_tags.as_deref())
+            || has_private_index_tag(
+                item.fingerprint
+                    .canonical_tags
+                    .as_deref()
+                    .unwrap_or_default(),
+            )
         {
             skipped += 1;
             continue;
@@ -1083,6 +1075,16 @@ async fn contribute_works_batch(
     }))
 }
 
+/// A work plus what only its own page needs to know.
+#[derive(Serialize)]
+struct WorkResponse {
+    #[serde(flatten)]
+    work: WorkSummary,
+    /// Tells the site to keep this page out of search results.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    noindex: bool,
+}
+
 async fn get_work(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1099,6 +1101,11 @@ async fn get_work(
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .ok_or(StatusCode::NOT_FOUND)?;
+    let noindex = state
+        .store
+        .is_kept_from_search(&work)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let cache_control = if viewer.is_some() {
         "private, max-age=30"
     } else {
@@ -1109,7 +1116,7 @@ async fn get_work(
             (header::CACHE_CONTROL, cache_control),
             (header::VARY, "Authorization"),
         ],
-        Json(work),
+        Json(WorkResponse { work, noindex }),
     )
         .into_response())
 }
@@ -5913,6 +5920,93 @@ mod tests {
                 indexes.iter().any(|idx| idx == expected),
                 "expected index {expected} from migration 0010"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn pg_api_adult_works_and_unpublished_originals_stay_out_of_search() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let CatalogBackend::Postgres(pg) = store.as_ref() else {
+            panic!("expected postgres backend");
+        };
+        let pool = pg.pool();
+        sqlx::query(
+            r#"
+            INSERT INTO canonical_works
+              (work_id, canonical_title, normalized_title, author, anilist_id, canonical_tags, created_at_ms, updated_at_ms)
+            VALUES
+              ('wrk_plain', 'Plain', 'plain', 'someone', NULL, '{Action}', 1, 1),
+              ('wrk_adult', 'Adult', 'adult title', 'someone', NULL, '{Romance,Hentai}', 1, 1),
+              ('wrk_draft', 'Draft', 'draft', 'Cid', NULL, '{}', 1, 1),
+              ('wrk_series_nsfw', 'Nsfw', 'nsfw title', 'cid', NULL, '{}', 1, 1),
+              ('wrk_published', 'Published', 'published', 'cid', NULL, '{}', 1, 1),
+              ('wrk_known', 'Known', 'known', 'cid', 30002, '{}', 1, 1),
+              ('wrk_other_author', 'Other', 'other', 'someone', NULL, '{}', 1, 1)
+            "#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            r#"
+            INSERT INTO creator_series
+              (series_id, slug, work_id, owner_sub, author_handle, title, visibility, is_nsfw, created_at_ms, updated_at_ms)
+            VALUES
+              ('s1', 's1', 'wrk_draft', 'u1', 'cid', 'Draft', 'draft', FALSE, 1, 1),
+              ('s2', 's2', 'wrk_series_nsfw', 'u1', 'cid', 'Nsfw', 'published', TRUE, 1, 1),
+              ('s3', 's3', 'wrk_published', 'u1', 'cid', 'Published', 'published', FALSE, 1, 1),
+              ('s4', 's4', 'wrk_published', 'u1', 'cid', 'Published 2', 'draft', FALSE, 1, 1),
+              ('s5', 's5', 'wrk_known', 'u1', 'cid', 'Known', 'draft', FALSE, 1, 1),
+              ('s6', 's6', 'wrk_other_author', 'u1', 'cid', 'Other', 'draft', FALSE, 1, 1)
+            "#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let get_json = |uri: String| {
+            let app = app.clone();
+            async move {
+                let res = app
+                    .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+                    .await
+                    .unwrap();
+                assert_eq!(res.status(), StatusCode::OK);
+                serde_json::from_slice::<serde_json::Value>(
+                    &res.into_body().collect().await.unwrap().to_bytes(),
+                )
+                .unwrap()
+            }
+        };
+
+        let sitemap = get_json("/v1/sitemap".into()).await;
+        let mut listed: Vec<&str> = sitemap["works"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v["workId"].as_str())
+            .collect();
+        listed.sort_unstable();
+        // A draft by one creator must never hide a title that exists elsewhere.
+        let public = [
+            "wrk_known",
+            "wrk_other_author",
+            "wrk_plain",
+            "wrk_published",
+        ];
+        assert_eq!(listed, public);
+        assert_eq!(sitemap["totalWorks"], 4);
+
+        for id in public {
+            let work = get_json(format!("/v1/works/{id}")).await;
+            assert_eq!(work["workId"], id);
+            assert!(work.get("noindex").is_none(), "{id}");
+        }
+        for id in ["wrk_adult", "wrk_draft", "wrk_series_nsfw"] {
+            let work = get_json(format!("/v1/works/{id}")).await;
+            assert_eq!(work["noindex"], true, "{id}");
         }
     }
 

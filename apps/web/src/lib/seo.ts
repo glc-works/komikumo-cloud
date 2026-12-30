@@ -1,7 +1,6 @@
 import { FAQ_ITEMS } from "./faqData.ts";
 import type { Lang } from "./i18n.ts";
 import { routeToPath, type PageRoute } from "./routing.ts";
-import { cleanSynopsisPreview } from "./formatSynopsis.ts";
 import {
   DEFAULT_API_ORIGIN,
   INDEX_ROBOTS,
@@ -10,6 +9,7 @@ import {
   OG_IMAGE_ID,
   SITE_ORIGIN,
 } from "../../worker/sitePolicy.mjs";
+import { cleanSynopsisForMeta } from "../../worker/synopsis.mjs";
 
 export { SITE_ORIGIN };
 
@@ -22,6 +22,7 @@ export interface SeoWorkContext {
   genres?: string[];
   avgRating?: number | null;
   ratingCount?: number;
+  noindex?: boolean;
 }
 
 export interface RouteSeoMetadata {
@@ -70,7 +71,7 @@ export function buildWorkJsonLd(
   canonicalUrl: string,
 ): Record<string, unknown> {
   const coverUrl = publicCoverUrl(work.coverUrl);
-  const synopsis = cleanSynopsisPreview(work.synopsis);
+  const synopsis = cleanSynopsisForMeta(work.synopsis);
   const schema: Record<string, unknown> = {
     "@context": "https://schema.org",
     "@type": "CreativeWorkSeries",
@@ -173,9 +174,9 @@ export function buildRouteSeo({
     const ogImage = publicCoverUrl(selectedWork.coverUrl) || defaultOgImage;
     return {
       title: `${selectedWork.title} — Komikumo`,
-      description: truncateDescription(cleanSynopsisPreview(selectedWork.synopsis) || fallbackDesc),
+      description: truncateDescription(cleanSynopsisForMeta(selectedWork.synopsis) || fallbackDesc),
       canonicalUrl,
-      robots: indexRobots,
+      robots: selectedWork.noindex ? noindexRobots : indexRobots,
       ogType: "article",
       ogLocale,
       ogImage,

@@ -35,8 +35,36 @@ use crate::store::{
     sanitize_source_signal, sanitize_status, sanitize_synopsis, sanitize_tags,
     sanitize_tracker_listing, should_upgrade_cover, DeleteCommentOutcome,
     AUTO_HIDE_REPORT_THRESHOLD, MAX_CHAPTER_SYNC_BATCH, MAX_COMMENT_CHARS, MAX_LIST_ITEMS,
-    MAX_SYNC_CATEGORIES_BATCH,
+    MAX_SYNC_CATEGORIES_BATCH, PRIVATE_INDEX_TAGS,
 };
+
+/// True for works `w` that search engines should skip; `$1` is `PRIVATE_INDEX_TAGS`. Besides adult
+/// works, these are creator originals with no public series. An original has the creator as author
+/// and is unknown to trackers and sources, so nobody can hide a real title by drafting its name.
+macro_rules! kept_from_search_sql {
+    () => {
+        r#"(
+            EXISTS (SELECT 1 FROM unnest(w.canonical_tags) AS t WHERE LOWER(BTRIM(t)) = ANY($1))
+            OR (
+                w.mal_id IS NULL AND w.anilist_id IS NULL AND w.kitsu_id IS NULL
+                AND w.mangadex_id IS NULL AND w.mangaupdates_id IS NULL
+                AND EXISTS (
+                    SELECT 1 FROM creator_series cs
+                    WHERE cs.work_id = w.work_id
+                      AND LOWER(BTRIM(cs.author_handle)) = LOWER(BTRIM(COALESCE(w.author, '')))
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM creator_series cs
+                    WHERE cs.work_id = w.work_id
+                      AND cs.visibility = 'published' AND cs.is_nsfw = FALSE
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM work_source_availability sa WHERE sa.work_id = w.work_id
+                )
+            )
+        )"#
+    };
+}
 
 const MIGRATION_0001: &str = include_str!("../migrations/0001_initial_catalog_social.sql");
 const MIGRATION_0002: &str = include_str!("../migrations/0002_social_votes_moderation.sql");
@@ -2449,6 +2477,19 @@ impl PgCatalogStore {
         (self.pool.size(), self.pool.num_idle())
     }
 
+    pub async fn is_kept_from_search(&self, work_id: &str) -> Result<bool, sqlx::Error> {
+        let kept: Option<bool> = sqlx::query_scalar(concat!(
+            "SELECT ",
+            kept_from_search_sql!(),
+            " FROM canonical_works w WHERE w.work_id = $2"
+        ))
+        .bind(PRIVATE_INDEX_TAGS)
+        .bind(work_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(kept.unwrap_or(false))
+    }
+
     pub async fn sitemap_index_page(
         &self,
         page: usize,
@@ -2458,20 +2499,22 @@ impl PgCatalogStore {
         let clamped_size = page_size.clamp(1, 25_000);
         let offset = clamped_page.saturating_sub(1).saturating_mul(clamped_size) as i64;
 
-        let total_works_i64: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM canonical_works")
-            .fetch_one(&self.pool)
-            .await?;
+        let total_works_i64: i64 = sqlx::query_scalar(concat!(
+            "SELECT COUNT(*) FROM canonical_works w WHERE NOT ",
+            kept_from_search_sql!()
+        ))
+        .bind(PRIVATE_INDEX_TAGS)
+        .fetch_one(&self.pool)
+        .await?;
         let total_works = total_works_i64.max(0) as usize;
         let total_pages = total_works.div_ceil(clamped_size).max(1);
 
-        let work_rows = sqlx::query(
-            r#"
-            SELECT work_id, updated_at_ms
-            FROM canonical_works
-            ORDER BY updated_at_ms DESC, work_id ASC
-            LIMIT $1 OFFSET $2
-            "#,
-        )
+        let work_rows = sqlx::query(concat!(
+            "SELECT w.work_id, w.updated_at_ms FROM canonical_works w WHERE NOT ",
+            kept_from_search_sql!(),
+            " ORDER BY w.updated_at_ms DESC, w.work_id ASC LIMIT $2 OFFSET $3"
+        ))
+        .bind(PRIVATE_INDEX_TAGS)
         .bind(clamped_size as i64)
         .bind(offset)
         .fetch_all(&self.pool)

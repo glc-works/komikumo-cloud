@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { WorkSummary } from "./CommunityDetail";
 import { WorkCover } from "./WorkCover";
+import { WorkLink } from "./WorkLink";
 import type { Lang } from "../lib/i18n";
 
 export type ListVisibility = "private" | "unlisted" | "public";
@@ -717,10 +718,12 @@ export function ListsPage({
               {items.map((item, idx) => (
                 <li key={item.work.workId} className="list-item-row">
                   <span className="list-item-rank">{String(idx + 1).padStart(2, "0")}</span>
-                  <button
-                    type="button"
+                  <WorkLink
+                    workId={item.work.workId}
                     className="list-item-cover-btn"
-                    onClick={() => onSelectWork(item.work)}
+                    tabIndex={-1}
+                    aria-hidden="true"
+                    onOpen={() => onSelectWork(item.work)}
                   >
                     <WorkCover
                       className="list-item-cover-img"
@@ -728,15 +731,15 @@ export function ListsPage({
                       coverUrl={item.work.coverUrl}
                       apiBase={apiBase}
                     />
-                  </button>
+                  </WorkLink>
                   <div className="list-item-body">
-                    <button
-                      type="button"
+                    <WorkLink
+                      workId={item.work.workId}
                       className="list-item-title-btn"
-                      onClick={() => onSelectWork(item.work)}
+                      onOpen={() => onSelectWork(item.work)}
                     >
                       {item.work.canonicalTitle}
-                    </button>
+                    </WorkLink>
                     <div className="list-item-sub">
                       {item.work.author && <span>{item.work.author}</span>}
                       {item.work.averageRating > 0 && (
