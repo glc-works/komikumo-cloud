@@ -2,12 +2,14 @@ import { FAQ_ITEMS } from "./faqData.ts";
 import type { Lang } from "./i18n.ts";
 import { routeToPath, type PageRoute } from "./routing.ts";
 import {
+  DEFAULT_API_ORIGIN,
   INDEX_ROBOTS,
   NOINDEX_ROBOTS,
   OG_IMAGE_EN,
   OG_IMAGE_ID,
   SITE_ORIGIN,
 } from "../../worker/sitePolicy.mjs";
+import { cleanSynopsisForMeta } from "../../worker/synopsis.mjs";
 
 export { SITE_ORIGIN };
 
@@ -20,6 +22,7 @@ export interface SeoWorkContext {
   genres?: string[];
   avgRating?: number | null;
   ratingCount?: number;
+  noindex?: boolean;
 }
 
 export interface RouteSeoMetadata {
@@ -38,6 +41,13 @@ function truncateDescription(text: string, maxLen = 160): string {
   const clean = text.replace(/\s+/g, " ").trim();
   if (clean.length <= maxLen) return clean;
   return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+/** Mirrored covers arrive as API paths; search engines and link previews need the full address. */
+function publicCoverUrl(coverUrl?: string | null): string | null {
+  if (!coverUrl) return null;
+  if (coverUrl.startsWith("/v1/")) return `${DEFAULT_API_ORIGIN}${coverUrl}`;
+  return /^https:\/\//i.test(coverUrl) ? coverUrl : null;
 }
 
 export function buildFaqJsonLd(lang: Lang): Record<string, unknown> {
@@ -60,14 +70,16 @@ export function buildWorkJsonLd(
   work: SeoWorkContext,
   canonicalUrl: string,
 ): Record<string, unknown> {
+  const coverUrl = publicCoverUrl(work.coverUrl);
+  const synopsis = cleanSynopsisForMeta(work.synopsis);
   const schema: Record<string, unknown> = {
     "@context": "https://schema.org",
     "@type": "CreativeWorkSeries",
     name: work.title,
     url: canonicalUrl,
     ...(work.author ? { author: { "@type": "Person", name: work.author } } : {}),
-    ...(work.synopsis ? { description: truncateDescription(work.synopsis, 300) } : {}),
-    ...(work.coverUrl && /^https:\/\//i.test(work.coverUrl) ? { image: work.coverUrl } : {}),
+    ...(synopsis ? { description: truncateDescription(synopsis, 300) } : {}),
+    ...(coverUrl ? { image: coverUrl } : {}),
     ...(work.genres && work.genres.length > 0 ? { genre: work.genres } : {}),
   };
   if (
@@ -140,10 +152,7 @@ export function buildRouteSeo({
       : isId
         ? "List bacaan terkurasi di Komikumo. Buka dan simpan ke Pustakaku dalam satu klik."
         : "Curated reading list on Komikumo. Preview and save to My Library in one click.";
-    const ogImage =
-      !activeList?.isNsfw && activeList?.coverUrl && /^https:\/\//i.test(activeList.coverUrl)
-        ? activeList.coverUrl
-        : defaultOgImage;
+    const ogImage = (!activeList?.isNsfw && publicCoverUrl(activeList?.coverUrl)) || defaultOgImage;
     return {
       title,
       description: truncateDescription(activeList?.description || fallbackDesc),
@@ -162,15 +171,12 @@ export function buildRouteSeo({
     const fallbackDesc = isId
       ? `Baca sinopsis, rating pembaca, dan diskusi per chapter untuk ${selectedWork.title} di katalog komunitas Komikumo.`
       : `Explore synopsis, reader ratings, and per-chapter discussions for ${selectedWork.title} on the Komikumo community catalog.`;
-    const ogImage =
-      selectedWork.coverUrl && /^https:\/\//i.test(selectedWork.coverUrl)
-        ? selectedWork.coverUrl
-        : defaultOgImage;
+    const ogImage = publicCoverUrl(selectedWork.coverUrl) || defaultOgImage;
     return {
       title: `${selectedWork.title} — Komikumo`,
-      description: truncateDescription(selectedWork.synopsis || fallbackDesc),
+      description: truncateDescription(cleanSynopsisForMeta(selectedWork.synopsis) || fallbackDesc),
       canonicalUrl,
-      robots: indexRobots,
+      robots: selectedWork.noindex ? noindexRobots : indexRobots,
       ogType: "article",
       ogLocale,
       ogImage,

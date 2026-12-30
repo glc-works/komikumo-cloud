@@ -7,13 +7,13 @@ use std::time::Duration;
 
 use axum::{
     extract::{DefaultBodyLimit, Path, Query, Request, State},
-    http::{header, HeaderMap, StatusCode},
-    middleware::{from_fn_with_state, Next},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    middleware::{from_fn, from_fn_with_state, Next},
     response::IntoResponse,
     routing::{delete, get, patch, post, put},
     Json, Router,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 
@@ -35,7 +35,9 @@ use crate::normalize::normalize_text;
 use crate::proposals::{WorkMatch, WorkQuery};
 use crate::rate_limit::client_ip_key;
 pub use crate::rate_limit::WriteRateLimiter;
-use crate::store::{is_self_hosted_cover_url, CatalogBackend, DeleteCommentOutcome};
+use crate::store::{
+    has_private_index_tag, is_self_hosted_cover_url, CatalogBackend, DeleteCommentOutcome,
+};
 
 use self::admin::{
     approve_proposal, deny_non_admin, get_admin_overview, get_admin_telemetry,
@@ -115,26 +117,6 @@ pub(crate) fn check_write_rate(state: &AppState, actor_sub: &str, scope: &str) -
 
 fn rate_limited_response() -> axum::response::Response {
     (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, "60")]).into_response()
-}
-
-fn has_private_index_tag(tags: Option<&[String]>) -> bool {
-    let Some(tags) = tags else {
-        return false;
-    };
-    tags.iter().any(|t| {
-        matches!(
-            t.trim().to_ascii_lowercase().as_str(),
-            "nsfw"
-                | "hentai"
-                | "adult"
-                | "erotica"
-                | "18+"
-                | "r18"
-                | "smut"
-                | "pornographic"
-                | "doujinshi-18"
-        )
-    })
 }
 
 #[derive(Clone)]
@@ -400,6 +382,16 @@ pub fn build_router(state: AppState) -> Router {
     Router::new()
         .fallback_service(api)
         .layer(from_fn_with_state(state, follow_work_redirect))
+        .layer(from_fn(keep_api_out_of_search))
+}
+
+/// Keeps raw API answers and images out of search results. Pages can still show and load them.
+async fn keep_api_out_of_search(req: Request, next: Next) -> axum::response::Response {
+    let mut response = next.run(req).await;
+    response
+        .headers_mut()
+        .insert("x-robots-tag", HeaderValue::from_static("noindex"));
+    response
 }
 
 /// Serves a request for a merged work from the work that replaced it.
@@ -617,13 +609,46 @@ async fn health(State(state): State<AppState>) -> (StatusCode, Json<serde_json::
     }
 }
 
+/// Search engines run the site's JavaScript, so they must be able to fetch what public pages load.
+/// Link previews only need the cover. `keep_api_out_of_search` stops the answers from being listed.
+const API_ROBOTS_TXT: &str = "\
+User-agent: Googlebot
+User-agent: Bingbot
+User-agent: Applebot
+User-agent: DuckDuckBot
+Allow: /v1/works
+Allow: /v1/lists
+Allow: /v1/creators/series
+Allow: /v1/creators/chapters/
+Allow: /v1/creators/media/
+Allow: /v1/media/covers/
+Allow: /v1/genres
+Allow: /v1/rankings
+Allow: /v1/stats
+Disallow: /
+
+User-agent: facebookexternalhit
+User-agent: Twitterbot
+User-agent: LinkedInBot
+User-agent: Slackbot
+User-agent: Discordbot
+User-agent: TelegramBot
+User-agent: WhatsApp
+Allow: /v1/media/covers/
+Allow: /v1/creators/media/
+Disallow: /
+
+User-agent: *
+Disallow: /
+";
+
 async fn api_robots_txt() -> impl IntoResponse {
     (
         [
             (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
             (header::CACHE_CONTROL, "public, max-age=86400"),
         ],
-        "User-agent: *\nDisallow: /\n",
+        API_ROBOTS_TXT,
     )
 }
 
@@ -813,7 +838,12 @@ async fn submit_work(
         .await?;
 
     if viewer_sub.is_none() || found.as_ref().is_some_and(|m| !m.agrees) {
-        if !has_private_index_tag(item.fingerprint.canonical_tags.as_deref()) {
+        if !has_private_index_tag(
+            item.fingerprint
+                .canonical_tags
+                .as_deref()
+                .unwrap_or_default(),
+        ) {
             state.store.propose(found.as_ref(), &item).await?;
         }
         let work = match found {
@@ -1020,7 +1050,12 @@ async fn contribute_works_batch(
 
     for item in req.items {
         if normalize_text(&item.title).is_empty()
-            || has_private_index_tag(item.fingerprint.canonical_tags.as_deref())
+            || has_private_index_tag(
+                item.fingerprint
+                    .canonical_tags
+                    .as_deref()
+                    .unwrap_or_default(),
+            )
         {
             skipped += 1;
             continue;
@@ -1065,6 +1100,16 @@ async fn contribute_works_batch(
     }))
 }
 
+/// A work plus what only its own page needs to know.
+#[derive(Serialize)]
+struct WorkResponse {
+    #[serde(flatten)]
+    work: WorkSummary,
+    /// Tells the site to keep this page out of search results.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    noindex: bool,
+}
+
 async fn get_work(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1081,6 +1126,11 @@ async fn get_work(
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .ok_or(StatusCode::NOT_FOUND)?;
+    let noindex = state
+        .store
+        .is_kept_from_search(&work)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let cache_control = if viewer.is_some() {
         "private, max-age=30"
     } else {
@@ -1091,7 +1141,7 @@ async fn get_work(
             (header::CACHE_CONTROL, cache_control),
             (header::VARY, "Authorization"),
         ],
-        Json(work),
+        Json(WorkResponse { work, noindex }),
     )
         .into_response())
 }
@@ -3246,7 +3296,7 @@ mod tests {
     async fn anti_crawl_rate_limit_offset_cap_and_robots_txt() {
         let app = build_router(test_state(OidcConfig::dev_only()));
 
-        // 1. API /robots.txt blocks indexing of raw JSON endpoints
+        // 1. API /robots.txt lets search engines load public page data and blocks everyone else
         let robots_resp = app
             .clone()
             .oneshot(
@@ -3269,7 +3319,28 @@ mod tests {
                 .to_vec(),
         )
         .unwrap();
-        assert!(robots_body.contains("Disallow: /"));
+        assert!(robots_body.contains("User-agent: Googlebot\n"));
+        assert!(robots_body.contains("Allow: /v1/works\n"));
+        assert!(!robots_body.contains("/v1/me/"));
+        assert!(!robots_body.contains("/v1/admin"));
+        assert!(robots_body.ends_with("User-agent: *\nDisallow: /\n"));
+
+        // Nothing the API serves is listed in search results
+        for uri in ["/v1/works", "/v1/media/covers/cov_missing"] {
+            let resp = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("GET")
+                        .uri(uri)
+                        .header("cf-connecting-ip", "203.0.113.9")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.headers()["x-robots-tag"], "noindex", "{uri}");
+        }
 
         // 2. Anonymous deep offset scraping is rejected with 400
         let deep_anon = app
@@ -5869,6 +5940,277 @@ mod tests {
                 "expected index {expected} from migration 0010"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn pg_api_adult_works_and_unpublished_originals_stay_out_of_search() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let CatalogBackend::Postgres(pg) = store.as_ref() else {
+            panic!("expected postgres backend");
+        };
+        let pool = pg.pool();
+        // Rows from before the column existed, to see which ones the migration marks.
+        sqlx::raw_sql("ALTER TABLE canonical_works DROP COLUMN creator_original")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            r#"
+            INSERT INTO canonical_works
+              (work_id, canonical_title, normalized_title, author, anilist_id, canonical_tags, created_at_ms, updated_at_ms)
+            VALUES
+              ('wrk_plain', 'Plain', 'plain', 'someone', NULL, '{Action}', 1, 1),
+              ('wrk_adult', 'Adult', 'adult title', 'someone', NULL, '{Romance,Hentai}', 1, 1),
+              ('wrk_draft', 'Draft', 'draft', 'Cid', NULL, '{}', 1, 1),
+              ('wrk_enriched_draft', 'Enriched', 'enriched', 'cid', 30001, '{}', 1, 1),
+              ('wrk_series_nsfw', 'Nsfw', 'nsfw title', 'cid', NULL, '{}', 1, 1),
+              ('wrk_published', 'Published', 'published', 'cid', NULL, '{}', 1, 1),
+              ('wrk_older', 'Older', 'older', 'cid', NULL, '{}', 1, 1),
+              ('wrk_other_author', 'Other', 'other', 'someone', NULL, '{}', 1, 1)
+            "#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            r#"
+            INSERT INTO creator_series
+              (series_id, slug, work_id, owner_sub, author_handle, title, visibility, is_nsfw, created_at_ms, updated_at_ms)
+            VALUES
+              ('s1', 's1', 'wrk_draft', 'u1', 'cid', 'Draft', 'draft', FALSE, 5, 5),
+              ('s2', 's2', 'wrk_enriched_draft', 'u1', 'cid', 'Enriched', 'draft', FALSE, 5, 5),
+              ('s3', 's3', 'wrk_series_nsfw', 'u1', 'cid', 'Nsfw', 'published', TRUE, 5, 5),
+              ('s4', 's4', 'wrk_published', 'u1', 'cid', 'Published', 'published', FALSE, 5, 5),
+              ('s5', 's5', 'wrk_published', 'u1', 'cid', 'Published 2', 'draft', FALSE, 5, 5),
+              ('s6', 's6', 'wrk_older', 'u1', 'cid', 'Older', 'draft', FALSE, 90000, 90000),
+              ('s7', 's7', 'wrk_other_author', 'u1', 'cid', 'Other', 'draft', FALSE, 5, 5)
+            "#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        // The API runs every migration at each start.
+        for _ in 0..2 {
+            sqlx::raw_sql(include_str!("../migrations/0014_creator_original.sql"))
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+
+        let (status, sitemap) =
+            send(&app, "GET", "/v1/sitemap", None, serde_json::Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        let mut listed: Vec<&str> = sitemap["works"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v["workId"].as_str())
+            .collect();
+        listed.sort_unstable();
+        // A draft by one creator must never hide a title that was already there.
+        assert_eq!(
+            listed,
+            [
+                "wrk_older",
+                "wrk_other_author",
+                "wrk_plain",
+                "wrk_published"
+            ]
+        );
+        assert_eq!(sitemap["totalWorks"], 4);
+        for (id, noindex) in [
+            ("wrk_plain", false),
+            ("wrk_adult", true),
+            ("wrk_draft", true),
+            ("wrk_enriched_draft", true),
+            ("wrk_series_nsfw", true),
+            ("wrk_published", false),
+            ("wrk_older", false),
+            ("wrk_other_author", false),
+        ] {
+            assert_eq!(is_noindex(&app, id).await, noindex, "{id}");
+        }
+
+        // Deleting the series must not bring its work back into search.
+        let creators = CreatorBackend::postgres(pool);
+        for series in ["s1", "s4", "s5", "s6", "s7"] {
+            creators.delete_series(series, "u1").await.unwrap();
+        }
+        for (id, noindex) in [
+            ("wrk_draft", true),
+            ("wrk_published", true),
+            ("wrk_older", false),
+            ("wrk_other_author", false),
+        ] {
+            assert_eq!(is_noindex(&app, id).await, noindex, "{id}");
+        }
+
+        // A public work stays public when it is merged into a creator's deleted one.
+        sqlx::query(
+            r#"
+            INSERT INTO canonical_works
+              (work_id, canonical_title, normalized_title, author, normalized_author, creator_original, created_at_ms, updated_at_ms)
+            VALUES
+              ('wrk_was_original', 'Same Comic', 'same comic', 'Mika Tan', 'mika tan', TRUE, 1, 1),
+              ('wrk_same_public', 'Same Comic', 'same comic', 'Mika Tan', 'mika tan', FALSE, 2, 2)
+            "#,
+        )
+        .execute(&pg.pool())
+        .await
+        .unwrap();
+        assert!(is_noindex(&app, "wrk_was_original").await);
+        let record = anilist_record(77002, "Same Comic", "Mika Tan", &[]);
+        let merged = store
+            .enrich_work_metadata("wrk_same_public", record, None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(merged.work_id, "wrk_was_original");
+        assert!(!is_noindex(&app, "wrk_was_original").await);
+    }
+
+    async fn is_noindex(app: &Router, work_id: &str) -> bool {
+        let uri = format!("/v1/works/{work_id}");
+        let (status, work) = send(app, "GET", &uri, None, serde_json::Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(work["workId"], work_id);
+        work["noindex"] == true
+    }
+
+    #[tokio::test]
+    async fn pg_api_creator_drafts_stay_apart_from_published_comics_with_the_same_title() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let creator = Some("creator_alice_123456");
+        let draft = |title: &str| {
+            serde_json::json!({
+                "title": title,
+                "synopsis": "Not ready for readers.",
+                "visibility": "draft",
+                "originalWorkAttested": true
+            })
+        };
+
+        // The title is already in the catalog without an author, so the draft must not hide it.
+        let known = submit_title(&app, "Known Stub", serde_json::json!({})).await;
+        let (status, series) = send(
+            &app,
+            "POST",
+            "/v1/creators/series",
+            creator,
+            draft("Known Stub"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(series["workId"], known.as_str());
+        assert!(!is_noindex(&app, &known).await);
+        let work = store.get_work(&known, None).await.unwrap().unwrap();
+        assert_eq!((work.author, work.synopsis), (None, None));
+
+        let (status, series) = send(
+            &app,
+            "POST",
+            "/v1/creators/series",
+            creator,
+            draft("The Love Letter From Yesterday"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let original = series["workId"].as_str().unwrap();
+        assert!(is_noindex(&app, original).await);
+
+        // AniList and readers know another comic by that name.
+        let published = anilist_record(77001, "The Love Letter From Yesterday", "Mika Tan", &[]);
+        store
+            .enrich_work_metadata(original, published.clone(), None)
+            .await
+            .unwrap();
+        let ids = serde_json::json!({
+            "fingerprint": {
+                "normalizedTitle": "the love letter from yesterday",
+                "externalIds": { "anilist": 77001 }
+            }
+        });
+        let submitted = submit_title(&app, "The Love Letter From Yesterday", ids).await;
+        assert_ne!(submitted, original);
+        let work = store.get_work(original, None).await.unwrap().unwrap();
+        assert_eq!(work.external_ids.and_then(|ids| ids.anilist), None);
+
+        let seeded = store.upsert_seeded_work(published).await.unwrap().unwrap();
+        assert_eq!(seeded, submitted);
+        assert!(!is_noindex(&app, &seeded).await);
+        assert!(is_noindex(&app, original).await);
+
+        // From now on readers' apps mean the published comic, whose chapters stay off the draft.
+        let chapters = serde_json::json!({ "chapters": [{ "chapterNumber": 1.0 }] });
+        assert_eq!(
+            submit_title(&app, "The Love Letter From Yesterday", chapters).await,
+            seeded
+        );
+        let work = store.get_work(original, None).await.unwrap().unwrap();
+        assert_eq!(work.chapter_count, 0);
+
+        let nearly = "The Love Letters From Yesterday";
+        assert_eq!(
+            submit_title(&app, nearly, serde_json::json!({})).await,
+            seeded
+        );
+        let check = serde_json::json!({
+            "items": [{ "key": "same", "normalizedTitle": "the love letter from yesterday" }]
+        });
+        let (status, checked) = send(
+            &app,
+            "POST",
+            "/v1/works/catalog-check",
+            Some("dev:contributor"),
+            check,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(checked["results"][0]["work"]["workId"], seeded.as_str());
+
+        // Another creator's comic of that name must not open the first one's draft to search.
+        let first = send(
+            &app,
+            "POST",
+            "/v1/creators/series",
+            creator,
+            draft("Moon Garden"),
+        )
+        .await
+        .1;
+        let over_mcp = |title: &str, is_nsfw: bool| {
+            let mut series = draft(title);
+            series["visibility"] = "published".into();
+            series["isNsfw"] = is_nsfw.into();
+            let call = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": { "name": "komikumo_create_series", "arguments": series }
+            });
+            let app = app.clone();
+            async move {
+                let res = mcp_post(&app, Some("dev:mcp-bob"), call).await;
+                let body: serde_json::Value =
+                    serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes())
+                        .unwrap();
+                body["result"]["structuredContent"]["workId"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            }
+        };
+        let first = first["workId"].as_str().unwrap();
+        let second = over_mcp("Moon Garden", false).await;
+        assert_ne!(first, second);
+        assert!(is_noindex(&app, first).await);
+        assert!(!is_noindex(&app, &second).await);
+        let adult = over_mcp("Night Garden Story", true).await;
+        assert!(is_noindex(&app, &adult).await);
     }
 
     #[tokio::test]

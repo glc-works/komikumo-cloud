@@ -70,6 +70,21 @@ pub struct WorkCandidate {
     /// Normalized canonical title first, then aliases.
     pub titles: Vec<String>,
     pub ids: WireExternalIds,
+    /// Added by a creator as their own comic, which may share its title with a published one.
+    pub creator_original: bool,
+}
+
+impl WorkCandidate {
+    fn is_someone_elses_original(&self, query: &WorkQuery) -> bool {
+        self.creator_original && self.normalized_author != query.author
+    }
+
+    /// A title alone may still mean the creator's comic. Another author or a tracker ID does not.
+    fn is_another_comic(&self, query: &WorkQuery) -> bool {
+        self.is_someone_elses_original(query)
+            && !ids_overlap(&self.ids, &query.ids)
+            && (query.author.is_some() || query.ids != WireExternalIds::default())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,17 +129,16 @@ pub fn title_fits(title: &str, known: &[String], same_author: bool) -> bool {
 /// Picks the work for `query`, preferring one whose title and ID both match, then the title.
 /// `candidates` must list canonical-title matches before alias matches.
 pub fn pick_match(query: &WorkQuery, candidates: &[WorkCandidate]) -> Option<WorkMatch> {
+    let candidates = || candidates.iter().filter(|c| !c.is_another_comic(query));
     let has_id = |c: &&WorkCandidate| ids_overlap(&c.ids, &query.ids);
     let has_title = |c: &&WorkCandidate| !query.title.is_empty() && c.titles.contains(&query.title);
-    let chosen = candidates
-        .iter()
+    let chosen = candidates()
         .find(|c| has_id(c) && has_title(c))
-        .or_else(|| candidates.iter().find(has_title))
-        .or_else(|| candidates.iter().find(has_id))?;
+        .or_else(|| candidates().find(|c| has_title(c) && !c.is_someone_elses_original(query)))
+        .or_else(|| candidates().find(has_id))
+        .or_else(|| candidates().find(has_title))?;
 
-    let ids_owned_elsewhere = candidates
-        .iter()
-        .any(|c| c.work_id != chosen.work_id && has_id(&c));
+    let ids_owned_elsewhere = candidates().any(|c| c.work_id != chosen.work_id && has_id(&c));
     let same_author = query.author.is_some() && query.author == chosen.normalized_author;
     Some(WorkMatch {
         work_id: chosen.work_id.clone(),
@@ -136,12 +150,12 @@ pub fn pick_match(query: &WorkQuery, candidates: &[WorkCandidate]) -> Option<Wor
 }
 
 /// A match found by title similarity alone, which means no work holds the submitted IDs.
-pub fn similar_match(query: &WorkQuery, candidate: &WorkCandidate) -> WorkMatch {
-    WorkMatch {
+pub fn similar_match(query: &WorkQuery, candidate: &WorkCandidate) -> Option<WorkMatch> {
+    (!candidate.is_another_comic(query)).then(|| WorkMatch {
         work_id: candidate.work_id.clone(),
         agrees: !ids_conflict(&candidate.ids, &query.ids),
         ids_owned_elsewhere: false,
-    }
+    })
 }
 
 /// What the catalog already holds for the work a proposal targets.
@@ -297,6 +311,7 @@ mod tests {
                 anilist,
                 ..Default::default()
             },
+            creator_original: false,
         }
     }
 
@@ -369,8 +384,42 @@ mod tests {
                 .unwrap()
                 .agrees
         );
-        assert!(!similar_match(&query("one piece x", Some(1)), &one_piece).agrees);
-        assert!(similar_match(&query("one piece x", None), &one_piece).agrees);
+        let agrees = |id| similar_match(&query("one piece x", id), &one_piece).map(|m| m.agrees);
+        assert_eq!(agrees(Some(1)), Some(false));
+        assert_eq!(agrees(None), Some(true));
         assert_eq!(pick_match(&query("bleach", None), &[]), None);
+    }
+
+    #[test]
+    fn a_creators_own_comic_stays_apart_from_a_published_one() {
+        let mut original = work("cid", &["love letter"], None);
+        original.normalized_author = Some("cid".into());
+        original.creator_original = true;
+        let published = work("pub", &["love letter"], Some(77001));
+        let by = |author: &str| WorkQuery {
+            author: Some(author.into()),
+            ..query("love letter", None)
+        };
+        let pick = |q: &WorkQuery, works: &[WorkCandidate]| {
+            pick_match(q, works).map(|m| {
+                assert!(m.agrees);
+                m.work_id
+            })
+        };
+        let by_title = query("love letter", None);
+        let by_id = query("love letter", Some(77001));
+
+        let both = [original.clone(), published];
+        for reader in [&by_title, &by("mika tan"), &by_id] {
+            assert_eq!(pick(reader, &both).as_deref(), Some("pub"));
+        }
+        assert_eq!(pick(&by("cid"), &both).as_deref(), Some("cid"));
+
+        // Without the published one, a title alone still finds the creator's comic.
+        let alone = &both[..1];
+        assert_eq!(pick(&by_title, alone).as_deref(), Some("cid"));
+        assert_eq!(pick(&by("mika tan"), alone), None);
+        assert_eq!(pick(&by_id, alone), None);
+        assert_eq!(similar_match(&by("mika tan"), &original), None);
     }
 }

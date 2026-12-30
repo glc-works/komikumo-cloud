@@ -15,15 +15,15 @@ const prerenderPages = {
     for (const [file, html] of renderStaticPages(template)) {
       fs.writeFileSync(path.join(outDir, file), html);
     }
-    const policySrc = fs
-      .readFileSync(path.resolve(import.meta.dirname, "worker/sitePolicy.mjs"), "utf8")
-      .replace(/^export\s+/gm, "");
-    const workerSrc = fs
-      .readFileSync(path.resolve(import.meta.dirname, "worker/edge-worker.mjs"), "utf8")
-      .replace(
-        /import\s*\{[\s\S]*?\}\s*from\s*["']\.\/sitePolicy\.mjs["'];?\s*/,
-        `${policySrc}\nconst DEFAULT_OG_IMAGE = OG_IMAGE_ID;\n`,
-      );
+    // Pages takes a single worker file, so its local modules are inlined.
+    const readWorkerFile = (name: string) =>
+      fs.readFileSync(path.resolve(import.meta.dirname, "worker", name), "utf8");
+    const inlined = ["sitePolicy.mjs", "synopsis.mjs"]
+      .map((name) => readWorkerFile(name).replace(/^export\s+/gm, ""))
+      .join("\n");
+    const workerSrc = `${inlined}\nconst DEFAULT_OG_IMAGE = OG_IMAGE_ID;\n${readWorkerFile(
+      "edge-worker.mjs",
+    ).replace(/^import\s*\{[^}]*\}\s*from\s*["']\.\/[^"']+["'];?\s*/gm, "")}`;
     fs.writeFileSync(path.join(outDir, "_worker.js"), workerSrc);
   },
 };

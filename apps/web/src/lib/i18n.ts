@@ -103,6 +103,8 @@ export const I18N = {
     signInPrompt: "Masuk dengan Akun GL ID untuk memberi rating atau komentar.",
     previewBanner:
       "Server katalog sedang tidak terjangkau — menampilkan pratinjau. Unduhan aplikasi tetap normal.",
+    workLinkFailed:
+      "Judul ini belum bisa dibuka. Mungkin sudah tidak ada di katalog, atau koneksinya bermasalah. Muat ulang halaman untuk mencoba lagi.",
     previewReadOnly: "Rating dan komentar akan aktif kembali saat server katalog terhubung.",
     statWorks: "judul",
     statRatings: "rating",
@@ -221,6 +223,8 @@ export const I18N = {
     signInPrompt: "Sign in with a GL Account to rate or comment.",
     previewBanner:
       "Catalog API is temporarily unreachable — showing preview data. App downloads work normally.",
+    workLinkFailed:
+      "This title can't be opened right now. It may no longer be in the catalog, or the connection failed. Reload the page to try again.",
     previewReadOnly: "Ratings and comments resume once the catalog API is reachable.",
     statWorks: "titles",
     statRatings: "ratings",
@@ -335,6 +339,7 @@ export const I18N = {
     spoilerBtn: "剧透 — 点击查看",
     signInPrompt: "使用 GL ID 登录后即可评分或评论。",
     previewBanner: "目录服务器暂时不可达 — 当前显示预览数据，应用下载不受影响。",
+    workLinkFailed: "暂时无法打开这部作品。它可能已不在目录中，或者连接出现问题。请刷新页面重试。",
     previewReadOnly: "目录服务恢复后即可继续评分和评论。",
     statWorks: "部作品",
     statRatings: "条评分",
@@ -449,6 +454,8 @@ export const I18N = {
     spoilerBtn: "劇透 — 點擊顯示",
     signInPrompt: "登入 GL ID 即可評分或留言。",
     previewBanner: "目錄伺服器暫時無法連線 — 目前顯示預覽資料，應用程式下載不受影響。",
+    workLinkFailed:
+      "暫時無法開啟這部作品。它可能已不在目錄中，或者連線出現問題。請重新整理頁面再試一次。",
     previewReadOnly: "待目錄伺服器恢復連線後即可重新評分與留言。",
     statWorks: "部作品",
     statRatings: "則評分",
@@ -565,6 +572,8 @@ export const I18N = {
     signInPrompt: "評価やコメントには GL アカウントでのサインインが必要です。",
     previewBanner:
       "カタログ API に一時的に接続できません — プレビューを表示中。アプリのダウンロードは通常どおり利用できます。",
+    workLinkFailed:
+      "この作品を開けませんでした。カタログから削除されたか、接続に問題がある可能性があります。ページを再読み込みしてください。",
     previewReadOnly: "カタログ API 接続回復後に評価とコメントが再開されます。",
     statWorks: "作品",
     statRatings: "評価",
@@ -681,6 +690,8 @@ export const I18N = {
     signInPrompt: "평점이나 댓글을 남기려면 GL 계정으로 로그인하세요.",
     previewBanner:
       "카탈로그 API에 일시적으로 연결할 수 없어 미리보기를 표시합니다. 앱 다운로드는 정상 작동합니다.",
+    workLinkFailed:
+      "이 작품을 열 수 없습니다. 카탈로그에서 삭제되었거나 연결에 문제가 있을 수 있습니다. 페이지를 새로고침해 주세요.",
     previewReadOnly: "카탈로그 API가 복구되면 평점과 댓글 기능이 다시 활성화됩니다.",
     statWorks: "작품",
     statRatings: "평점",
@@ -798,6 +809,8 @@ export const I18N = {
     signInPrompt: "سجّل الدخول بحساب GL لتقييم الأعمال أو التعليق.",
     previewBanner:
       "خادم الدليل غير متاح مؤقتاً — يتم عرض بيانات معاينة. تنزيلات التطبيق تعمل بشكل طبيعي.",
+    workLinkFailed:
+      "تعذّر فتح هذا العنوان. ربما لم يعد موجوداً في الدليل أو أن الاتصال فشل. أعد تحميل الصفحة للمحاولة مرة أخرى.",
     previewReadOnly: "ستعود التقييمات والتعليقات فور عودة الاتصال بخادم الدليل.",
     statWorks: "عمل",
     statRatings: "تقييم",

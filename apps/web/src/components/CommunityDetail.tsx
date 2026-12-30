@@ -5,6 +5,7 @@ import { cleanSynopsisParagraphs } from "../lib/formatSynopsis";
 import { parseInlineSpoilers } from "../lib/spoiler";
 import { UiSelect } from "./UiSelect";
 import { resolveSafeCoverSrc, WorkCover } from "./WorkCover";
+import { WorkLink } from "./WorkLink";
 
 export interface WorkSummary {
   workId: string;
@@ -22,6 +23,8 @@ export interface WorkSummary {
   chapterCount?: number;
   latestChapter?: number | null;
   isPreview?: boolean;
+  /** Only sent for a single work: search engines should skip its page. */
+  noindex?: boolean;
 }
 
 export interface WorkChapterMetadata {
@@ -889,11 +892,11 @@ export function CommunityDetail({
                   <h3 className="sheet-subhead">{labels.similarWorksHeading}</h3>
                   <div className="similar-grid">
                     {similarWorks.slice(0, 6).map((sim) => (
-                      <button
+                      <WorkLink
                         key={sim.workId}
-                        type="button"
+                        workId={sim.workId}
                         className="similar-card"
-                        onClick={() => onSelectWork(sim)}
+                        onOpen={() => onSelectWork(sim)}
                       >
                         <div className="similar-cover-wrap">
                           <WorkCover
@@ -908,7 +911,7 @@ export function CommunityDetail({
                           )}
                         </div>
                         <span className="similar-title">{sim.canonicalTitle}</span>
-                      </button>
+                      </WorkLink>
                     ))}
                   </div>
                 </div>

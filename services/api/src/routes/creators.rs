@@ -88,7 +88,7 @@ pub(super) async fn create_creator_series(
         .map(media_url_for);
     let work = state
         .store
-        .resolve_or_create(
+        .resolve_creator_original(
             WorkResolveRequest {
                 title: req.title.trim().to_string(),
                 author: Some(actor.handle.clone()),

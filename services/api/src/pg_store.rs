@@ -35,8 +35,26 @@ use crate::store::{
     sanitize_source_signal, sanitize_status, sanitize_synopsis, sanitize_tags,
     sanitize_tracker_listing, should_upgrade_cover, DeleteCommentOutcome,
     AUTO_HIDE_REPORT_THRESHOLD, MAX_CHAPTER_SYNC_BATCH, MAX_COMMENT_CHARS, MAX_LIST_ITEMS,
-    MAX_SYNC_CATEGORIES_BATCH,
+    MAX_SYNC_CATEGORIES_BATCH, PRIVATE_INDEX_TAGS,
 };
+
+/// True for works `w` that search engines should skip; `$1` is `PRIVATE_INDEX_TAGS`. These are adult
+/// works, and creators' own comics without a public series.
+macro_rules! kept_from_search_sql {
+    () => {
+        r#"(
+            EXISTS (SELECT 1 FROM unnest(w.canonical_tags) AS t WHERE LOWER(BTRIM(t)) = ANY($1))
+            OR (
+                w.creator_original
+                AND NOT EXISTS (
+                    SELECT 1 FROM creator_series cs
+                    WHERE cs.work_id = w.work_id
+                      AND cs.visibility = 'published' AND cs.is_nsfw = FALSE
+                )
+            )
+        )"#
+    };
+}
 
 const MIGRATION_0001: &str = include_str!("../migrations/0001_initial_catalog_social.sql");
 const MIGRATION_0002: &str = include_str!("../migrations/0002_social_votes_moderation.sql");
@@ -51,6 +69,7 @@ const MIGRATION_0010: &str = include_str!("../migrations/0010_catalog_and_librar
 const MIGRATION_0011: &str = include_str!("../migrations/0011_catalog_proposals.sql");
 const MIGRATION_0012: &str = include_str!("../migrations/0012_perf_rollups_and_tag_keys.sql");
 const MIGRATION_0013: &str = include_str!("../migrations/0013_work_redirects.sql");
+const MIGRATION_0014: &str = include_str!("../migrations/0014_creator_original.sql");
 
 /// Holds a PostgreSQL session advisory lock on a dedicated pooled connection until released or dropped.
 pub struct PgAdvisoryLock {
@@ -65,6 +84,15 @@ impl PgAdvisoryLock {
             .execute(&mut *self.conn)
             .await;
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Submitter {
+    Reader,
+    /// Someone adding a comic of their own.
+    Creator,
+    /// AniList data, whose IDs can be trusted.
+    Seeder,
 }
 
 #[derive(Clone)]
@@ -94,6 +122,7 @@ impl PgCatalogStore {
         sqlx::raw_sql(MIGRATION_0011).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0012).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0013).execute(&pool).await?;
+        sqlx::raw_sql(MIGRATION_0014).execute(&pool).await?;
         let merges_duplicates =
             std::env::var("MSYNC_MERGE_DUPLICATE_WORKS").ok().as_deref() == Some("1");
         Ok(Self {
@@ -138,9 +167,26 @@ impl PgCatalogStore {
         req: WorkResolveRequest,
         viewer_sub: Option<&str>,
     ) -> Result<WorkSummary, sqlx::Error> {
+        self.resolve_from(Submitter::Reader, req, viewer_sub).await
+    }
+
+    pub async fn resolve_creator_original(
+        &self,
+        req: WorkResolveRequest,
+        viewer_sub: Option<&str>,
+    ) -> Result<WorkSummary, sqlx::Error> {
+        self.resolve_from(Submitter::Creator, req, viewer_sub).await
+    }
+
+    async fn resolve_from(
+        &self,
+        from: Submitter,
+        req: WorkResolveRequest,
+        viewer_sub: Option<&str>,
+    ) -> Result<WorkSummary, sqlx::Error> {
         let mut last_err = None;
         for attempt in 0..2 {
-            match self.resolve_or_create_tx(&req, false).await {
+            match self.resolve_or_create_tx(&req, from).await {
                 Ok(work_id) => {
                     return self
                         .get_work(&work_id, viewer_sub)
@@ -156,13 +202,12 @@ impl PgCatalogStore {
         Err(last_err.unwrap_or(sqlx::Error::RowNotFound))
     }
 
-    /// `verified` marks AniList data from the seeder, which may merge into the work holding its ID
-    /// under any title but never into one whose IDs differ. Everyone else merges only when title and
-    /// IDs agree.
+    /// Only `Submitter::Seeder` may merge into the work holding its ID under any title, though never
+    /// into one whose IDs differ. Everyone else merges only when title and IDs agree.
     async fn resolve_or_create_tx(
         &self,
         req: &WorkResolveRequest,
-        verified: bool,
+        from: Submitter,
     ) -> Result<String, sqlx::Error> {
         let query = WorkQuery::from_request(req);
         let clean_author = sanitize_author(req.author.as_deref());
@@ -176,17 +221,31 @@ impl PgCatalogStore {
         let candidates = exact_candidates(&mut tx, &query).await?;
         let verified_owner = candidates
             .iter()
-            .find(|c| verified && ids_overlap(&c.ids, &query.ids))
+            .find(|c| from == Submitter::Seeder && ids_overlap(&c.ids, &query.ids))
             .map(|c| c.work_id.clone());
         let matched_id = if verified_owner.is_some() {
             verified_owner
         } else {
             match match_candidates(&mut tx, &query, &candidates).await? {
-                Some(found) if !found.agrees && !verified => return Ok(found.work_id),
+                Some(found) if !found.agrees && from != Submitter::Seeder => {
+                    return Ok(found.work_id)
+                }
                 Some(found) if !found.agrees => None,
                 found => found.map(|m| m.work_id),
             }
         };
+        if let (Submitter::Creator, Some(id)) = (from, &matched_id) {
+            // The catalog has no drafts, so a draft must not fill in a title that was already there.
+            let own: bool = sqlx::query_scalar(
+                "SELECT creator_original FROM canonical_works WHERE work_id = $1",
+            )
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if !own {
+                return Ok(id.clone());
+            }
+        }
         let WorkQuery {
             title: norm_title,
             author: norm_author,
@@ -255,9 +314,9 @@ impl PgCatalogStore {
                     work_id, canonical_title, normalized_title, normalized_author,
                     author, synopsis, status, release_year, cover_url,
                     mal_id, anilist_id, kitsu_id, mangadex_id, mangaupdates_id,
-                    canonical_tags, created_at_ms, updated_at_ms
+                    canonical_tags, created_at_ms, updated_at_ms, creator_original
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16, $17)
                 "#,
             )
             .bind(&new_id)
@@ -276,6 +335,7 @@ impl PgCatalogStore {
             .bind(incoming.mangaupdates.as_deref())
             .bind(&clean_tags)
             .bind(now)
+            .bind(from == Submitter::Creator)
             .execute(&mut *tx)
             .await?;
             sqlx::query("DELETE FROM catalog_proposals WHERE dedupe_key = $1")
@@ -1428,11 +1488,11 @@ impl PgCatalogStore {
         else {
             return Ok(None);
         };
-        if !identity.describes(
-            &work.titles[0],
-            work.normalized_author.as_deref(),
-            &work.ids,
-        ) {
+        let author = work.normalized_author.as_deref();
+        if !identity.describes(&work.titles[0], author, &work.ids)
+            // A creator's own comic may share its title with a published one.
+            || (work.creator_original && !identity.wrote(author))
+        {
             return self.get_work(work_id, viewer_sub).await;
         }
 
@@ -2449,6 +2509,19 @@ impl PgCatalogStore {
         (self.pool.size(), self.pool.num_idle())
     }
 
+    pub async fn is_kept_from_search(&self, work_id: &str) -> Result<bool, sqlx::Error> {
+        let kept: Option<bool> = sqlx::query_scalar(concat!(
+            "SELECT ",
+            kept_from_search_sql!(),
+            " FROM canonical_works w WHERE w.work_id = $2"
+        ))
+        .bind(PRIVATE_INDEX_TAGS)
+        .bind(work_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(kept.unwrap_or(false))
+    }
+
     pub async fn sitemap_index_page(
         &self,
         page: usize,
@@ -2458,20 +2531,22 @@ impl PgCatalogStore {
         let clamped_size = page_size.clamp(1, 25_000);
         let offset = clamped_page.saturating_sub(1).saturating_mul(clamped_size) as i64;
 
-        let total_works_i64: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM canonical_works")
-            .fetch_one(&self.pool)
-            .await?;
+        let total_works_i64: i64 = sqlx::query_scalar(concat!(
+            "SELECT COUNT(*) FROM canonical_works w WHERE NOT ",
+            kept_from_search_sql!()
+        ))
+        .bind(PRIVATE_INDEX_TAGS)
+        .fetch_one(&self.pool)
+        .await?;
         let total_works = total_works_i64.max(0) as usize;
         let total_pages = total_works.div_ceil(clamped_size).max(1);
 
-        let work_rows = sqlx::query(
-            r#"
-            SELECT work_id, updated_at_ms
-            FROM canonical_works
-            ORDER BY updated_at_ms DESC, work_id ASC
-            LIMIT $1 OFFSET $2
-            "#,
-        )
+        let work_rows = sqlx::query(concat!(
+            "SELECT w.work_id, w.updated_at_ms FROM canonical_works w WHERE NOT ",
+            kept_from_search_sql!(),
+            " ORDER BY w.updated_at_ms DESC, w.work_id ASC LIMIT $2 OFFSET $3"
+        ))
+        .bind(PRIVATE_INDEX_TAGS)
         .bind(clamped_size as i64)
         .bind(offset)
         .fetch_all(&self.pool)
@@ -3710,7 +3785,7 @@ impl PgCatalogStore {
 
         let mut work_id = None;
         for attempt in 0..2 {
-            match self.resolve_or_create_tx(&req, true).await {
+            match self.resolve_or_create_tx(&req, Submitter::Seeder).await {
                 Ok(id) => {
                     work_id = Some(id);
                     break;
@@ -3813,7 +3888,7 @@ async fn known_titles(pool: &PgPool, work_id: &str) -> Result<Vec<String>, sqlx:
 
 const CANDIDATE_COLUMNS: &str = r#"
     w.work_id, w.normalized_title, w.normalized_author,
-    w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id,
+    w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id, w.creator_original,
     ARRAY(SELECT a.normalized_alias FROM work_aliases a WHERE a.work_id = w.work_id) AS aliases
 "#;
 
@@ -3831,6 +3906,7 @@ fn row_to_candidate(row: sqlx::postgres::PgRow) -> Result<WorkCandidate, sqlx::E
             mangadex: row.try_get("mangadex_id")?,
             mangaupdates: row.try_get("mangaupdates_id")?,
         },
+        creator_original: row.try_get("creator_original")?,
     })
 }
 
@@ -3887,7 +3963,8 @@ async fn match_candidates(
             WHEN $2::TEXT IS NOT NULL AND w.normalized_author = $2 THEN 0.72
             ELSE 0.84
         END
-        ORDER BY similarity(w.normalized_title, $1) DESC
+        ORDER BY (w.creator_original AND w.normalized_author IS DISTINCT FROM $2::TEXT),
+            similarity(w.normalized_title, $1) DESC
         LIMIT 1
         "#
     ))
@@ -3897,7 +3974,7 @@ async fn match_candidates(
     .await?
     .map(row_to_candidate)
     .transpose()?;
-    Ok(similar.map(|c| similar_match(query, &c)))
+    Ok(similar.and_then(|c| similar_match(query, &c)))
 }
 
 fn row_to_summary(row: sqlx::postgres::PgRow) -> WorkSummary {

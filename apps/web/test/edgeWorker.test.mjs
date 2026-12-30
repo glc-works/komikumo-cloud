@@ -110,6 +110,11 @@ test("/work/:id renders work title, synopsis, canonical, CreativeWorkSeries JSON
   assert.ok(html.includes('"ratingCount":42'));
   assert.ok(html.includes("<h1>BERSERK</h1>"));
   assert.ok(html.includes("His name is Guts, the Black Swordsman."));
+  const embedded = html.match(
+    /<script id="komikumo-route-work" type="application\/json">([^<]*)<\/script>/,
+  );
+  assert.ok(embedded, "the app needs the work in the page to show it without the API");
+  assert.equal(JSON.parse(embedded[1]).canonicalTitle, "BERSERK");
 
   const missingRes = await handleEdgeRequest(
     new Request("https://komikumo.com/work/wrk_missing"),
@@ -146,7 +151,7 @@ test("/l/:slug honors public indexability vs private/NSFW noindex and redirects 
             isNsfw: false,
             previewCovers: ["https://api.komikumo.com/v1/media/covers/c1"],
           },
-          items: [{ workId: "wrk_1", canonicalTitle: "Vinland Saga" }],
+          items: [{ work: { workId: "wrk_1", canonicalTitle: "Vinland Saga" }, position: 0 }],
         }),
         { status: 200 },
       );
@@ -176,7 +181,7 @@ test("/l/:slug honors public indexability vs private/NSFW noindex and redirects 
   assert.equal(pubRes.headers.get("x-robots-tag"), null);
   const pubHtml = await pubRes.text();
   assert.ok(pubHtml.includes('<link rel="canonical" href="https://komikumo.com/l/top-seinen" />'));
-  assert.ok(pubHtml.includes("Vinland Saga"));
+  assert.ok(pubHtml.includes('<li><a href="/work/wrk_1">Vinland Saga</a></li>'));
 
   const nsfwRes = await handleEdgeRequest(
     new Request("https://komikumo.com/l/secret-vault"),
@@ -247,7 +252,7 @@ test("trailing slashes and legacy routes return 301 permanent redirects and /lib
   assert.equal(libRes.headers.get("x-robots-tag"), "noindex, nofollow");
 });
 
-test("/sitemap.xml merges static pages with /v1/sitemap fast path and falls back cleanly to paginated /v1/works", async () => {
+test("/sitemap.xml merges static pages with /v1/sitemap and answers 503 instead of a partial sitemap when the API fails", async () => {
   const fastRes = await handleEdgeRequest(
     new Request("https://komikumo.com/sitemap.xml"),
     makeEnv(),
@@ -275,30 +280,23 @@ test("/sitemap.xml merges static pages with /v1/sitemap fast path and falls back
   assert.ok(fastXml.includes("<loc>https://komikumo.com/l/editors-picks</loc>"));
   assert.ok(fastXml.includes("<loc>https://komikumo.com/creators/kumo-original</loc>"));
 
-  // Fallback when /v1/sitemap is not yet deployed (404)
-  const fallbackRes = await handleEdgeRequest(
-    new Request("https://komikumo.com/sitemap.xml"),
-    makeEnv(),
-    {},
-    async (url) => {
-      if (url.includes("/v1/sitemap")) return new Response("", { status: 404 });
-      if (url.includes("/v1/works?limit=60&offset=0")) {
-        return new Response(JSON.stringify({ works: [{ workId: "wrk_fallback" }] }), {
-          status: 200,
-        });
-      }
-      if (url.includes("/v1/works?"))
-        return new Response(JSON.stringify({ works: [] }), { status: 200 });
-      if (url.includes("/v1/lists?"))
-        return new Response(JSON.stringify({ lists: [] }), { status: 200 });
-      if (url.includes("/v1/creators/series"))
-        return new Response(JSON.stringify({ series: [] }), { status: 200 });
-      return new Response("", { status: 404 });
-    },
-  );
-  assert.equal(fallbackRes.status, 200);
-  const fallbackXml = await fallbackRes.text();
-  assert.ok(fallbackXml.includes("<loc>https://komikumo.com/work/wrk_fallback</loc>"));
+  const realError = console.error;
+  console.error = () => {};
+  try {
+    for (const path of ["/sitemap.xml", "/sitemap-static.xml", "/sitemap-works-1.xml"]) {
+      const res = await handleEdgeRequest(
+        new Request(`https://komikumo.com${path}`),
+        makeEnv(),
+        {},
+        async () => new Response("", { status: 500 }),
+      );
+      assert.equal(res.status, 503, path);
+      assert.equal(res.headers.get("retry-after"), "120");
+      assert.equal(res.headers.get("cache-control"), "no-store");
+    }
+  } finally {
+    console.error = realError;
+  }
 });
 
 test("public/_headers security headers stay in sync with shared worker/sitePolicy.mjs", async () => {
@@ -421,4 +419,172 @@ test("upstream 5xx failures emit structured JSON error logs instead of silent dr
   assert.equal(parsed.service, "komikumo-edge");
   assert.equal(parsed.event, "upstream_http_error");
   assert.equal(parsed.status, 503);
+});
+
+test("API outages and rate limits answer 503 with the app shell, never an indexable copy of the homepage", async () => {
+  const origError = console.error;
+  console.error = () => {};
+  try {
+    for (const path of ["/work/wrk_busy", "/l/busy-list", "/creators/busy-series"]) {
+      for (const upstream of [429, 500]) {
+        const res = await handleEdgeRequest(
+          new Request(`https://komikumo.com${path}`),
+          makeEnv(),
+          {},
+          async () => new Response("", { status: upstream }),
+        );
+        assert.equal(res.status, 503, `${path} on ${upstream}`);
+        assert.equal(res.headers.get("retry-after"), "120");
+        assert.equal(res.headers.get("cache-control"), "no-store");
+        assert.ok((await res.text()).includes('<div id="root">'));
+      }
+    }
+  } finally {
+    console.error = origError;
+  }
+});
+
+test("work data embedded in the page cannot close its script tag", async () => {
+  const res = await handleEdgeRequest(
+    new Request("https://komikumo.com/work/wrk_xss"),
+    makeEnv(),
+    {},
+    async () =>
+      Response.json({
+        workId: "wrk_xss",
+        canonicalTitle: "Title",
+        synopsis: "</script><script>alert(1)</script>",
+      }),
+  );
+  assert.ok(!(await res.text()).includes("<script>alert(1)"));
+});
+
+test("works are cached at the edge, refreshed after five minutes, and served stale when the API fails", async () => {
+  const store = new Map();
+  const realNow = Date.now;
+  const realError = console.error;
+  let now = 1_000_000;
+  let calls = 0;
+  let upstream = () => Response.json({ workId: "wrk_c", canonicalTitle: "First Title" });
+  globalThis.caches = {
+    default: {
+      match: async (url) => store.get(url)?.clone(),
+      put: async (url, res) => void store.set(url, res),
+      delete: async (url) => store.delete(url),
+    },
+  };
+  Date.now = () => now;
+  console.error = () => {};
+  const open = async () => {
+    const res = await handleEdgeRequest(
+      new Request("https://komikumo.com/work/wrk_c"),
+      makeEnv(),
+      {},
+      async () => {
+        calls += 1;
+        return upstream();
+      },
+    );
+    return { status: res.status, html: await res.text() };
+  };
+  try {
+    assert.match((await open()).html, /<h1>First Title<\/h1>/);
+    await open();
+    assert.equal(calls, 1, "a second view within five minutes needs no API call");
+
+    now += 6 * 60 * 1000;
+    upstream = () => Response.json({ workId: "wrk_c", canonicalTitle: "New Title" });
+    assert.match((await open()).html, /<h1>New Title<\/h1>/);
+
+    now += 6 * 60 * 1000;
+    upstream = () => new Response("", { status: 429 });
+    const stale = await open();
+    assert.equal(stale.status, 200);
+    assert.match(stale.html, /<h1>New Title<\/h1>/);
+
+    upstream = () => new Response("", { status: 404 });
+    assert.equal((await open()).status, 404);
+    upstream = () => new Response("", { status: 500 });
+    assert.equal((await open()).status, 503, "a removed work leaves no copy behind");
+  } finally {
+    delete globalThis.caches;
+    Date.now = realNow;
+    console.error = realError;
+  }
+});
+
+test("a merged work redirects to the work that replaced it", async () => {
+  const res = await handleEdgeRequest(
+    new Request("https://komikumo.com/work/wrk_old?ref=share"),
+    makeEnv(),
+    {},
+    async () => Response.json({ workId: "wrk_new", canonicalTitle: "Merged" }),
+  );
+  assert.equal(res.status, 301);
+  assert.equal(res.headers.get("location"), "/work/wrk_new?ref=share");
+});
+
+test("works the API keeps out of search are still readable but say noindex", async () => {
+  const res = await handleEdgeRequest(
+    new Request("https://komikumo.com/work/wrk_draft"),
+    makeEnv(),
+    {},
+    async () => Response.json({ workId: "wrk_draft", canonicalTitle: "Draft", noindex: true }),
+  );
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("x-robots-tag"), "noindex, nofollow");
+  const html = await res.text();
+  assert.ok(html.includes('name="robots" content="noindex, nofollow"'));
+  assert.ok(html.includes("<h1>Draft</h1>"));
+});
+
+test("link previews get the same clean synopsis as the app", async () => {
+  const synopsis =
+    "★★★★✬ 9.15\n**Year:** 2020 · **Views:** 147.9K\n---\nA **hero** rises.\n\n**Links:** - [AniList](https://anilist.co/1)";
+  const res = await handleEdgeRequest(
+    new Request("https://komikumo.com/work/wrk_s"),
+    makeEnv(),
+    {},
+    async () => Response.json({ workId: "wrk_s", canonicalTitle: "S", synopsis }),
+  );
+  const html = await res.text();
+  assert.ok(html.includes('<meta name="description" content="A hero rises." />'));
+  assert.ok(html.includes("<p>A hero rises.</p>"));
+});
+
+test("a synopsis made of endless labels cannot stall the edge worker", async () => {
+  const started = performance.now();
+  const res = await handleEdgeRequest(
+    new Request("https://komikumo.com/work/wrk_slow"),
+    makeEnv(),
+    {},
+    async () =>
+      Response.json({
+        workId: "wrk_slow",
+        canonicalTitle: "Slow",
+        synopsis: `${"**a:** ".repeat(280)}x`,
+      }),
+  );
+  assert.equal(res.status, 200);
+  assert.ok(performance.now() - started < 1000);
+});
+
+test("a synopsis made only of site labels falls back to a description of the title", async () => {
+  const res = await handleEdgeRequest(
+    new Request("https://komikumo.com/work/wrk_stars"),
+    makeEnv(),
+    {},
+    async () =>
+      new Response(
+        JSON.stringify({
+          workId: "wrk_stars",
+          canonicalTitle: "Star Title",
+          synopsis: "★★★★✬ 9.15",
+        }),
+        { status: 200 },
+      ),
+  );
+  const html = await res.text();
+  assert.match(html, /name="description" content="[^"]*Star Title/);
+  assert.match(html, /<h2>Sinopsis<\/h2><p>[^<]*Star Title/);
 });

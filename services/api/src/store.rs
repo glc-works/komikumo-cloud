@@ -581,7 +581,7 @@ impl CatalogStore {
         self.resolve_inner(req, viewer_sub, false)
     }
 
-    /// See `PgCatalogStore::resolve_or_create_tx` for `verified`.
+    /// `verified` is `Submitter::Seeder` in `PgCatalogStore::resolve_or_create_tx`.
     fn resolve_inner(
         &self,
         req: WorkResolveRequest,
@@ -711,6 +711,24 @@ pub(crate) fn normalize_tag_key(raw: &str) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Tags whose works stay out of search results and public submissions. Keep in lowercase.
+pub(crate) const PRIVATE_INDEX_TAGS: &[&str] = &[
+    "nsfw",
+    "hentai",
+    "adult",
+    "erotica",
+    "18+",
+    "r18",
+    "smut",
+    "pornographic",
+    "doujinshi-18",
+];
+
+pub(crate) fn has_private_index_tag(tags: &[String]) -> bool {
+    tags.iter()
+        .any(|t| PRIVATE_INDEX_TAGS.contains(&t.trim().to_ascii_lowercase().as_str()))
 }
 
 fn work_has_tag(tags: &[String], norm_key: &str) -> bool {
@@ -1753,6 +1771,7 @@ impl CatalogStore {
         let works_guard = self.works.read().expect("catalog lock");
         let mut all_works: Vec<SitemapWorkEntry> = works_guard
             .values()
+            .filter(|w| !has_private_index_tag(&w.tags))
             .map(|w| SitemapWorkEntry {
                 work_id: w.work_id.clone(),
                 updated_at_ms: 0,
@@ -2861,6 +2880,18 @@ impl CatalogBackend {
         }
     }
 
+    /// Like `resolve_or_create`, for a comic its own creator adds.
+    pub async fn resolve_creator_original(
+        &self,
+        req: WorkResolveRequest,
+        viewer_sub: Option<&str>,
+    ) -> Result<WorkSummary, sqlx::Error> {
+        match self {
+            Self::Memory(s) => Ok(s.resolve_or_create(req, viewer_sub)),
+            Self::Postgres(pg) => pg.resolve_creator_original(req, viewer_sub).await,
+        }
+    }
+
     pub async fn find_work(&self, query: &WorkQuery) -> Result<Option<WorkMatch>, sqlx::Error> {
         match self {
             Self::Memory(s) => Ok(s.find_work(query)),
@@ -2953,6 +2984,15 @@ impl CatalogBackend {
         match self {
             Self::Memory(s) => Ok(s.get_work(work_id, viewer_sub)),
             Self::Postgres(pg) => pg.get_work(work_id, viewer_sub).await,
+        }
+    }
+
+    /// Whether search engines should skip this work's page: adult works, and creator originals
+    /// that are not publicly published.
+    pub async fn is_kept_from_search(&self, work: &WorkSummary) -> Result<bool, sqlx::Error> {
+        match self {
+            Self::Memory(_) => Ok(has_private_index_tag(&work.tags)),
+            Self::Postgres(pg) => pg.is_kept_from_search(&work.work_id).await,
         }
     }
 
@@ -3442,6 +3482,7 @@ fn to_candidate(work: &WorkRecord) -> WorkCandidate {
         normalized_author: work.normalized_author.clone(),
         titles,
         ids: work.external_ids.clone(),
+        creator_original: false,
     }
 }
 
@@ -3470,7 +3511,7 @@ fn find_in(works: &HashMap<String, WorkRecord>, query: &WorkQuery) -> Option<Wor
                 (score >= threshold).then_some((w, score))
             })
             .max_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(w, _)| similar_match(query, &to_candidate(w)))
+            .and_then(|(w, _)| similar_match(query, &to_candidate(w)))
     })
 }
 

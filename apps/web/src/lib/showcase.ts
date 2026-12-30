@@ -265,6 +265,9 @@ export const SHOWCASE_CHAPTERS: Record<string, WorkChapterMetadata[]> = {
   ],
 };
 
+export const isShowcaseWork = (workId: string): boolean =>
+  SHOWCASE_WORKS.some((w) => w.workId === workId);
+
 export const SHOWCASE_REVIEWS: Record<string, ReviewRecord[]> = {
   "preview-sakamoto-days": [
     {

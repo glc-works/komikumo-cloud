@@ -619,7 +619,7 @@ async fn dispatch_tool(
                 .map(media_url_for);
             let work = match state
                 .store
-                .resolve_or_create(
+                .resolve_creator_original(
                     WorkResolveRequest {
                         title: req.title.trim().to_string(),
                         author: Some(actor.handle.clone()),
@@ -640,7 +640,7 @@ async fn dispatch_tool(
             {
                 Ok(w) => w,
                 Err(err) => {
-                    tracing::error!(error = %err, "MCP komikumo_create_series resolve_or_create failed");
+                    tracing::error!(error = %err, "MCP komikumo_create_series resolve_creator_original failed");
                     return ToolDispatch::ToolError(
                         "Failed to create canonical work entry for series.".into(),
                     );

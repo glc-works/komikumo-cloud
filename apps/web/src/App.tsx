@@ -25,10 +25,12 @@ import type {
 } from "./components/CommunityDetail";
 import type { UserLibraryEntry } from "./components/LibraryPage";
 import { formatReadingStatus, type ReadingStatus } from "./lib/readingStatus";
+import { fetchWork, isSameWork, readEmbeddedWork } from "./lib/routeWork";
 import type { ListVisibility, MyListsResponse, UserListSummary } from "./components/ListsPage";
 import { TopRankingsSection, type GenreCount } from "./components/TopRankingsSection";
 import { UiSelect } from "./components/UiSelect";
 import { WorkCover } from "./components/WorkCover";
+import { WorkLink } from "./components/WorkLink";
 import { CommandPalette } from "./components/CommandPalette";
 
 const CommunityDetail = lazy(() =>
@@ -177,7 +179,20 @@ export function App() {
   const [hoveredCard, setHoveredCard] = useState<{ key: string; side: "left" | "right" } | null>(
     null,
   );
-  const [selected, setSelected] = useState<WorkSummary | null>(null);
+  const [selected, setSelected] = useState<WorkSummary | null>(() =>
+    initialRoute.workId ? readEmbeddedWork() : null,
+  );
+  // Route ID whose work is on screen for good. A merged work answers under a new ID, so IDs can differ.
+  const loadedRouteWorkIdRef = useRef<string | null>(
+    selected && !token ? initialRoute.workId : null,
+  );
+  // The embedded, shelf and "similar" copies have no personal rating, so signed-in readers see them
+  // only until the API answers.
+  const publicCopyRouteIdRef = useRef<string | null>(
+    selected && token ? initialRoute.workId : null,
+  );
+  const headIsFromServerRef = useRef(true);
+  const [workLinkFailed, setWorkLinkFailed] = useState(false);
   const [reviews, setReviews] = useState<ReviewRecord[]>([]);
   const [comments, setComments] = useState<CommentRecord[]>([]);
   const [commentSort, setCommentSort] = useState<"new" | "top">("new");
@@ -244,6 +259,9 @@ export function App() {
   }, [theme, lang]);
 
   useEffect(() => {
+    // Until the work loads, keep the head the edge worker sent instead of claiming to be the homepage.
+    if (page === "community" && routeWorkId && !selected && headIsFromServerRef.current) return;
+    headIsFromServerRef.current = false;
     const seo = buildRouteSeo({
       page,
       lang,
@@ -270,11 +288,12 @@ export function App() {
             genres: selected.tags,
             avgRating: selected.averageRating,
             ratingCount: selected.ratingCount,
+            noindex: selected.noindex,
           }
         : null,
     });
     applyDocumentSeo(seo);
-  }, [page, lang, creatorSlug, listSlug, activeList, selected]);
+  }, [page, lang, routeWorkId, creatorSlug, listSlug, activeList, selected]);
 
   useEffect(() => {
     countPage(countedPath(page, { work: Boolean(routeWorkId), list: Boolean(listSlug) }));
@@ -762,17 +781,70 @@ export function App() {
   // Keep selected work in sync with deep link (/work/:workId) — default to pure grid view
   useEffect(() => {
     if (!routeWorkId) {
+      loadedRouteWorkIdRef.current = null;
+      publicCopyRouteIdRef.current = null;
       setSelected(null);
       return;
     }
-    const found =
-      sortedWorks.find((w) => w.workId === routeWorkId) ||
-      trendingShelf.find((w) => w.workId === routeWorkId) ||
-      updatedShelf.find((w) => w.workId === routeWorkId);
+    const inCatalog = sortedWorks.find((w) => w.workId === routeWorkId);
+    const onShelf =
+      loadedRouteWorkIdRef.current === routeWorkId || publicCopyRouteIdRef.current === routeWorkId
+        ? undefined
+        : trendingShelf.find((w) => w.workId === routeWorkId) ||
+          updatedShelf.find((w) => w.workId === routeWorkId);
+    const found = inCatalog || onShelf;
     if (found) {
-      setSelected(found);
+      const isPublicCopy = Boolean(token) && found === onShelf;
+      loadedRouteWorkIdRef.current = isPublicCopy ? null : routeWorkId;
+      publicCopyRouteIdRef.current = isPublicCopy ? routeWorkId : null;
+      setSelected((current) => {
+        // Catalog copies don't say whether the page is kept out of search, so carry that over.
+        const next =
+          current?.workId === found.workId && current.noindex ? { ...found, noindex: true } : found;
+        return isSameWork(current, next) ? current : next;
+      });
     }
   }, [sortedWorks, trendingShelf, updatedShelf, routeWorkId]);
+
+  // The catalog only holds its first page, so a link to any other title loads that title itself.
+  useEffect(() => {
+    setWorkLinkFailed(false);
+    if (!routeWorkId || loadedRouteWorkIdRef.current === routeWorkId) return;
+    if (selected?.workId === routeWorkId) {
+      if (!token) {
+        loadedRouteWorkIdRef.current = routeWorkId;
+        return;
+      }
+      publicCopyRouteIdRef.current = routeWorkId;
+    }
+    const showsPublicCopy = publicCopyRouteIdRef.current === routeWorkId;
+    if (!showsPublicCopy) {
+      publicCopyRouteIdRef.current = null;
+      // Back or forward from another title: never show that title under this address.
+      setSelected(null);
+    }
+    const controller = new AbortController();
+    fetchWork(API_BASE, routeWorkId, {
+      headers: authHeaders,
+      signal: controller.signal,
+      // A rating saved a moment ago must not be hidden by the browser's copy.
+      cache: token ? "no-cache" : "default",
+    })
+      .catch(() => null)
+      .then((work) => {
+        if (controller.signal.aborted || loadedRouteWorkIdRef.current === routeWorkId) return;
+        if (!work) {
+          setWorkLinkFailed(!showsPublicCopy);
+          return;
+        }
+        loadedRouteWorkIdRef.current = routeWorkId;
+        publicCopyRouteIdRef.current = null;
+        setWorkLinkFailed(false);
+        setSelected(work);
+      });
+    return () => controller.abort();
+    // `selected` is only read when the address changes. Depending on it would cancel the request above.
+  }, [routeWorkId, authHeaders]);
 
   const loadWorkDetails = (
     work: WorkSummary,
@@ -880,7 +952,9 @@ export function App() {
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const updated = (await res.json()) as WorkSummary;
-      setSelected(updated);
+      // A slower answer to the page's own request would bring the old rating back.
+      if (updated.workId === routeWorkId) loadedRouteWorkIdRef.current = routeWorkId;
+      setSelected({ ...updated, noindex: selected.noindex });
       setReviewText("");
       setStatusMsg(`Saved ★ ${stars}`);
       worksCacheRef.current.clear();
@@ -1438,6 +1512,11 @@ export function App() {
               </div>
 
               {apiOffline && <div className="notice compact-notice">{t.previewBanner}</div>}
+              {workLinkFailed && !selected && (
+                <div className="notice compact-notice" role="alert">
+                  {t.workLinkFailed}
+                </div>
+              )}
               {error && <div className="notice compact-notice">{error}</div>}
               {statusMsg && <div className="notice compact-notice success">{statusMsg}</div>}
 
@@ -1661,14 +1740,14 @@ export function App() {
                                   setHoveredCard((prev) => (prev?.key === cardKey ? null : prev))
                                 }
                               >
-                                <button
-                                  type="button"
+                                <WorkLink
+                                  workId={w.workId}
                                   className={
                                     selected?.workId === w.workId
                                       ? "catalog-card active"
                                       : "catalog-card"
                                   }
-                                  onClick={() => {
+                                  onOpen={() => {
                                     setSelected(w);
                                     setChapterFilter("");
                                     navigate("community", w.workId);
@@ -1719,7 +1798,7 @@ export function App() {
                                       )}
                                     </div>
                                   </div>
-                                </button>
+                                </WorkLink>
                                 {hoverSide && (
                                   <div
                                     className={`card-hover-popover side-${hoverSide}`}
@@ -1831,14 +1910,14 @@ export function App() {
                                   setHoveredCard((prev) => (prev?.key === cardKey ? null : prev))
                                 }
                               >
-                                <button
-                                  type="button"
+                                <WorkLink
+                                  workId={w.workId}
                                   className={
                                     selected?.workId === w.workId
                                       ? "catalog-card active"
                                       : "catalog-card"
                                   }
-                                  onClick={() => {
+                                  onOpen={() => {
                                     setSelected(w);
                                     setChapterFilter("");
                                     navigate("community", w.workId);
@@ -1889,7 +1968,7 @@ export function App() {
                                       )}
                                     </div>
                                   </div>
-                                </button>
+                                </WorkLink>
                                 {hoverSide && (
                                   <div
                                     className={`card-hover-popover side-${hoverSide}`}
@@ -1983,14 +2062,14 @@ export function App() {
                               setHoveredCard((prev) => (prev?.key === cardKey ? null : prev))
                             }
                           >
-                            <button
-                              type="button"
+                            <WorkLink
+                              workId={w.workId}
                               className={
                                 selected?.workId === w.workId
                                   ? "catalog-card active"
                                   : "catalog-card"
                               }
-                              onClick={() => {
+                              onOpen={() => {
                                 setSelected(w);
                                 setChapterFilter("");
                                 navigate("community", w.workId);
@@ -2044,7 +2123,7 @@ export function App() {
                                   )}
                                 </div>
                               </div>
-                            </button>
+                            </WorkLink>
 
                             {hoverSide && (
                               <div

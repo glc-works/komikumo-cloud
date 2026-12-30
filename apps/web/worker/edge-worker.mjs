@@ -7,13 +7,16 @@ import {
   SECURITY_HEADERS,
   SITE_ORIGIN,
 } from "./sitePolicy.mjs";
+import { cleanSynopsisForMeta } from "./synopsis.mjs";
 
 const API_TIMEOUT_MS = 4000;
 const SITEMAP_CACHE_SECONDS = 3600;
 const MAX_SITEMAP_URLS = 49000;
-const FALLBACK_WORKS_PAGE_SIZE = 60;
-const FALLBACK_WORKS_MAX_PAGES = 25;
-const FALLBACK_WORKS_CONCURRENCY = 5;
+const UPSTREAM_RETRY_SECONDS = 120;
+const WORK_FRESH_MS = 5 * 60 * 1000;
+const WORK_STALE_SECONDS = 24 * 60 * 60;
+const WORK_REFRESH_TIMEOUT_MS = 1500;
+const WORK_CACHED_AT_HEADER = "X-Komikumo-Cached-At";
 
 const TRAILING_SLASH_STATIC_PAGES = new Set(PUBLIC_STATIC_ROUTES.map((r) => `${r.path}/`));
 
@@ -49,17 +52,8 @@ function escapeXml(value) {
   return escapeHtml(value).replace(/'/g, "&apos;");
 }
 
-function stripMarkdownForMeta(text) {
-  return String(text ?? "")
-    .replace(/^[★☆✬✭✮✯\d.\s]+$/gm, " ")
-    .replace(/\*\*([^*\n]+)\*\*/g, "$1")
-    .replace(/^---+$/gm, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 function truncateText(text, maxLen = 160) {
-  const clean = stripMarkdownForMeta(text);
+  const clean = cleanSynopsisForMeta(text);
   if (clean.length <= maxLen) return clean;
   return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
 }
@@ -137,6 +131,10 @@ function applySeoToHtml(template, seo, bodyHtml) {
     const safeJson = JSON.stringify(seo.jsonLd).replace(/</g, "\\u003c");
     headInject += `    <script id="msync-route-jsonld" type="application/ld+json">${safeJson}</script>\n`;
   }
+  if (seo.routeWork) {
+    const safeJson = JSON.stringify(seo.routeWork).replace(/</g, "\\u003c");
+    headInject += `    <script id="komikumo-route-work" type="application/json">${safeJson}</script>\n`;
+  }
   if (headInject) {
     html = html.replace(/<\/head>/i, () => `${headInject}  </head>`);
   }
@@ -160,6 +158,16 @@ function makeHtmlResponse(
     headers.set("X-Robots-Tag", NOINDEX_ROBOTS);
   }
   return new Response(isHead ? null : html, { status, headers });
+}
+
+/**
+ * The app shell for when the API is down or rate limits us. Browsers still run it and retry, while
+ * 503 tells crawlers to come back later instead of indexing every such page as the homepage.
+ */
+function makeUpstreamErrorResponse(template, isHead) {
+  const response = makeHtmlResponse(template, { status: 503, cacheControl: "no-store", isHead });
+  response.headers.set("Retry-After", String(UPSTREAM_RETRY_SECONDS));
+  return response;
 }
 
 function makeRedirectResponse(locationPath, status = 301) {
@@ -213,6 +221,42 @@ async function fetchJsonWithTimeout(url, fetchImpl, timeoutMs = API_TIMEOUT_MS) 
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Looks up a work through the edge cache. Crawlers open many titles a minute, and without the cache
+ * they would use up the API's rate limit and get 503. An older copy covers for a failing API.
+ */
+async function fetchWorkCached(workId, apiOrigin, fetchImpl, ctx) {
+  const path = `/v1/works/${encodeURIComponent(workId)}`;
+  const url = `${apiOrigin}${path}`;
+  // Not the API's own address, where browsers could be given this long-lived copy.
+  const cacheKey = `${SITE_ORIGIN}/__edge${path}`;
+  const cache = typeof caches !== "undefined" ? caches.default : null;
+  if (!cache) return fetchJsonWithTimeout(url, fetchImpl);
+  const cached = await cache.match(cacheKey);
+  const age = cached ? Date.now() - Number(cached.headers.get(WORK_CACHED_AT_HEADER)) : Infinity;
+  if (age < WORK_FRESH_MS) return { status: 200, data: await cached.json() };
+
+  const timeoutMs = cached ? WORK_REFRESH_TIMEOUT_MS : API_TIMEOUT_MS;
+  const fresh = await fetchJsonWithTimeout(url, fetchImpl, timeoutMs);
+  let update = null;
+  if (fresh.status === 200) {
+    const copy = Response.json(fresh.data, {
+      headers: {
+        "Cache-Control": `public, max-age=${WORK_STALE_SECONDS}`,
+        [WORK_CACHED_AT_HEADER]: String(Date.now()),
+      },
+    });
+    update = cache.put(cacheKey, copy);
+  } else if (fresh.status === 404) {
+    update = cache.delete(cacheKey);
+  } else if (cached) {
+    return { status: 200, data: await cached.json() };
+  }
+  if (update && ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(update);
+  else await update;
+  return fresh;
 }
 
 async function loadIndexTemplate(request, env) {
@@ -270,9 +314,9 @@ function buildWorkBodyHtml(work) {
     metaParts.push(`${work.chapterCount} chapter`);
   }
   const metaLine = metaParts.length > 0 ? `<p>${escapeHtml(metaParts.join(" · "))}</p>` : "";
-  const synopsisClean = work.synopsis
-    ? truncateText(work.synopsis, 600)
-    : `Sinopsis, rating pembaca, dan diskusi per chapter untuk ${work.canonicalTitle} di katalog komunitas Komikumo.`;
+  const synopsisClean =
+    truncateText(work.synopsis || "", 600) ||
+    `Sinopsis, rating pembaca, dan diskusi per chapter untuk ${work.canonicalTitle} di katalog komunitas Komikumo.`;
   const tagsHtml =
     Array.isArray(work.tags) && work.tags.length > 0
       ? `<section><h2>Genre &amp; Tag</h2><ul>${work.tags
@@ -324,42 +368,40 @@ function renderNotFoundResponse(template, pathname, isHead) {
   });
 }
 
-async function handleWorkRoute(workId, template, apiOrigin, fetchImpl, isHead) {
-  const { status, data } = await fetchJsonWithTimeout(
-    `${apiOrigin}/v1/works/${encodeURIComponent(workId)}`,
-    fetchImpl,
-  );
+async function handleWorkRoute(workId, search, template, apiOrigin, fetchImpl, ctx, isHead) {
+  const { status, data } = await fetchWorkCached(workId, apiOrigin, fetchImpl, ctx);
   if (status === 404) {
     return renderNotFoundResponse(template, `/work/${workId}`, isHead);
   }
   if (status !== 200 || !data || !data.canonicalTitle) {
-    // Upstream API unavailable: fail open with SPA shell so the browser can retry client-side.
-    return makeHtmlResponse(template, {
-      status: 200,
-      cacheControl: "public, max-age=0, must-revalidate",
-      isHead,
-    });
+    return makeUpstreamErrorResponse(template, isHead);
   }
-  const canonicalId = data.workId || workId;
-  const canonicalUrl = `${SITE_ORIGIN}/work/${encodeURIComponent(canonicalId)}`;
+  if (data.workId && data.workId !== workId) {
+    // Merged into another work.
+    return makeRedirectResponse(`/work/${encodeURIComponent(data.workId)}${search}`, 301);
+  }
+  const noindex = data.noindex === true;
+  const canonicalUrl = `${SITE_ORIGIN}/work/${encodeURIComponent(workId)}`;
   const fallbackDesc = `Baca sinopsis, rating pembaca, dan diskusi per chapter untuk ${data.canonicalTitle} di katalog komunitas Komikumo.`;
   const html = applySeoToHtml(
     template,
     {
       title: `${data.canonicalTitle} — Komikumo`,
-      description: truncateText(data.synopsis || fallbackDesc, 160),
-      robots: INDEX_ROBOTS,
+      description: truncateText(data.synopsis || "", 160) || truncateText(fallbackDesc, 160),
+      robots: noindex ? NOINDEX_ROBOTS : INDEX_ROBOTS,
       canonicalUrl,
       ogType: "article",
       ogImage: safeHttpsImage(data.coverUrl, apiOrigin),
       ogImageAlt: `${data.canonicalTitle} — Komikumo`,
       jsonLd: buildWorkJsonLd(data, canonicalUrl, apiOrigin),
+      routeWork: data,
     },
     buildWorkBodyHtml(data),
   );
   return makeHtmlResponse(html, {
     status: 200,
     cacheControl: "public, max-age=300, stale-while-revalidate=600",
+    noindex,
     isHead,
   });
 }
@@ -373,11 +415,7 @@ async function handleListRoute(slug, template, apiOrigin, fetchImpl, isHead) {
     return renderNotFoundResponse(template, `/l/${slug}`, isHead);
   }
   if (status !== 200 || !data || !data.list) {
-    return makeHtmlResponse(template, {
-      status: 200,
-      cacheControl: "public, max-age=0, must-revalidate",
-      isHead,
-    });
+    return makeUpstreamErrorResponse(template, isHead);
   }
   const list = data.list;
   const items = Array.isArray(data.items) ? data.items : [];
@@ -393,12 +431,11 @@ async function handleListRoute(slug, template, apiOrigin, fetchImpl, isHead) {
   const coverUrl = !list.isNsfw && Array.isArray(list.previewCovers) ? list.previewCovers[0] : null;
   const itemLines = items
     .slice(0, 30)
-    .map((item) => {
-      const itemTitle = item.canonicalTitle || item.title || item.workId;
-      return item.workId
-        ? `<li><a href="/work/${encodeURIComponent(item.workId)}">${escapeHtml(itemTitle)}</a></li>`
-        : `<li>${escapeHtml(itemTitle)}</li>`;
-    })
+    .filter((item) => item?.work?.workId)
+    .map(
+      ({ work }) =>
+        `<li><a href="/work/${encodeURIComponent(work.workId)}">${escapeHtml(work.canonicalTitle || work.workId)}</a></li>`,
+    )
     .join("");
   const bodyHtml =
     `<main style="max-width:720px;margin:0 auto;padding:24px">` +
@@ -440,11 +477,7 @@ async function handleCreatorSeriesRoute(slug, template, apiOrigin, fetchImpl, is
     return renderNotFoundResponse(template, `/creators/${slug}`, isHead);
   }
   if (status !== 200 || !data || !data.series) {
-    return makeHtmlResponse(template, {
-      status: 200,
-      cacheControl: "public, max-age=0, must-revalidate",
-      isHead,
-    });
+    return makeUpstreamErrorResponse(template, isHead);
   }
   const series = data.series;
   const isHidden = Boolean(series.isNsfw || series.visibility !== "published");
@@ -499,83 +532,28 @@ async function handleCreatorSeriesRoute(slug, template, apiOrigin, fetchImpl, is
   });
 }
 
+/** Null when the API cannot answer: a partial sitemap would tell crawlers that pages are gone. */
 async function fetchDynamicSitemapEntries(apiOrigin, fetchImpl, page = 1) {
-  // Fast path: single-query backend sitemap index when deployed.
   const endpoint = page > 1 ? `${apiOrigin}/v1/sitemap?page=${page}` : `${apiOrigin}/v1/sitemap`;
-  const fast = await fetchJsonWithTimeout(endpoint, fetchImpl, 5000);
-  if (fast.status === 200 && fast.data && Array.isArray(fast.data.works)) {
-    return {
-      works: fast.data.works,
-      lists: Array.isArray(fast.data.lists) ? fast.data.lists : [],
-      creatorSeries: Array.isArray(fast.data.creatorSeries) ? fast.data.creatorSeries : [],
-      totalPages: Math.max(1, Number(fast.data.totalPages) || 1),
-    };
-  }
-  if (page > 1) {
-    return { works: [], lists: [], creatorSeries: [], totalPages: 1 };
-  }
+  const { status, data } = await fetchJsonWithTimeout(endpoint, fetchImpl, 5000);
+  if (status !== 200 || !data || !Array.isArray(data.works)) return null;
+  return {
+    works: data.works,
+    lists: Array.isArray(data.lists) ? data.lists : [],
+    creatorSeries: Array.isArray(data.creatorSeries) ? data.creatorSeries : [],
+    totalPages: Math.max(1, Number(data.totalPages) || 1),
+  };
+}
 
-  // Zero-downtime fallback before /v1/sitemap deploys: paginate /v1/works in bounded parallel batches.
-  const works = [];
-  for (
-    let batchStart = 0;
-    batchStart < FALLBACK_WORKS_MAX_PAGES;
-    batchStart += FALLBACK_WORKS_CONCURRENCY
-  ) {
-    const offsets = [];
-    for (
-      let i = 0;
-      i < FALLBACK_WORKS_CONCURRENCY && batchStart + i < FALLBACK_WORKS_MAX_PAGES;
-      i += 1
-    ) {
-      offsets.push((batchStart + i) * FALLBACK_WORKS_PAGE_SIZE);
-    }
-    const pages = await Promise.all(
-      offsets.map((offset) =>
-        fetchJsonWithTimeout(
-          `${apiOrigin}/v1/works?limit=${FALLBACK_WORKS_PAGE_SIZE}&offset=${offset}`,
-          fetchImpl,
-          4000,
-        ),
-      ),
-    );
-    let reachedEnd = false;
-    for (const p of pages) {
-      if (p.status !== 200 || !p.data || !Array.isArray(p.data.works)) {
-        reachedEnd = true;
-        break;
-      }
-      for (const item of p.data.works) {
-        if (item && typeof item.workId === "string" && item.workId.trim()) {
-          works.push({ workId: item.workId.trim(), updatedAtMs: item.updatedAtMs ?? null });
-        }
-      }
-      if (p.data.works.length < FALLBACK_WORKS_PAGE_SIZE) {
-        reachedEnd = true;
-        break;
-      }
-    }
-    if (reachedEnd) break;
-  }
-
-  const [listsRes, creatorsRes] = await Promise.all([
-    fetchJsonWithTimeout(`${apiOrigin}/v1/lists?limit=60`, fetchImpl, 3000),
-    fetchJsonWithTimeout(`${apiOrigin}/v1/creators/series`, fetchImpl, 3000),
-  ]);
-  const lists =
-    listsRes.status === 200 && Array.isArray(listsRes.data?.lists)
-      ? listsRes.data.lists
-          .filter((l) => l && l.slug && l.visibility === "public" && !l.isNsfw)
-          .map((l) => ({ slug: l.slug, updatedAtMs: l.updatedAtMs ?? null }))
-      : [];
-  const creatorSeries =
-    creatorsRes.status === 200 && Array.isArray(creatorsRes.data?.series)
-      ? creatorsRes.data.series
-          .filter((s) => s && s.slug && s.visibility === "published" && !s.isNsfw)
-          .map((s) => ({ slug: s.slug, updatedAtMs: s.updatedAtMs ?? null }))
-      : [];
-
-  return { works, lists, creatorSeries, totalPages: 1 };
+function makeSitemapUnavailableResponse(isHead) {
+  return new Response(isHead ? null : "Sitemap temporarily unavailable", {
+    status: 503,
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Retry-After": String(UPSTREAM_RETRY_SECONDS),
+    },
+  });
 }
 
 function buildSitemapEntryXml(loc, lastmod, changefreq, priority) {
@@ -620,6 +598,7 @@ async function handleStaticSitemapRoute(request, env, apiOrigin, fetchImpl, isHe
     seen.add(match[1]);
   }
   const dynamic = await fetchDynamicSitemapEntries(apiOrigin, fetchImpl, 1);
+  if (!dynamic) return makeSitemapUnavailableResponse(isHead);
   const extraBlocks = [];
   for (const list of dynamic.lists) {
     if (seen.size >= MAX_SITEMAP_URLS) break;
@@ -651,6 +630,7 @@ async function handleStaticSitemapRoute(request, env, apiOrigin, fetchImpl, isHe
 
 async function handleWorksSitemapPageRoute(page, apiOrigin, fetchImpl, isHead) {
   const dynamic = await fetchDynamicSitemapEntries(apiOrigin, fetchImpl, page);
+  if (!dynamic) return makeSitemapUnavailableResponse(isHead);
   if (page < 1 || page > dynamic.totalPages || dynamic.works.length === 0) {
     return new Response(isHead ? null : "Not Found", {
       status: 404,
@@ -687,6 +667,7 @@ async function handleSitemapRoute(request, env, ctx, apiOrigin, fetchImpl, isHea
   }
 
   const dynamic = await fetchDynamicSitemapEntries(apiOrigin, fetchImpl, 1);
+  if (!dynamic) return makeSitemapUnavailableResponse(isHead);
   if (dynamic.totalPages > 1) {
     const indexXml = buildSitemapIndexXml(dynamic.totalPages);
     const response = makeXmlResponse(indexXml, false);
@@ -879,7 +860,7 @@ export async function handleEdgeRequest(request, env, ctx, fetchImpl = fetch) {
     } catch {
       return renderNotFoundResponse(template, pathname, isHead);
     }
-    return handleWorkRoute(workId, template, apiOrigin, fetchImpl, isHead);
+    return handleWorkRoute(workId, url.search, template, apiOrigin, fetchImpl, ctx, isHead);
   }
 
   const listMatch = pathname.match(/^\/l\/([^/]+)\/?$/);
