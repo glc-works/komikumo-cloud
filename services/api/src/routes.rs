@@ -125,6 +125,7 @@ pub struct AppState {
     pub store: Arc<CatalogBackend>,
     pub creators: Arc<CreatorBackend>,
     pub media: Arc<MediaStore>,
+    pub creator_quota_bytes: i64,
     pub auth: AuthVerifier,
     pub rate_limiter: WriteRateLimiter,
     pub inspect_semaphore: Arc<tokio::sync::Semaphore>,
@@ -1594,7 +1595,9 @@ fn map_creator_err(err: CreatorError) -> StatusCode {
         CreatorError::BadRequest(_) => StatusCode::BAD_REQUEST,
         CreatorError::Forbidden => StatusCode::FORBIDDEN,
         CreatorError::NotFound => StatusCode::NOT_FOUND,
-        CreatorError::Db => StatusCode::INTERNAL_SERVER_ERROR,
+        CreatorError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+        CreatorError::QuotaExceeded => StatusCode::INSUFFICIENT_STORAGE,
+        CreatorError::Storage | CreatorError::Db => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
 
@@ -1617,11 +1620,14 @@ mod tests {
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 
+    const TEST_CREATOR_QUOTA_BYTES: i64 = 4096;
+
     fn test_state(oidc: OidcConfig) -> AppState {
         AppState {
             store: Arc::new(CatalogBackend::memory()),
             creators: Arc::new(CreatorBackend::memory()),
             media: Arc::new(MediaStore::memory()),
+            creator_quota_bytes: TEST_CREATOR_QUOTA_BYTES,
             auth: AuthVerifier::new(oidc),
             rate_limiter: WriteRateLimiter::default(),
             inspect_semaphore: Arc::new(tokio::sync::Semaphore::new(INSPECT_SITE_MAX_CONCURRENT)),
@@ -3988,6 +3994,13 @@ mod tests {
         Arc<CatalogBackend>,
         tokio::sync::MutexGuard<'static, ()>,
     )> {
+        let (state, _, guard) = pg_test_state().await?;
+        let store = Arc::clone(&state.store);
+        Some((build_router(state), store, guard))
+    }
+
+    async fn pg_test_state(
+    ) -> Option<(AppState, sqlx::PgPool, tokio::sync::MutexGuard<'static, ()>)> {
         let url = std::env::var("TEST_DATABASE_URL").ok()?;
         let guard = crate::pg_store::test_pg_lock().lock().await;
 
@@ -4003,11 +4016,11 @@ mod tests {
         .await
         .expect("truncate test tables");
 
-        let store = Arc::new(CatalogBackend::postgres(pg));
         let state = AppState {
-            store: Arc::clone(&store),
-            creators: Arc::new(CreatorBackend::postgres(pool)),
+            store: Arc::new(CatalogBackend::postgres(pg)),
+            creators: Arc::new(CreatorBackend::postgres(pool.clone())),
             media: Arc::new(MediaStore::memory()),
+            creator_quota_bytes: TEST_CREATOR_QUOTA_BYTES,
             auth: AuthVerifier::new(OidcConfig::dev_only()),
             rate_limiter: WriteRateLimiter::default(),
             inspect_semaphore: Arc::new(tokio::sync::Semaphore::new(INSPECT_SITE_MAX_CONCURRENT)),
@@ -4016,7 +4029,7 @@ mod tests {
             admin: Arc::new(AdminConfig::new(&dev_sub("dev:admin").await, None)),
             metrics: Arc::new(ApiMetrics::new()),
         };
-        Some((build_router(state), store, guard))
+        Some((state, pool, guard))
     }
 
     async fn seed_pg_catalog_fixtures(store: &CatalogBackend) -> (String, String, String) {
@@ -6077,7 +6090,10 @@ mod tests {
         // Deleting the series must not bring its work back into search.
         let creators = CreatorBackend::postgres(pool);
         for series in ["s1", "s4", "s5", "s6", "s7"] {
-            creators.delete_series(series, "u1").await.unwrap();
+            creators
+                .delete_series(&store, &MediaStore::memory(), series, "u1")
+                .await
+                .unwrap();
         }
         for (id, noindex) in [
             ("wrk_draft", true),
@@ -7085,6 +7101,463 @@ mod tests {
             .iter()
             .any(|t| t["name"] == "komikumo_publish_chapter"));
         assert!(tools.iter().any(|t| t["name"] == "komikumo_search_catalog"));
+    }
+
+    async fn upload(app: &Router, token: &str, size: usize) -> (StatusCode, String) {
+        let mut png = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        png.resize(size, 0);
+        let res = app
+            .clone()
+            .oneshot(
+                Request::post("/v1/creators/media")
+                    .header("authorization", format!("Bearer {token}"))
+                    .body(Body::from(png))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = res.status();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+        (status, body["assetId"].as_str().unwrap_or("").to_string())
+    }
+
+    async fn new_series(app: &Router, token: &str, title: &str) -> (String, String) {
+        let (status, body) = send(
+            app,
+            "POST",
+            "/v1/creators/series",
+            Some(token),
+            serde_json::json!({ "title": title, "originalWorkAttested": true }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let text = |key: &str| body[key].as_str().unwrap().to_string();
+        (
+            format!("/v1/creators/series/{}", text("seriesId")),
+            text("workId"),
+        )
+    }
+
+    async fn publish(
+        app: &Router,
+        token: &str,
+        series_uri: &str,
+        number: f64,
+        title: &str,
+        pages: &[&str],
+    ) -> (StatusCode, String) {
+        let (status, body) = send(
+            app,
+            "POST",
+            &format!("{series_uri}/chapters"),
+            Some(token),
+            serde_json::json!({
+                "chapterNumber": number, "title": title,
+                "pageAssetIds": pages, "originalWorkAttested": true
+            }),
+        )
+        .await;
+        let id = body["chapterId"].as_str().unwrap_or("");
+        (status, format!("{series_uri}/chapters/{id}"))
+    }
+
+    async fn delete(app: &Router, token: &str, uri: &str) {
+        let (status, _) = send(app, "DELETE", uri, Some(token), serde_json::Value::Null).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+
+    async fn catalog_titles(store: &CatalogBackend, work_id: &str) -> Vec<String> {
+        let chapters = store.list_work_chapters(work_id).await.unwrap().unwrap();
+        chapters.into_iter().map(|c| c.chapter_title).collect()
+    }
+
+    /// Runs against either backend.
+    async fn assert_deleted_chapters_leave_the_catalog(state: AppState) {
+        let app = build_router(state.clone());
+        let store = &state.store;
+        let alice = "dev:chapter-owner";
+        let (_, page) = upload(&app, alice, 10).await;
+        let (series, work_id) = new_series(&app, alice, "Bab Yang Dihapus").await;
+
+        // A reader's app already knew chapter 3 under another title.
+        store
+            .sync_work_chapters(
+                &work_id,
+                vec![crate::models::ChapterMetadataInput {
+                    chapter_number: 3.0,
+                    volume_number: None,
+                    chapter_title: Some("Dari pembaca".into()),
+                    published_at_ms: None,
+                }],
+            )
+            .await
+            .unwrap();
+
+        let (_, first) = publish(&app, alice, &series, 1.0004, "Satu", &[&page]).await;
+        let (_, second) = publish(&app, alice, &series, 1.0, "Satu, revisi", &[&page]).await;
+        let (_, third) = publish(&app, alice, &series, 3.0, "Tiga", &[&page]).await;
+        let (_, fourth) = publish(&app, alice, &series, 4.0, "Empat", &[&page]).await;
+        assert_eq!(
+            catalog_titles(store, &work_id).await,
+            ["Empat", "Dari pembaca", "Satu"]
+        );
+
+        delete(&app, alice, &first).await;
+        delete(&app, alice, &third).await;
+        delete(&app, alice, &fourth).await;
+        assert_eq!(
+            catalog_titles(store, &work_id).await,
+            ["Dari pembaca", "Satu, revisi"]
+        );
+        delete(&app, alice, &second).await;
+        assert_eq!(catalog_titles(store, &work_id).await, ["Dari pembaca"]);
+
+        let (_, page) = upload(&app, alice, 10).await;
+        let (status, _) = publish(&app, alice, &series, 5.0, "Lima", &[&page]).await;
+        assert_eq!(status, StatusCode::CREATED);
+        delete(&app, alice, &series).await;
+        assert_eq!(catalog_titles(store, &work_id).await, ["Dari pembaca"]);
+    }
+
+    #[tokio::test]
+    async fn deleted_creator_chapters_leave_the_catalog() {
+        assert_deleted_chapters_leave_the_catalog(test_state(OidcConfig::dev_only())).await;
+    }
+
+    #[tokio::test]
+    async fn pg_api_deleted_creator_chapters_leave_the_catalog() {
+        let Some((state, _, _guard)) = pg_test_state().await else {
+            return;
+        };
+        assert_deleted_chapters_leave_the_catalog(state).await;
+    }
+
+    #[tokio::test]
+    async fn pg_api_a_chapter_is_published_and_listed_together_or_not_at_all() {
+        let Some((state, pool, _guard)) = pg_test_state().await else {
+            return;
+        };
+        let app = build_router(state.clone());
+        let alice = "dev:atomic-owner";
+        let (_, page) = upload(&app, alice, 10).await;
+        let (series, work_id) = new_series(&app, alice, "Terbit Bersama").await;
+
+        sqlx::raw_sql(
+            "ALTER TABLE work_chapters ADD CONSTRAINT test_refuse CHECK (chapter_number <> 7)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let (failed, _) = publish(&app, alice, &series, 7.0, "Tujuh", &[&page]).await;
+        sqlx::raw_sql("ALTER TABLE work_chapters DROP CONSTRAINT test_refuse")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(failed, StatusCode::INTERNAL_SERVER_ERROR);
+
+        let (retried, _) = publish(&app, alice, &series, 7.0, "Tujuh", &[&page]).await;
+        assert_eq!(retried, StatusCode::CREATED);
+        let (_, detail) = send(&app, "GET", &series, Some(alice), serde_json::Value::Null).await;
+        assert_eq!(detail["chapters"].as_array().unwrap().len(), 1);
+        assert_eq!(catalog_titles(&state.store, &work_id).await, ["Tujuh"]);
+
+        // Chapters that were missed before this was one step are listed when the API starts.
+        sqlx::raw_sql("DELETE FROM work_chapters")
+            .execute(&pool)
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            sqlx::raw_sql(include_str!(
+                "../migrations/0015_relist_creator_chapters.sql"
+            ))
+            .execute(&pool)
+            .await
+            .unwrap();
+            assert_eq!(catalog_titles(&state.store, &work_id).await, ["Tujuh"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn pg_api_missed_chapters_are_relisted_under_the_number_used_when_publishing() {
+        let Some((state, pool, _guard)) = pg_test_state().await else {
+            return;
+        };
+        let app = build_router(state.clone());
+        let alice = "dev:number-owner";
+        let (series, work_id) = new_series(&app, alice, "Nomor Pecahan").await;
+        // In binary, 2.0035 * 1000 is just below 2003.5.
+        for number in [2.0035, 3.0034, 4.0625, 5.1] {
+            let (_, page) = upload(&app, alice, 10).await;
+            let (_, first) = publish(&app, alice, &series, number, "Satu", &[&page]).await;
+            let (_, second) = publish(&app, alice, &series, number, "Dua", &[&page]).await;
+            sqlx::raw_sql(include_str!(
+                "../migrations/0015_relist_creator_chapters.sql"
+            ))
+            .execute(&pool)
+            .await
+            .unwrap();
+            assert_eq!(catalog_titles(&state.store, &work_id).await, ["Satu"]);
+            delete(&app, alice, &first).await;
+            assert_eq!(catalog_titles(&state.store, &work_id).await, ["Dua"]);
+            delete(&app, alice, &second).await;
+            assert!(catalog_titles(&state.store, &work_id).await.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn pg_api_every_remaining_chapter_is_relisted() {
+        let Some((state, pool, _guard)) = pg_test_state().await else {
+            return;
+        };
+        let app = build_router(state.clone());
+        let alice = "dev:many-chapters";
+        let (first, work_id) = new_series(&app, alice, "Seri Panjang").await;
+        let (_, same_work) = new_series(&app, alice, "Seri Panjang").await;
+        assert_eq!(same_work, work_id);
+        let count = crate::store::MAX_CHAPTER_SYNC_BATCH as i64 + 1;
+        sqlx::query(
+            r#"
+            INSERT INTO creator_chapters (chapter_id, series_id, chapter_number, title, created_at_ms, updated_at_ms)
+            SELECT s.series_id || n, s.series_id, n, 'Bab', 1, 1
+            FROM creator_series s, GENERATE_SERIES(1, $1) n
+            "#,
+        )
+        .bind(count)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::raw_sql(include_str!(
+            "../migrations/0015_relist_creator_chapters.sql"
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+        delete(&app, alice, &first).await;
+        assert_eq!(
+            catalog_titles(&state.store, &work_id).await.len() as i64,
+            count
+        );
+    }
+
+    #[tokio::test]
+    async fn pg_api_a_cover_deleted_by_a_running_cleanup_is_refused() {
+        let Some((state, pool, _guard)) = pg_test_state().await else {
+            return;
+        };
+        let app = build_router(state.clone());
+        let alice = "dev:cover-race";
+        let (series, _) = new_series(&app, alice, "Sampul Berebut").await;
+        let (_, cover) = upload(&app, alice, 10).await;
+        let owner = dev_sub(alice).await;
+
+        // Stands in for a cleanup that already chose this image.
+        let mut cleanup = pool.begin().await.unwrap();
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('creator:' || $1, 0))")
+            .bind(&owner)
+            .execute(&mut *cleanup)
+            .await
+            .unwrap();
+        let update = send(
+            &app,
+            "PUT",
+            &series,
+            Some(alice),
+            serde_json::json!({ "coverAssetId": cover }),
+        );
+        let create = send(
+            &app,
+            "POST",
+            "/v1/creators/series",
+            Some(alice),
+            serde_json::json!({
+                "title": "Sampul Lain", "originalWorkAttested": true, "coverAssetId": cover
+            }),
+        );
+        let finish = async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            sqlx::query("DELETE FROM creator_media WHERE asset_id = $1")
+                .bind(&cover)
+                .execute(&mut *cleanup)
+                .await
+                .unwrap();
+            cleanup.commit().await.unwrap();
+        };
+        let (update, create, ()) = tokio::join!(update, create, finish);
+        assert_eq!(update.0, StatusCode::BAD_REQUEST);
+        assert_eq!(create.0, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn pg_api_refused_creator_series_leave_no_work_behind() {
+        let Some((state, _, _guard)) = pg_test_state().await else {
+            return;
+        };
+        let app = build_router(state.clone());
+        for body in [
+            serde_json::json!({ "title": "Tanpa Pernyataan" }),
+            serde_json::json!({
+                "title": "Sampul Orang Lain", "originalWorkAttested": true,
+                "coverAssetId": "ast_00000000000000000000000000000000"
+            }),
+            serde_json::json!({
+                "title": "Status Salah", "originalWorkAttested": true, "status": "lost"
+            }),
+        ] {
+            let (status, _) = send(
+                &app,
+                "POST",
+                "/v1/creators/series",
+                Some("dev:refused"),
+                body,
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+        }
+        assert_eq!(state.store.stats().await.unwrap().work_count, 0);
+    }
+
+    async fn assert_uploads_stay_within_the_quota(state: AppState) {
+        let app = build_router(state.clone());
+        let (alice, bob) = ("dev:quota-alice", "dev:quota-bob");
+        let half = TEST_CREATOR_QUOTA_BYTES as usize / 2;
+        let (_, shared) = upload(&app, alice, half).await;
+        let (_, page) = upload(&app, alice, half).await;
+        assert_eq!(
+            upload(&app, alice, 10).await.0,
+            StatusCode::INSUFFICIENT_STORAGE
+        );
+        assert_eq!(upload(&app, bob, half).await.0, StatusCode::CREATED);
+
+        let (series, _) = new_series(&app, alice, "Penuh").await;
+        let (_, one) = publish(&app, alice, &series, 1.0, "Satu", &[&shared, &page]).await;
+        let (_, two) = publish(&app, alice, &series, 2.0, "Dua", &[&shared, &shared]).await;
+        delete(&app, alice, &one).await;
+        assert!(state.media.get(&page).await.is_err());
+        assert!(state.media.get(&shared).await.is_ok());
+        assert_eq!(upload(&app, alice, half).await.0, StatusCode::CREATED);
+        assert_eq!(
+            upload(&app, alice, half).await.0,
+            StatusCode::INSUFFICIENT_STORAGE
+        );
+        delete(&app, alice, &two).await;
+        assert!(state.media.get(&shared).await.is_err());
+        assert_eq!(upload(&app, alice, half).await.0, StatusCode::CREATED);
+    }
+
+    #[tokio::test]
+    async fn uploads_stay_within_the_quota() {
+        assert_uploads_stay_within_the_quota(test_state(OidcConfig::dev_only())).await;
+    }
+
+    #[tokio::test]
+    async fn pg_api_uploads_stay_within_the_quota() {
+        let Some((state, _, _guard)) = pg_test_state().await else {
+            return;
+        };
+        assert_uploads_stay_within_the_quota(state).await;
+    }
+
+    #[tokio::test]
+    async fn pg_api_a_full_quota_makes_room_from_old_unused_uploads() {
+        let Some((state, pool, _guard)) = pg_test_state().await else {
+            return;
+        };
+        let app = build_router(state.clone());
+        let alice = "dev:unused-owner";
+        let quarter = TEST_CREATOR_QUOTA_BYTES as usize / 4;
+        let (_, cover) = upload(&app, alice, quarter).await;
+        let (_, page) = upload(&app, alice, quarter).await;
+        let (_, unused) = upload(&app, alice, quarter).await;
+        let (status, body) = send(
+            &app,
+            "POST",
+            "/v1/creators/series",
+            Some(alice),
+            serde_json::json!({
+                "title": "Sampul Tetap", "originalWorkAttested": true, "coverAssetId": cover
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let series = format!("/v1/creators/series/{}", body["seriesId"].as_str().unwrap());
+        publish(&app, alice, &series, 1.0, "Satu", &[&page]).await;
+        // Its work still shows this cover once the series has another.
+        let (_, new_cover) = upload(&app, alice, quarter).await;
+        let (status, _) = send(
+            &app,
+            "PUT",
+            &series,
+            Some(alice),
+            serde_json::json!({ "coverAssetId": new_cover }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            upload(&app, alice, quarter).await.0,
+            StatusCode::INSUFFICIENT_STORAGE
+        );
+
+        sqlx::query("UPDATE creator_media SET created_at_ms = created_at_ms - 90000000")
+            .execute(&pool)
+            .await
+            .unwrap();
+        // Simultaneous uploads must not both take the space of the one unused image.
+        let (a, b) = tokio::join!(upload(&app, alice, quarter), upload(&app, alice, quarter));
+        let mut statuses = [a.0, b.0];
+        statuses.sort();
+        assert_eq!(
+            statuses,
+            [StatusCode::CREATED, StatusCode::INSUFFICIENT_STORAGE]
+        );
+        assert!(state.media.get(&unused).await.is_err());
+        for kept in [&cover, &page, &new_cover] {
+            assert!(state.media.get(kept).await.is_ok());
+        }
+    }
+
+    #[tokio::test]
+    async fn pg_api_a_failed_upload_leaves_nothing_behind() {
+        let Some((mut state, pool, _guard)) = pg_test_state().await else {
+            return;
+        };
+        let alice = "dev:failed-upload";
+        sqlx::raw_sql(
+            "ALTER TABLE creator_media ADD CONSTRAINT test_refuse CHECK (size_bytes <> 77)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let (status, _) = upload(&build_router(state.clone()), alice, 77).await;
+        sqlx::raw_sql("ALTER TABLE creator_media DROP CONSTRAINT test_refuse")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        let MediaStore::Memory(files) = &*state.media else {
+            unreachable!()
+        };
+        assert!(files.read().unwrap().is_empty());
+
+        // Every asset ID goes to `<root>/<2 hex digits>/<id>`, so files in those places stop the write.
+        let root = std::env::temp_dir().join(format!("media-{}", uuid::Uuid::new_v4()));
+        state.media = Arc::new(MediaStore::disk(root.clone()).unwrap());
+        for prefix in 0..=255u8 {
+            std::fs::write(root.join(format!("{prefix:02x}")), "").unwrap();
+        }
+        let app = build_router(state.clone());
+        let full = TEST_CREATOR_QUOTA_BYTES as usize;
+        let (status, _) = upload(&app, alice, full).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+
+        std::fs::remove_dir_all(&root).unwrap();
+        let (status, id) = upload(&app, alice, full).await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert!(root.join(&id[4..6]).join(&id).exists());
+        state.media.delete(&id).await.unwrap();
+        state.media.delete(&id).await.unwrap();
+        assert_eq!(std::fs::read_dir(root.join(&id[4..6])).unwrap().count(), 0);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[tokio::test]

@@ -5,7 +5,6 @@ use axum::{
     response::IntoResponse,
     Json,
 };
-use uuid::Uuid;
 
 use crate::creators::{
     media_url_for, CreateChapterRequest, CreateSeriesRequest, CreatorChapterSummary,
@@ -13,7 +12,7 @@ use crate::creators::{
     ReportSeriesRequest, ReportSeriesResponse, UpdateSeriesRequest,
 };
 use crate::media::{detect_image_mime, MediaError, MAX_MEDIA_BYTES};
-use crate::models::{CanonicalWorkFingerprint, ChapterMetadataInput, WorkResolveRequest};
+use crate::models::{CanonicalWorkFingerprint, WorkResolveRequest};
 use crate::normalize::normalize_text;
 
 use super::{
@@ -81,10 +80,17 @@ pub(super) async fn create_creator_series(
     if norm_title.is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
+    // Checked first so a rejected series leaves no work behind in the catalog.
+    state
+        .creators
+        .check_new_series(&actor.sub, &req)
+        .await
+        .map_err(map_creator_err)?;
     let cover_url = req
         .cover_asset_id
         .as_deref()
-        .filter(|s| !s.trim().is_empty())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .map(media_url_for);
     let work = state
         .store
@@ -171,7 +177,7 @@ pub(super) async fn delete_creator_series(
     }
     state
         .creators
-        .delete_series(&series_id, &actor.sub)
+        .delete_series(&state.store, &state.media, &series_id, &actor.sub)
         .await
         .map_err(map_creator_err)?;
     Ok(StatusCode::NO_CONTENT)
@@ -193,30 +199,9 @@ pub(super) async fn create_creator_chapter(
     }
     let ch = state
         .creators
-        .create_chapter(&series_id, &actor.sub, req)
+        .create_chapter(&state.store, &series_id, &actor.sub, req)
         .await
         .map_err(map_creator_err)?;
-
-    if ch.visibility == "published" {
-        if let Ok(detail) = state
-            .creators
-            .get_series_detail(&series_id, Some(&actor.sub))
-            .await
-        {
-            let _ = state
-                .store
-                .sync_work_chapters(
-                    &detail.series.work_id,
-                    vec![ChapterMetadataInput {
-                        chapter_number: ch.chapter_number,
-                        volume_number: None,
-                        chapter_title: Some(ch.title.clone()),
-                        published_at_ms: Some(ch.created_at_ms),
-                    }],
-                )
-                .await;
-        }
-    }
 
     Ok((StatusCode::CREATED, Json(ch)))
 }
@@ -236,7 +221,13 @@ pub(super) async fn delete_creator_chapter(
     }
     state
         .creators
-        .delete_chapter(&series_id, &chapter_id, &actor.sub)
+        .delete_chapter(
+            &state.store,
+            &state.media,
+            &series_id,
+            &chapter_id,
+            &actor.sub,
+        )
         .await
         .map_err(map_creator_err)?;
     Ok(StatusCode::NO_CONTENT)
@@ -284,21 +275,16 @@ pub(super) async fn upload_creator_media(
         return Err(StatusCode::PAYLOAD_TOO_LARGE);
     }
     let mime = detect_image_mime(&body).ok_or(StatusCode::UNSUPPORTED_MEDIA_TYPE)?;
-    let asset_id = format!("ast_{}", Uuid::new_v4().simple());
     let size_bytes = body.len();
-
-    state
-        .media
-        .put(&asset_id, mime, body.to_vec())
-        .await
-        .map_err(|err| match err {
-            MediaError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-            MediaError::NotFound => StatusCode::NOT_FOUND,
-            MediaError::Io => StatusCode::INTERNAL_SERVER_ERROR,
-        })?;
-    state
+    let asset_id = state
         .creators
-        .record_media(&asset_id, &actor.sub, mime, size_bytes as i64)
+        .store_media(
+            &state.media,
+            &actor.sub,
+            mime,
+            body.to_vec(),
+            state.creator_quota_bytes,
+        )
         .await
         .map_err(map_creator_err)?;
 

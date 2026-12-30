@@ -3,24 +3,57 @@ use std::sync::RwLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
-use crate::store::sanitize_chapter_number;
-use crate::store::AUTO_HIDE_REPORT_THRESHOLD;
+use crate::media::{MediaError, MediaStore};
+use crate::models::ChapterMetadataInput;
+use crate::pg_store::upsert_work_chapters;
+use crate::store::{
+    chapter_key, sanitize_chapter_number, CatalogBackend, AUTO_HIDE_REPORT_THRESHOLD,
+};
 
 pub const MAX_SERIES_TITLE_CHARS: usize = 140;
 pub const MAX_SYNOPSIS_CHARS: usize = 2000;
 pub const MAX_CHAPTER_TITLE_CHARS: usize = 140;
 pub const MAX_PAGES_PER_CHAPTER: usize = 120;
 pub const MAX_TAGS_PER_SERIES: usize = 12;
+pub const DEFAULT_CREATOR_QUOTA_MB: i64 = 2048;
+
+/// How long an upload may stay unused before a full quota makes room by deleting it.
+const UNUSED_MEDIA_GRACE_MS: i64 = 24 * 60 * 60 * 1000;
+const MEDIA_RELEASE_BATCH: i64 = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CreatorError {
     BadRequest(&'static str),
     Forbidden,
     NotFound,
+    TooLarge,
+    QuotaExceeded,
+    Storage,
     Db,
+}
+
+fn db_error(err: sqlx::Error) -> CreatorError {
+    tracing::error!(error = %err, "creator database error");
+    CreatorError::Db
+}
+
+/// Bytes each creator may store, from `CREATOR_STORAGE_QUOTA_MB`.
+pub fn creator_quota_from_env() -> i64 {
+    parse_quota_mb(std::env::var("CREATOR_STORAGE_QUOTA_MB").ok().as_deref())
+}
+
+fn parse_quota_mb(raw: Option<&str>) -> i64 {
+    let mb = match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        None => DEFAULT_CREATOR_QUOTA_MB,
+        Some(value) => value.parse().ok().filter(|mb| *mb >= 0).unwrap_or_else(|| {
+            tracing::warn!(value, "Invalid CREATOR_STORAGE_QUOTA_MB; using the default");
+            DEFAULT_CREATOR_QUOTA_MB
+        }),
+    };
+    mb.saturating_mul(1024 * 1024)
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -287,6 +320,8 @@ fn clean_tags(tags: &[String]) -> Vec<String> {
 #[derive(Debug, Clone)]
 struct MemMedia {
     owner_sub: String,
+    size_bytes: i64,
+    created_at_ms: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -330,6 +365,42 @@ pub(crate) struct MemCreatorState {
     follows: HashMap<String, HashSet<String>>,
 }
 
+impl MemCreatorState {
+    /// Same as the PostgreSQL `unlist_chapters`; `removed` must be gone from `series` already.
+    fn unlist_chapters(&self, catalog: &CatalogBackend, work_id: &str, removed: &[MemChapter]) {
+        let CatalogBackend::Memory(store) = catalog else {
+            return;
+        };
+        for gone in removed {
+            store.remove_work_chapter(
+                work_id,
+                gone.chapter_number,
+                &gone.title,
+                gone.created_at_ms,
+            );
+            let remaining = self
+                .series
+                .values()
+                .filter(|s| s.work_id == work_id && s.visibility != "taken_down")
+                .flat_map(|s| &s.chapters)
+                .filter(|c| {
+                    c.visibility == "published"
+                        && chapter_key(c.chapter_number) == chapter_key(gone.chapter_number)
+                })
+                .min_by_key(|c| c.created_at_ms);
+            if let Some(c) = remaining {
+                let entry = ChapterMetadataInput {
+                    chapter_number: c.chapter_number,
+                    volume_number: None,
+                    chapter_title: Some(c.title.clone()),
+                    published_at_ms: Some(c.created_at_ms),
+                };
+                store.sync_work_chapters(work_id, vec![entry]);
+            }
+        }
+    }
+}
+
 pub enum CreatorBackend {
     Memory(RwLock<MemCreatorState>),
     Postgres(PgPool),
@@ -356,30 +427,87 @@ impl CreatorBackend {
         Self::Postgres(pool)
     }
 
-    pub async fn record_media(
+    /// Stores an image and returns its asset ID. The database row comes first, so no file is ever
+    /// stored that the database doesn't know about.
+    pub async fn store_media(
+        &self,
+        media: &MediaStore,
+        owner_sub: &str,
+        content_type: &str,
+        bytes: Vec<u8>,
+        quota_bytes: i64,
+    ) -> Result<String, CreatorError> {
+        let asset_id = format!("ast_{}", Uuid::new_v4().simple());
+        let size = bytes.len() as i64;
+        if !self
+            .reserve_media(&asset_id, owner_sub, content_type, size, quota_bytes)
+            .await?
+        {
+            let unused_since = now_ms() - UNUSED_MEDIA_GRACE_MS;
+            self.release_unused_media(media, owner_sub, None, unused_since)
+                .await?;
+            if !self
+                .reserve_media(&asset_id, owner_sub, content_type, size, quota_bytes)
+                .await?
+            {
+                return Err(CreatorError::QuotaExceeded);
+            }
+        }
+        if let Err(err) = media.put(&asset_id, content_type, bytes).await {
+            // The row stays if this fails too, and is then released like any unused upload.
+            let _ = self
+                .release_unused_media(media, owner_sub, Some(&[asset_id]), i64::MAX)
+                .await;
+            return Err(match err {
+                MediaError::TooLarge => CreatorError::TooLarge,
+                MediaError::NotFound | MediaError::Io => CreatorError::Storage,
+            });
+        }
+        Ok(asset_id)
+    }
+
+    /// Records an upload, or returns `false` when it doesn't fit in the owner's quota.
+    pub(crate) async fn reserve_media(
         &self,
         asset_id: &str,
         owner_sub: &str,
         content_type: &str,
         size_bytes: i64,
-    ) -> Result<(), CreatorError> {
+        quota_bytes: i64,
+    ) -> Result<bool, CreatorError> {
         let ts = now_ms();
         match self {
             Self::Memory(lock) => {
                 let mut guard = lock.write().expect("creator lock");
+                let used: i64 = guard
+                    .media
+                    .values()
+                    .filter(|m| m.owner_sub == owner_sub)
+                    .map(|m| m.size_bytes)
+                    .sum();
+                if used + size_bytes > quota_bytes {
+                    return Ok(false);
+                }
                 guard.media.insert(
                     asset_id.to_string(),
                     MemMedia {
                         owner_sub: owner_sub.to_string(),
+                        size_bytes,
+                        created_at_ms: ts,
                     },
                 );
-                Ok(())
+                Ok(true)
             }
             Self::Postgres(pool) => {
-                sqlx::query(
+                let mut tx = pool.begin().await.map_err(db_error)?;
+                lock_creator(&mut tx, owner_sub).await?;
+                let inserted = sqlx::query(
                     r#"
                     INSERT INTO creator_media (asset_id, owner_sub, content_type, size_bytes, created_at_ms)
-                    VALUES ($1, $2, $3, $4, $5)
+                    SELECT $1, $2, $3, $4, $5
+                    WHERE (
+                        SELECT COALESCE(SUM(size_bytes), 0) FROM creator_media WHERE owner_sub = $2
+                    ) + $4 <= $6
                     "#,
                 )
                 .bind(asset_id)
@@ -387,11 +515,115 @@ impl CreatorBackend {
                 .bind(content_type)
                 .bind(size_bytes)
                 .bind(ts)
-                .execute(pool)
+                .bind(quota_bytes)
+                .execute(&mut *tx)
                 .await
-                .map_err(|_| CreatorError::Db)?;
+                .map_err(db_error)?
+                .rows_affected();
+                tx.commit().await.map_err(db_error)?;
+                Ok(inserted > 0)
+            }
+        }
+    }
+
+    /// Deletes the owner's uploads made up to `created_until_ms` that nothing shows any more, only
+    /// those in `among` if given. A row outlives a file that can't be deleted, so it can be retried.
+    async fn release_unused_media(
+        &self,
+        media: &MediaStore,
+        owner_sub: &str,
+        among: Option<&[String]>,
+        created_until_ms: i64,
+    ) -> Result<(), CreatorError> {
+        match self {
+            Self::Memory(lock) => {
+                let unused: Vec<String> = {
+                    let guard = lock.read().expect("creator lock");
+                    let used: HashSet<&String> = guard
+                        .series
+                        .values()
+                        .flat_map(|s| {
+                            s.cover_asset_id
+                                .iter()
+                                .chain(s.chapters.iter().flat_map(|c| &c.page_asset_ids))
+                        })
+                        .collect();
+                    guard
+                        .media
+                        .iter()
+                        .filter(|(id, m)| {
+                            m.owner_sub == owner_sub
+                                && m.created_at_ms <= created_until_ms
+                                && among.is_none_or(|ids| ids.contains(id))
+                                && !used.contains(id)
+                        })
+                        .map(|(id, _)| id.clone())
+                        .collect()
+                };
+                for asset_id in unused {
+                    media
+                        .delete(&asset_id)
+                        .await
+                        .map_err(|_| CreatorError::Storage)?;
+                    lock.write().expect("creator lock").media.remove(&asset_id);
+                }
                 Ok(())
             }
+            Self::Postgres(pool) => loop {
+                let mut tx = pool.begin().await.map_err(db_error)?;
+                lock_creator(&mut tx, owner_sub).await?;
+                // A work keeps its cover after the series is gone, so covers are looked up there too.
+                let unused: Vec<String> = sqlx::query_scalar(
+                    r#"
+                    SELECT m.asset_id
+                    FROM creator_media m
+                    WHERE m.owner_sub = $1
+                      AND ($2::TEXT[] IS NULL OR m.asset_id = ANY($2))
+                      AND m.created_at_ms <= $3
+                      AND NOT EXISTS (
+                          SELECT 1 FROM creator_series s WHERE s.cover_asset_id = m.asset_id
+                      )
+                      AND m.asset_id NOT IN (
+                          SELECT UNNEST(c.page_asset_ids)
+                          FROM creator_chapters c
+                          JOIN creator_series s ON s.series_id = c.series_id
+                          WHERE s.owner_sub = $1
+                      )
+                      AND m.asset_id NOT IN (
+                          SELECT SUBSTRING(w.cover_url FROM 'ast_[0-9a-f]{32}')
+                          FROM canonical_works w
+                          WHERE w.cover_url ~ 'ast_[0-9a-f]{32}'
+                      )
+                    LIMIT $4
+                    "#,
+                )
+                .bind(owner_sub)
+                .bind(among)
+                .bind(created_until_ms)
+                .bind(MEDIA_RELEASE_BATCH)
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(db_error)?;
+
+                let mut deleted = Vec::with_capacity(unused.len());
+                for asset_id in &unused {
+                    if media.delete(asset_id).await.is_ok() {
+                        deleted.push(asset_id.as_str());
+                    }
+                }
+                sqlx::query("DELETE FROM creator_media WHERE asset_id = ANY($1)")
+                    .bind(&deleted)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db_error)?;
+                tx.commit().await.map_err(db_error)?;
+                if deleted.len() < unused.len() {
+                    return Err(CreatorError::Storage);
+                }
+                if (unused.len() as i64) < MEDIA_RELEASE_BATCH {
+                    return Ok(());
+                }
+            },
         }
     }
 
@@ -521,6 +753,11 @@ impl CreatorBackend {
                 count
             }
             Self::Postgres(pool) => {
+                let mut tx = pool.begin().await.map_err(db_error)?;
+                lock_creator(&mut tx, owner_sub).await?;
+                if let Some(asset_id) = cover_asset_id.as_deref() {
+                    check_cover_owned(&mut tx, asset_id, owner_sub).await?;
+                }
                 sqlx::query(
                     r#"
                     INSERT INTO creator_series (
@@ -547,17 +784,18 @@ impl CreatorBackend {
                 .bind(req.is_nsfw)
                 .bind(&visibility)
                 .bind(ts)
-                .execute(pool)
+                .execute(&mut *tx)
                 .await
-                .map_err(|_| CreatorError::Db)?;
+                .map_err(db_error)?;
 
                 let count: i64 = sqlx::query_scalar(
                     "SELECT COUNT(*) FROM creator_follows WHERE creator_sub = $1",
                 )
                 .bind(owner_sub)
-                .fetch_one(pool)
+                .fetch_one(&mut *tx)
                 .await
-                .map_err(|_| CreatorError::Db)?;
+                .map_err(db_error)?;
+                tx.commit().await.map_err(db_error)?;
                 count.max(0) as usize
             }
         };
@@ -1023,13 +1261,15 @@ impl CreatorBackend {
                 })
             }
             Self::Postgres(pool) => {
+                let mut tx = pool.begin().await.map_err(db_error)?;
+                lock_creator(&mut tx, owner_sub).await?;
                 let existing = sqlx::query(
                     "SELECT owner_sub, visibility, title, synopsis, lang, status, tags, cover_asset_id, support_url, is_nsfw FROM creator_series WHERE series_id = $1",
                 )
                 .bind(series_id)
-                .fetch_optional(pool)
+                .fetch_optional(&mut *tx)
                 .await
-                .map_err(|_| CreatorError::Db)?
+                .map_err(db_error)?
                 .ok_or(CreatorError::NotFound)?;
 
                 let db_owner: String = existing.get("owner_sub");
@@ -1087,6 +1327,9 @@ impl CreatorBackend {
                 let is_nsfw = req.is_nsfw.unwrap_or_else(|| existing.get("is_nsfw"));
                 let visibility = next_vis.unwrap_or(db_vis);
 
+                if let Some(asset_id) = cover_asset_id.as_deref() {
+                    check_cover_owned(&mut tx, asset_id, owner_sub).await?;
+                }
                 sqlx::query(
                     r#"
                     UPDATE creator_series
@@ -1107,9 +1350,10 @@ impl CreatorBackend {
                 .bind(is_nsfw)
                 .bind(&visibility)
                 .bind(ts)
-                .execute(pool)
+                .execute(&mut *tx)
                 .await
-                .map_err(|_| CreatorError::Db)?;
+                .map_err(db_error)?;
+                tx.commit().await.map_err(db_error)?;
 
                 Ok(self
                     .get_series_detail(series_id, Some(owner_sub))
@@ -1119,46 +1363,65 @@ impl CreatorBackend {
         }
     }
 
+    /// Also takes its chapters out of the catalog and deletes their page images.
     pub async fn delete_series(
         &self,
+        catalog: &CatalogBackend,
+        media: &MediaStore,
         series_id: &str,
         owner_sub: &str,
     ) -> Result<(), CreatorError> {
-        match self {
+        let pages: Vec<String> = match self {
             Self::Memory(lock) => {
                 let mut guard = lock.write().expect("creator lock");
                 let s = guard.series.get(series_id).ok_or(CreatorError::NotFound)?;
                 if s.owner_sub != owner_sub {
                     return Err(CreatorError::Forbidden);
                 }
-                guard.series.remove(series_id);
-                Ok(())
+                let removed = guard.series.remove(series_id).expect("series found above");
+                guard.unlist_chapters(catalog, &removed.work_id, &removed.chapters);
+                removed
+                    .chapters
+                    .into_iter()
+                    .flat_map(|c| c.page_asset_ids)
+                    .collect()
             }
             Self::Postgres(pool) => {
-                let row: Option<String> =
-                    sqlx::query_scalar("SELECT owner_sub FROM creator_series WHERE series_id = $1")
-                        .bind(series_id)
-                        .fetch_optional(pool)
-                        .await
-                        .map_err(|_| CreatorError::Db)?;
-                let Some(db_owner) = row else {
-                    return Err(CreatorError::NotFound);
-                };
-                if db_owner != owner_sub {
-                    return Err(CreatorError::Forbidden);
-                }
+                let mut tx = pool.begin().await.map_err(db_error)?;
+                lock_creator(&mut tx, owner_sub).await?;
+                let work_id = owned_series_work(&mut tx, series_id, owner_sub).await?;
+                let removed = delete_chapter_rows(&mut tx, series_id, None).await?;
                 sqlx::query("DELETE FROM creator_series WHERE series_id = $1")
                     .bind(series_id)
-                    .execute(pool)
+                    .execute(&mut *tx)
                     .await
-                    .map_err(|_| CreatorError::Db)?;
-                Ok(())
+                    .map_err(db_error)?;
+                unlist_chapters(&mut tx, &work_id, &removed).await?;
+                tx.commit().await.map_err(db_error)?;
+                removed.into_iter().flat_map(|c| c.page_asset_ids).collect()
             }
+        };
+        self.release_deleted_pages(media, owner_sub, &pages).await;
+        Ok(())
+    }
+
+    /// The chapters are gone by now, so a failure here must not fail the request.
+    async fn release_deleted_pages(&self, media: &MediaStore, owner_sub: &str, pages: &[String]) {
+        if pages.is_empty() {
+            return;
+        }
+        if let Err(err) = self
+            .release_unused_media(media, owner_sub, Some(pages), i64::MAX)
+            .await
+        {
+            tracing::warn!(error = ?err, "Deleting the images of a deleted chapter failed");
         }
     }
 
+    /// A published chapter is listed in the catalog in the same step.
     pub async fn create_chapter(
         &self,
+        catalog: &CatalogBackend,
         series_id: &str,
         owner_sub: &str,
         req: CreateChapterRequest,
@@ -1179,25 +1442,30 @@ impl CreatorBackend {
             return Err(CreatorError::BadRequest("invalid page count"));
         }
         let visibility = normalize_visibility(&req.visibility)?;
-        for asset_id in &req.page_asset_ids {
-            if !self.verify_media_owned(asset_id, owner_sub).await? {
-                return Err(CreatorError::BadRequest("unowned or missing page asset"));
-            }
-        }
-
         let chapter_id = format!("cch_{}", Uuid::new_v4().simple());
         let page_count = req.page_asset_ids.len();
         let ts = now_ms();
+        let catalog_entry = ChapterMetadataInput {
+            chapter_number: req.chapter_number,
+            volume_number: None,
+            chapter_title: Some(title.clone()),
+            published_at_ms: Some(ts),
+        };
 
         match self {
             Self::Memory(lock) => {
                 let mut guard = lock.write().expect("creator lock");
-                let s = guard
-                    .series
-                    .get_mut(series_id)
-                    .ok_or(CreatorError::NotFound)?;
+                let MemCreatorState { media, series, .. } = &mut *guard;
+                let s = series.get_mut(series_id).ok_or(CreatorError::NotFound)?;
                 if s.owner_sub != owner_sub || s.visibility == "taken_down" {
                     return Err(CreatorError::Forbidden);
+                }
+                if req
+                    .page_asset_ids
+                    .iter()
+                    .any(|id| media.get(id).is_none_or(|m| m.owner_sub != owner_sub))
+                {
+                    return Err(CreatorError::BadRequest("unowned or missing page asset"));
                 }
                 s.chapters.push(MemChapter {
                     chapter_id: chapter_id.clone(),
@@ -1209,21 +1477,38 @@ impl CreatorBackend {
                     created_at_ms: ts,
                 });
                 s.updated_at_ms = ts;
+                if let (CatalogBackend::Memory(store), "published") = (catalog, &*visibility) {
+                    store.sync_work_chapters(&s.work_id, vec![catalog_entry]);
+                }
             }
             Self::Postgres(pool) => {
+                let mut tx = pool.begin().await.map_err(db_error)?;
+                lock_creator(&mut tx, owner_sub).await?;
                 let row = sqlx::query(
-                    "SELECT owner_sub, visibility FROM creator_series WHERE series_id = $1",
+                    "SELECT owner_sub, visibility, work_id FROM creator_series WHERE series_id = $1",
                 )
                 .bind(series_id)
-                .fetch_optional(pool)
+                .fetch_optional(&mut *tx)
                 .await
-                .map_err(|_| CreatorError::Db)?
+                .map_err(db_error)?
                 .ok_or(CreatorError::NotFound)?;
 
                 let db_owner: String = row.get("owner_sub");
                 let db_vis: String = row.get("visibility");
                 if db_owner != owner_sub || db_vis == "taken_down" {
                     return Err(CreatorError::Forbidden);
+                }
+
+                let owned: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM creator_media WHERE owner_sub = $1 AND asset_id = ANY($2)",
+                )
+                .bind(owner_sub)
+                .bind(&req.page_asset_ids)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(db_error)?;
+                if owned as usize != req.page_asset_ids.iter().collect::<HashSet<_>>().len() {
+                    return Err(CreatorError::BadRequest("unowned or missing page asset"));
                 }
 
                 sqlx::query(
@@ -1243,16 +1528,24 @@ impl CreatorBackend {
                 .bind(page_count as i32)
                 .bind(&visibility)
                 .bind(ts)
-                .execute(pool)
+                .execute(&mut *tx)
                 .await
-                .map_err(|_| CreatorError::Db)?;
+                .map_err(db_error)?;
 
                 sqlx::query("UPDATE creator_series SET updated_at_ms = $2 WHERE series_id = $1")
                     .bind(series_id)
                     .bind(ts)
-                    .execute(pool)
+                    .execute(&mut *tx)
                     .await
-                    .map_err(|_| CreatorError::Db)?;
+                    .map_err(db_error)?;
+
+                if visibility == "published" {
+                    let work_id: String = row.get("work_id");
+                    upsert_work_chapters(&mut tx, &work_id, vec![catalog_entry], ts)
+                        .await
+                        .map_err(db_error)?;
+                }
+                tx.commit().await.map_err(db_error)?;
             }
         }
 
@@ -1267,13 +1560,16 @@ impl CreatorBackend {
         })
     }
 
+    /// Also takes it out of the catalog and deletes its page images.
     pub async fn delete_chapter(
         &self,
+        catalog: &CatalogBackend,
+        media: &MediaStore,
         series_id: &str,
         chapter_id: &str,
         owner_sub: &str,
     ) -> Result<(), CreatorError> {
-        match self {
+        let pages: Vec<String> = match self {
             Self::Memory(lock) => {
                 let mut guard = lock.write().expect("creator lock");
                 let s = guard
@@ -1283,40 +1579,31 @@ impl CreatorBackend {
                 if s.owner_sub != owner_sub {
                     return Err(CreatorError::Forbidden);
                 }
-                let before = s.chapters.len();
-                s.chapters.retain(|c| c.chapter_id != chapter_id);
-                if s.chapters.len() == before {
-                    return Err(CreatorError::NotFound);
-                }
-                Ok(())
+                let index = s
+                    .chapters
+                    .iter()
+                    .position(|c| c.chapter_id == chapter_id)
+                    .ok_or(CreatorError::NotFound)?;
+                let removed = s.chapters.remove(index);
+                let work_id = s.work_id.clone();
+                guard.unlist_chapters(catalog, &work_id, std::slice::from_ref(&removed));
+                removed.page_asset_ids
             }
             Self::Postgres(pool) => {
-                let row: Option<String> =
-                    sqlx::query_scalar("SELECT owner_sub FROM creator_series WHERE series_id = $1")
-                        .bind(series_id)
-                        .fetch_optional(pool)
-                        .await
-                        .map_err(|_| CreatorError::Db)?;
-                let Some(db_owner) = row else {
-                    return Err(CreatorError::NotFound);
-                };
-                if db_owner != owner_sub {
-                    return Err(CreatorError::Forbidden);
-                }
-                let res = sqlx::query(
-                    "DELETE FROM creator_chapters WHERE chapter_id = $1 AND series_id = $2",
-                )
-                .bind(chapter_id)
-                .bind(series_id)
-                .execute(pool)
-                .await
-                .map_err(|_| CreatorError::Db)?;
-                if res.rows_affected() == 0 {
+                let mut tx = pool.begin().await.map_err(db_error)?;
+                lock_creator(&mut tx, owner_sub).await?;
+                let work_id = owned_series_work(&mut tx, series_id, owner_sub).await?;
+                let removed = delete_chapter_rows(&mut tx, series_id, Some(chapter_id)).await?;
+                if removed.is_empty() {
                     return Err(CreatorError::NotFound);
                 }
-                Ok(())
+                unlist_chapters(&mut tx, &work_id, &removed).await?;
+                tx.commit().await.map_err(db_error)?;
+                removed.into_iter().flat_map(|c| c.page_asset_ids).collect()
             }
-        }
+        };
+        self.release_deleted_pages(media, owner_sub, &pages).await;
+        Ok(())
     }
 
     pub async fn get_chapter_pages(
@@ -1597,6 +1884,145 @@ impl CreatorBackend {
     }
 }
 
+/// Serializes a creator's uploads, publishing and deletes until the transaction ends. Without it, two
+/// uploads could both take the last of the quota, or an image could be deleted while being put to use.
+async fn lock_creator(conn: &mut PgConnection, owner_sub: &str) -> Result<(), CreatorError> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('creator:' || $1, 0))")
+        .bind(owner_sub)
+        .execute(conn)
+        .await
+        .map_err(db_error)?;
+    Ok(())
+}
+
+/// Checked again under `lock_creator`, as a cleanup may have deleted the image in the meantime.
+async fn check_cover_owned(
+    conn: &mut PgConnection,
+    asset_id: &str,
+    owner_sub: &str,
+) -> Result<(), CreatorError> {
+    let owned: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM creator_media WHERE asset_id = $1 AND owner_sub = $2)",
+    )
+    .bind(asset_id)
+    .bind(owner_sub)
+    .fetch_one(conn)
+    .await
+    .map_err(db_error)?;
+    if owned {
+        Ok(())
+    } else {
+        Err(CreatorError::BadRequest("invalid coverAssetId"))
+    }
+}
+
+async fn owned_series_work(
+    conn: &mut PgConnection,
+    series_id: &str,
+    owner_sub: &str,
+) -> Result<String, CreatorError> {
+    let (db_owner, work_id): (String, String) =
+        sqlx::query_as("SELECT owner_sub, work_id FROM creator_series WHERE series_id = $1")
+            .bind(series_id)
+            .fetch_optional(conn)
+            .await
+            .map_err(db_error)?
+            .ok_or(CreatorError::NotFound)?;
+    if db_owner != owner_sub {
+        return Err(CreatorError::Forbidden);
+    }
+    Ok(work_id)
+}
+
+#[derive(sqlx::FromRow)]
+struct DeletedChapter {
+    chapter_number: f64,
+    title: String,
+    page_asset_ids: Vec<String>,
+    created_at_ms: i64,
+}
+
+/// Deletes one chapter of a series, or all of them.
+async fn delete_chapter_rows(
+    conn: &mut PgConnection,
+    series_id: &str,
+    chapter_id: Option<&str>,
+) -> Result<Vec<DeletedChapter>, CreatorError> {
+    sqlx::query_as(
+        r#"
+        DELETE FROM creator_chapters
+        WHERE series_id = $1 AND ($2::TEXT IS NULL OR chapter_id = $2)
+        RETURNING chapter_number, title, page_asset_ids, created_at_ms
+        "#,
+    )
+    .bind(series_id)
+    .bind(chapter_id)
+    .fetch_all(conn)
+    .await
+    .map_err(db_error)
+}
+
+/// Takes deleted chapters out of the catalog. An entry with another title or date came from readers
+/// and stays. If the creator still has a chapter of the same number, that one is listed instead.
+async fn unlist_chapters(
+    conn: &mut PgConnection,
+    work_id: &str,
+    removed: &[DeletedChapter],
+) -> Result<(), CreatorError> {
+    let numbers: Vec<f64> = removed
+        .iter()
+        .map(|c| sanitize_chapter_number(c.chapter_number).unwrap_or(c.chapter_number))
+        .collect();
+    let titles: Vec<&str> = removed.iter().map(|c| c.title.as_str()).collect();
+    let dates: Vec<i64> = removed.iter().map(|c| c.created_at_ms).collect();
+    sqlx::query(
+        r#"
+        DELETE FROM work_chapters wc
+        USING UNNEST($2::FLOAT8[], $3::TEXT[], $4::BIGINT[]) AS gone(number, title, published)
+        WHERE wc.work_id = $1
+          AND wc.chapter_number = gone.number
+          AND wc.chapter_title = gone.title
+          AND wc.published_at_ms = gone.published
+        "#,
+    )
+    .bind(work_id)
+    .bind(&numbers)
+    .bind(&titles)
+    .bind(&dates)
+    .execute(&mut *conn)
+    .await
+    .map_err(db_error)?;
+
+    let remaining: Vec<(f64, String, i64)> = sqlx::query_as(
+        r#"
+        SELECT c.chapter_number, c.title, c.created_at_ms
+        FROM creator_chapters c
+        JOIN creator_series s ON s.series_id = c.series_id
+        WHERE s.work_id = $1 AND s.visibility <> 'taken_down' AND c.visibility = 'published'
+          AND FLOOR(c.chapter_number * 1000 + 0.5) / 1000 = ANY($2)
+        ORDER BY c.created_at_ms
+        "#,
+    )
+    .bind(work_id)
+    .bind(&numbers)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db_error)?;
+    let entries = remaining
+        .into_iter()
+        .map(|(chapter_number, title, published)| ChapterMetadataInput {
+            chapter_number,
+            volume_number: None,
+            chapter_title: Some(title),
+            published_at_ms: Some(published),
+        })
+        .collect();
+    upsert_work_chapters(conn, work_id, entries, now_ms())
+        .await
+        .map_err(db_error)?;
+    Ok(())
+}
+
 fn row_to_series_summary(
     row: &sqlx::postgres::PgRow,
     viewer_sub: Option<&str>,
@@ -1624,5 +2050,19 @@ fn row_to_series_summary(
         is_owner: viewer_sub.is_some_and(|v| v == owner_sub),
         created_at_ms: row.get("created_at_ms"),
         updated_at_ms: row.get("updated_at_ms"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quota_setting_falls_back_to_the_default() {
+        let default = DEFAULT_CREATOR_QUOTA_MB * 1024 * 1024;
+        for raw in [None, Some(""), Some("lots"), Some("-5")] {
+            assert_eq!(parse_quota_mb(raw), default, "{raw:?}");
+        }
+        assert_eq!(parse_quota_mb(Some(" 500 ")), 500 * 1024 * 1024);
     }
 }

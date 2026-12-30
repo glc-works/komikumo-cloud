@@ -10,17 +10,15 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use uuid::Uuid;
 
 use crate::auth::ActorIdentity;
 use crate::creators::{
     media_url_for, CreateChapterRequest, CreateSeriesRequest, CreatorError,
     CreatorSeriesListResponse, MediaUploadResponse, UpdateSeriesRequest,
 };
-use crate::media::{detect_image_mime, MediaError, MAX_MEDIA_BYTES};
+use crate::media::{detect_image_mime, MAX_MEDIA_BYTES};
 use crate::models::{
-    CanonicalWorkFingerprint, ChapterMetadataInput, UserLibraryResponse, WorkListResponse,
-    WorkResolveRequest,
+    CanonicalWorkFingerprint, UserLibraryResponse, WorkListResponse, WorkResolveRequest,
 };
 use crate::normalize::normalize_text;
 use crate::routes::{
@@ -423,6 +421,12 @@ fn map_creator_error_message(err: CreatorError) -> String {
         CreatorError::BadRequest(msg) => format!("Invalid creator request: {msg}"),
         CreatorError::Forbidden => "Forbidden: you do not own this series or media asset.".into(),
         CreatorError::NotFound => "Not found: requested series or chapter does not exist.".into(),
+        CreatorError::TooLarge => "Image exceeds the 6 MiB upload limit.".into(),
+        CreatorError::QuotaExceeded => {
+            "Storage quota reached. Delete chapters or series you no longer need, then upload again."
+                .into()
+        }
+        CreatorError::Storage => "Failed to store media asset.".into(),
         CreatorError::Db => "Internal error while saving creator data.".into(),
     }
 }
@@ -552,23 +556,21 @@ async fn dispatch_tool(
                         .into(),
                 );
             };
-            let asset_id = format!("ast_{}", Uuid::new_v4().simple());
             let size_bytes = raw_bytes.len();
-            if let Err(err) = state.media.put(&asset_id, mime, raw_bytes).await {
-                let msg = match err {
-                    MediaError::TooLarge => "Image exceeds the 6 MiB upload limit.",
-                    MediaError::NotFound => "Media asset not found.",
-                    MediaError::Io => "Failed to store media asset.",
-                };
-                return ToolDispatch::ToolError(msg.into());
-            }
-            if let Err(err) = state
+            let asset_id = match state
                 .creators
-                .record_media(&asset_id, &actor.sub, mime, size_bytes as i64)
+                .store_media(
+                    &state.media,
+                    &actor.sub,
+                    mime,
+                    raw_bytes,
+                    state.creator_quota_bytes,
+                )
                 .await
             {
-                return ToolDispatch::ToolError(map_creator_error_message(err));
-            }
+                Ok(id) => id,
+                Err(err) => return ToolDispatch::ToolError(map_creator_error_message(err)),
+            };
             let response = MediaUploadResponse {
                 url: media_url_for(&asset_id),
                 asset_id,
@@ -709,46 +711,14 @@ async fn dispatch_tool(
             };
             let ch = match state
                 .creators
-                .create_chapter(&series_id, &actor.sub, req)
+                .create_chapter(&state.store, &series_id, &actor.sub, req)
                 .await
             {
                 Ok(ch) => ch,
                 Err(err) => return ToolDispatch::ToolError(map_creator_error_message(err)),
             };
-            let mut catalog_synced = true;
-            if ch.visibility == "published" {
-                catalog_synced = false;
-                if let Ok(detail) = state
-                    .creators
-                    .get_series_detail(&series_id, Some(&actor.sub))
-                    .await
-                {
-                    catalog_synced = state
-                        .store
-                        .sync_work_chapters(
-                            &detail.series.work_id,
-                            vec![ChapterMetadataInput {
-                                chapter_number: ch.chapter_number,
-                                volume_number: None,
-                                chapter_title: Some(ch.title.clone()),
-                                published_at_ms: Some(ch.created_at_ms),
-                            }],
-                        )
-                        .await
-                        .is_ok_and(|synced| synced.is_some());
-                }
-            }
             match serde_json::to_value(ch) {
-                Ok(mut v) => {
-                    if !catalog_synced {
-                        // The chapter exists, so an error would invite a retry that duplicates it.
-                        tracing::error!(series_id, "MCP chapter published but catalog sync failed");
-                        v["warning"] = json!(
-                            "The chapter is published, but its catalog entry could not be updated. Do not publish it again."
-                        );
-                    }
-                    ToolDispatch::Ok(v)
-                }
+                Ok(v) => ToolDispatch::Ok(v),
                 Err(_) => ToolDispatch::ToolError("Failed to serialize published chapter.".into()),
             }
         }
@@ -769,7 +739,13 @@ async fn dispatch_tool(
             }
             match state
                 .creators
-                .delete_chapter(series_id, chapter_id, &actor.sub)
+                .delete_chapter(
+                    &state.store,
+                    &state.media,
+                    series_id,
+                    chapter_id,
+                    &actor.sub,
+                )
                 .await
             {
                 Ok(()) => ToolDispatch::Ok(json!({

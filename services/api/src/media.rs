@@ -227,6 +227,37 @@ impl S3MediaBackend {
         Ok(())
     }
 
+    async fn delete_object(&self, rel_key: &str) -> Result<(), MediaError> {
+        let key = self.object_key(rel_key);
+        let url = self.object_url(&key)?;
+        let (amz_date, payload_hash, auth_header) = sign_s3_v4(
+            "DELETE",
+            &url,
+            &[],
+            &self.access_key_id,
+            &self.secret_access_key,
+            &self.region,
+            current_utc_iso8601_basic(),
+        );
+        let resp = self
+            .client
+            .delete(url)
+            .header("x-amz-date", amz_date)
+            .header("x-amz-content-sha256", payload_hash)
+            .header("authorization", auth_header)
+            .send()
+            .await
+            .map_err(|e| {
+                tracing::error!(error = %e, key = %key, "S3 media DELETE error");
+                MediaError::Io
+            })?;
+        if !resp.status().is_success() && resp.status() != reqwest::StatusCode::NOT_FOUND {
+            tracing::error!(status = %resp.status(), key = %key, "S3 media DELETE rejected");
+            return Err(MediaError::Io);
+        }
+        Ok(())
+    }
+
     async fn head_object(&self, rel_key: &str) -> bool {
         let key = self.object_key(rel_key);
         let Ok(url) = self.object_url(&key) else {
@@ -378,6 +409,23 @@ impl MediaStore {
         Ok((ct, bytes))
     }
 
+    async fn delete_disk_file(subdir: &std::path::Path, file_id: &str) -> Result<(), MediaError> {
+        for name in [file_id.to_string(), format!("{file_id}.ct")] {
+            match tokio::fs::remove_file(subdir.join(name)).await {
+                Err(err)
+                    if !matches!(
+                        err.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) =>
+                {
+                    return Err(err.into())
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     pub async fn put(
         &self,
         asset_id: &str,
@@ -439,6 +487,29 @@ impl MediaStore {
             Self::Memory(map) => {
                 let guard = map.read().expect("media store lock");
                 guard.get(asset_id).cloned().ok_or(MediaError::NotFound)
+            }
+        }
+    }
+
+    /// Deletes a creator asset. One that is already gone counts as deleted.
+    pub async fn delete(&self, asset_id: &str) -> Result<(), MediaError> {
+        if !is_valid_asset_id(asset_id) {
+            return Err(MediaError::NotFound);
+        }
+        let prefix = &asset_id[4..6];
+        match self {
+            Self::Disk(root) => Self::delete_disk_file(&root.join(prefix), asset_id).await,
+            Self::S3(s3) => {
+                s3.delete_object(&format!("assets/{prefix}/{asset_id}"))
+                    .await?;
+                match s3.disk_fallback.as_deref() {
+                    Some(root) => Self::delete_disk_file(&root.join(prefix), asset_id).await,
+                    None => Ok(()),
+                }
+            }
+            Self::Memory(map) => {
+                map.write().expect("media store lock").remove(asset_id);
+                Ok(())
             }
         }
     }

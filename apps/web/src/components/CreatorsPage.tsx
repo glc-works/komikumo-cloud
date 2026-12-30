@@ -225,6 +225,13 @@ export function CreatorsPage({ lang, apiBase, token, creatorSlug, onSelectSlug, 
       },
       body: prepared,
     });
+    if (res.status === 507) {
+      throw new Error(
+        isId
+          ? "Ruang upload kamu sudah penuh. Hapus seri yang tidak dipakai lagi, lalu coba lagi."
+          : "Your upload space is full. Delete a series you no longer need, then try again.",
+      );
+    }
     if (!res.ok) {
       throw new Error(`Upload gagal (HTTP ${res.status})`);
     }

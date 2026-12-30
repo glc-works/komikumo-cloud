@@ -25,6 +25,8 @@ services:
     environment:
       DATABASE_URL: postgres://msync:${POSTGRES_PASSWORD}@db:5432/msync
       CREATOR_MEDIA_DIR: /data/media
+      # Storage per creator for covers and chapter pages, in MB.
+      CREATOR_STORAGE_QUOTA_MB: ${CREATOR_STORAGE_QUOTA_MB:-2048}
       CORS_ALLOWED_ORIGIN: https://komikumo.com,https://www.komikumo.com,https://app.komikumo.com,https://msync.glcode.id,https://msync-app.glcode.id
       PUBLIC_API_ORIGIN: https://api.komikumo.com
       GLC_OIDC_ISSUER: https://account.glcode.id
