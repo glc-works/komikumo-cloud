@@ -595,14 +595,6 @@ async fn dispatch_tool(
                     "originalWorkAttested must be true to publish an original series.".into(),
                 );
             }
-            // The catalog has no visibility, so it would show a draft's title, synopsis and cover.
-            if req.visibility.trim().eq_ignore_ascii_case("draft") {
-                return ToolDispatch::ToolError(
-                    "Draft series can't be created here yet: the public catalog would show them. \
-                     Nothing was created. Draft chapters are supported."
-                        .into(),
-                );
-            }
             let norm_title = normalize_text(&req.title);
             if norm_title.is_empty() {
                 return ToolDispatch::ToolError("title must not be empty.".into());
@@ -1022,7 +1014,7 @@ fn tool_definitions() -> Value {
                         "type": "boolean",
                         "description": "Must be true to confirm the series is an original work you have rights to publish."
                     },
-                    "visibility": { "type": "string", "enum": ["published"], "default": "published" }
+                    "visibility": { "type": "string", "enum": ["published", "draft"], "default": "published" }
                 },
                 "required": ["title", "originalWorkAttested"],
                 "additionalProperties": false

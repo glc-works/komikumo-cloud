@@ -56,6 +56,23 @@ macro_rules! kept_from_search_sql {
     };
 }
 
+/// True for creators' own comics `w` without a published series: drafts, and series that were deleted
+/// or taken down. Only their creator may see them. `NOT IN` runs once per query. `NOT EXISTS` is
+/// costed per work, which makes PostgreSQL compile every catalog query first.
+macro_rules! unpublished_original_sql {
+    () => {
+        r#"(
+            w.creator_original
+            AND w.work_id NOT IN (
+                SELECT cs.work_id FROM creator_series cs WHERE cs.visibility = 'published'
+            )
+        )"#
+    };
+}
+
+/// True when user `$2` is the creator of work `w`.
+const OWN_SERIES_SQL: &str = "EXISTS (SELECT 1 FROM creator_series own WHERE own.work_id = w.work_id AND own.owner_sub = $2)";
+
 const MIGRATION_0001: &str = include_str!("../migrations/0001_initial_catalog_social.sql");
 const MIGRATION_0002: &str = include_str!("../migrations/0002_social_votes_moderation.sql");
 const MIGRATION_0003: &str = include_str!("../migrations/0003_creators_publishing.sql");
@@ -217,8 +234,9 @@ impl PgCatalogStore {
         let clean_cover = sanitize_cover_url(req.cover_url.as_deref());
         let clean_tags = sanitize_tags(req.fingerprint.canonical_tags.as_deref());
 
+        let with_unpublished = from == Submitter::Creator;
         let mut tx = self.pool.begin().await?;
-        let candidates = exact_candidates(&mut tx, &query).await?;
+        let candidates = exact_candidates(&mut tx, &query, with_unpublished).await?;
         let verified_owner = candidates
             .iter()
             .find(|c| from == Submitter::Seeder && ids_overlap(&c.ids, &query.ids))
@@ -226,7 +244,7 @@ impl PgCatalogStore {
         let matched_id = if verified_owner.is_some() {
             verified_owner
         } else {
-            match match_candidates(&mut tx, &query, &candidates).await? {
+            match match_candidates(&mut tx, &query, &candidates, with_unpublished).await? {
                 Some(found) if !found.agrees && from != Submitter::Seeder => {
                     return Ok(found.work_id)
                 }
@@ -249,8 +267,9 @@ impl PgCatalogStore {
         let WorkQuery {
             title: norm_title,
             author: norm_author,
-            ids: incoming,
+            ids: mut incoming,
         } = query;
+        drop_ids_of_unpublished(&mut tx, &mut incoming).await?;
 
         let now = now_ms();
         let work_id = if let Some(existing_id) = matched_id {
@@ -352,8 +371,8 @@ impl PgCatalogStore {
     /// Finds the work a submission or lookup refers to without changing anything.
     pub async fn find_work(&self, query: &WorkQuery) -> Result<Option<WorkMatch>, sqlx::Error> {
         let mut conn = self.pool.acquire().await?;
-        let candidates = exact_candidates(&mut conn, query).await?;
-        match_candidates(&mut conn, query, &candidates).await
+        let candidates = exact_candidates(&mut conn, query, false).await?;
+        match_candidates(&mut conn, query, &candidates, false).await
     }
 
     pub async fn known_work(
@@ -667,9 +686,11 @@ impl PgCatalogStore {
                   AND ($6::SMALLINT IS NULL OR w.release_year >= $6)
                   AND ($7::SMALLINT IS NULL OR w.release_year <= $7)
                   {format_clause}
+                  AND NOT {unpublished}
                 ORDER BY similarity(w.normalized_title, $1) DESC, {order_clause}
                 LIMIT $8 OFFSET $9
                 "#,
+                unpublished = unpublished_original_sql!(),
             )
         } else {
             format!(
@@ -718,9 +739,11 @@ impl PgCatalogStore {
                   AND ($5::SMALLINT IS NULL OR w.release_year >= $5)
                   AND ($6::SMALLINT IS NULL OR w.release_year <= $6)
                   {format_clause}
+                  AND NOT {unpublished}
                 ORDER BY {order_clause}
                 LIMIT $7 OFFSET $8
                 "#,
+                unpublished = unpublished_original_sql!(),
             )
         };
 
@@ -1924,7 +1947,9 @@ impl PgCatalogStore {
                 UNION SELECT work_id FROM canonical_works WHERE mangadex_id = ANY($5)
                 UNION SELECT work_id FROM canonical_works WHERE mangaupdates_id = ANY($6)
             )
-            "#
+              AND NOT {unpublished}
+            "#,
+            unpublished = unpublished_original_sql!()
         ))
         .bind(&titles_vec)
         .bind(&mal_vec)
@@ -2030,7 +2055,7 @@ impl PgCatalogStore {
                     Some(c) => c,
                     None => trgm_conn.insert(self.pool.acquire().await?),
                 };
-                match_candidates(&mut *conn, query, &[]).await?
+                match_candidates(&mut *conn, query, &[], false).await?
             } else {
                 None
             };
@@ -2253,7 +2278,8 @@ impl PgCatalogStore {
         }
 
         let similar_rows = sqlx::query(
-            r#"
+            &format!(
+                r#"
             WITH target_tags AS (
                 SELECT DISTINCT replace(replace(lower(trim(t)), '-', ' '), '_', ' ') AS tag
                 FROM canonical_works cw, unnest(cw.canonical_tags) AS t
@@ -2287,6 +2313,7 @@ impl PgCatalogStore {
             FROM canonical_works w
             LEFT JOIN work_ratings r ON r.work_id = w.work_id
             WHERE w.work_id <> $1
+              AND NOT {unpublished}
               AND EXISTS (
                   SELECT 1
                   FROM unnest(w.canonical_tags) AS wt
@@ -2295,7 +2322,9 @@ impl PgCatalogStore {
             GROUP BY w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year, w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id
             ORDER BY tag_overlap DESC, average_rating DESC, rating_count DESC, w.work_id ASC
             LIMIT 6
-            "#,
+                "#,
+                unpublished = unpublished_original_sql!()
+            ),
         )
         .bind(work_id)
         .fetch_all(&self.pool)
@@ -2318,11 +2347,12 @@ impl PgCatalogStore {
         &self,
         limit: usize,
     ) -> Result<Vec<(String, String, Option<String>)>, sqlx::Error> {
-        let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(&format!(
             r#"
             SELECT w.work_id, w.canonical_title, w.cover_url
             FROM canonical_works w
-            WHERE w.cover_url IS NULL
+            WHERE NOT {unpublished} AND (
+               w.cover_url IS NULL
                OR (
                    w.cover_url NOT LIKE '/v1/media/covers/%'
                    AND w.cover_url NOT LIKE '/v1/creators/media/%'
@@ -2331,10 +2361,12 @@ impl PgCatalogStore {
                OR NOT EXISTS (
                    SELECT 1 FROM work_tracker_listings tl WHERE tl.work_id = w.work_id
                )
+            )
             ORDER BY COALESCE(w.anilist_popularity, 0) DESC, w.updated_at_ms DESC, w.work_id ASC
             LIMIT $1
             "#,
-        )
+            unpublished = unpublished_original_sql!()
+        ))
         .bind(limit.clamp(1, 200) as i64)
         .fetch_all(&self.pool)
         .await?;
@@ -2507,6 +2539,23 @@ impl PgCatalogStore {
 
     pub fn pool_stats(&self) -> (u32, usize) {
         (self.pool.size(), self.pool.num_idle())
+    }
+
+    /// Whether `work_id` is an unpublished creator's comic that `viewer_sub` did not make.
+    pub async fn is_hidden_from(
+        &self,
+        work_id: &str,
+        viewer_sub: Option<&str>,
+    ) -> Result<bool, sqlx::Error> {
+        let hidden: Option<bool> = sqlx::query_scalar(&format!(
+            "SELECT {} AND NOT {OWN_SERIES_SQL} FROM canonical_works w WHERE w.work_id = $1",
+            unpublished_original_sql!()
+        ))
+        .bind(work_id)
+        .bind(viewer_sub)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(hidden.unwrap_or(false))
     }
 
     pub async fn is_kept_from_search(&self, work_id: &str) -> Result<bool, sqlx::Error> {
@@ -2702,6 +2751,11 @@ impl PgCatalogStore {
         .fetch_optional(&self.pool)
         .await?;
 
+        // Readers keep a comic they saved before it was unpublished.
+        if existing.is_none() && self.is_hidden_from(work_id, Some(user_sub)).await? {
+            return Ok(None);
+        }
+
         let status = sanitize_reading_status(req.status.as_deref())
             .or_else(|| existing.as_ref().map(|e| e.0.clone()))
             .unwrap_or_else(|| "plan_to_read".to_string());
@@ -2762,7 +2816,8 @@ impl PgCatalogStore {
         viewer_sub: Option<&str>,
     ) -> Result<Option<UserListSummary>, sqlx::Error> {
         let row = sqlx::query(
-            r#"
+            &format!(
+                r#"
             SELECT
                 l.list_id,
                 l.slug,
@@ -2785,6 +2840,7 @@ impl PgCatalogStore {
                         WHERE li.list_id = l.list_id
                           AND w.cover_url IS NOT NULL
                           AND trim(w.cover_url) <> ''
+                          AND NOT {unpublished}
                         ORDER BY li.position ASC, li.added_at_ms ASC
                         LIMIT 4
                     ),
@@ -2795,7 +2851,9 @@ impl PgCatalogStore {
                 ) THEN TRUE ELSE FALSE END AS is_following
             FROM user_lists l
             WHERE l.list_id = $1
-            "#,
+                "#,
+                unpublished = unpublished_original_sql!()
+            ),
         )
         .bind(list_id)
         .bind(viewer_sub)
@@ -2810,7 +2868,8 @@ impl PgCatalogStore {
         viewer_sub: Option<&str>,
     ) -> Result<Vec<UserListItemRecord>, sqlx::Error> {
         let rows = sqlx::query(
-            r#"
+            &format!(
+                r#"
             SELECT
                 w.work_id,
                 w.canonical_title,
@@ -2838,13 +2897,16 @@ impl PgCatalogStore {
             INNER JOIN canonical_works w ON w.work_id = li.work_id
             LEFT JOIN work_ratings r ON r.work_id = w.work_id
             WHERE li.list_id = $1
+              AND (NOT {unpublished} OR {OWN_SERIES_SQL})
             GROUP BY
                 w.work_id, w.canonical_title, w.author, w.synopsis, w.status, w.release_year,
                 w.cover_url, w.canonical_tags, w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id,
                 w.mangaupdates_id, li.position, li.note, li.added_at_ms
             ORDER BY li.position ASC, li.added_at_ms ASC
             LIMIT 500
-            "#,
+                "#,
+                unpublished = unpublished_original_sql!()
+            ),
         )
         .bind(list_id)
         .bind(viewer_sub)
@@ -2929,6 +2991,7 @@ impl PgCatalogStore {
                         WHERE li.list_id = l.list_id
                           AND w.cover_url IS NOT NULL
                           AND trim(w.cover_url) <> ''
+                          AND NOT {unpublished}
                         ORDER BY li.position ASC, li.added_at_ms ASC
                         LIMIT 4
                     ),
@@ -2948,7 +3011,8 @@ impl PgCatalogStore {
               )
             ORDER BY {order_clause}
             LIMIT $4 OFFSET $5
-            "#
+            "#,
+            unpublished = unpublished_original_sql!()
         );
 
         let rows = sqlx::query(&sql)
@@ -3000,7 +3064,8 @@ impl PgCatalogStore {
 
     pub async fn list_my_lists(&self, user_sub: &str) -> Result<MyListsResponse, sqlx::Error> {
         let owned_rows = sqlx::query(
-            r#"
+            &format!(
+                r#"
             SELECT
                 l.list_id,
                 l.slug,
@@ -3023,6 +3088,7 @@ impl PgCatalogStore {
                         WHERE li.list_id = l.list_id
                           AND w.cover_url IS NOT NULL
                           AND trim(w.cover_url) <> ''
+                          AND NOT {unpublished}
                         ORDER BY li.position ASC, li.added_at_ms ASC
                         LIMIT 4
                     ),
@@ -3033,14 +3099,17 @@ impl PgCatalogStore {
             WHERE l.owner_sub = $1
             ORDER BY l.updated_at_ms DESC
             LIMIT 200
-            "#,
+                "#,
+                unpublished = unpublished_original_sql!()
+            ),
         )
         .bind(user_sub)
         .fetch_all(&self.pool)
         .await?;
 
         let following_rows = sqlx::query(
-            r#"
+            &format!(
+                r#"
             SELECT
                 l.list_id,
                 l.slug,
@@ -3063,6 +3132,7 @@ impl PgCatalogStore {
                         WHERE li.list_id = l.list_id
                           AND w.cover_url IS NOT NULL
                           AND trim(w.cover_url) <> ''
+                          AND NOT {unpublished}
                         ORDER BY li.position ASC, li.added_at_ms ASC
                         LIMIT 4
                     ),
@@ -3076,7 +3146,9 @@ impl PgCatalogStore {
               AND l.visibility <> 'private'
             ORDER BY l.updated_at_ms DESC
             LIMIT 200
-            "#,
+                "#,
+                unpublished = unpublished_original_sql!()
+            ),
         )
         .bind(user_sub)
         .fetch_all(&self.pool)
@@ -3571,13 +3643,24 @@ impl PgCatalogStore {
 
         let added_to_library = if req.add_to_library.unwrap_or(true) {
             let res = sqlx::query(
-                r#"
+                &format!(
+                    r#"
                 INSERT INTO user_reading_list (user_sub, work_id, status, progress_chapter, is_favorite, updated_at_ms)
                 SELECT $1, li.work_id, 'plan_to_read', NULL, FALSE, $3
                 FROM user_list_items li
+                INNER JOIN canonical_works w ON w.work_id = li.work_id
                 WHERE li.list_id = $2
+                  AND (
+                      NOT {unpublished}
+                      OR EXISTS (
+                          SELECT 1 FROM creator_series own
+                          WHERE own.work_id = w.work_id AND own.owner_sub = $1
+                      )
+                  )
                 ON CONFLICT (user_sub, work_id) DO NOTHING
-                "#,
+                    "#,
+                    unpublished = unpublished_original_sql!()
+                ),
             )
             .bind(user_sub)
             .bind(&src_id)
@@ -3609,13 +3692,14 @@ impl PgCatalogStore {
         limit: usize,
     ) -> Result<Vec<GenreCount>, sqlx::Error> {
         let norm_parent = parent.map(normalize_tag_key).filter(|p| !p.is_empty());
-        let rows: Vec<(String, i64)> = sqlx::query_as(
+        let rows: Vec<(String, i64)> = sqlx::query_as(&format!(
             r#"
             SELECT
                 replace(replace(lower(trim(t)), '-', ' '), '_', ' ') AS tag,
                 COUNT(DISTINCT w.work_id)::bigint AS cnt
             FROM canonical_works w, unnest(w.canonical_tags) AS t
             WHERE trim(t) <> ''
+              AND NOT {unpublished}
               AND (
                   $1::TEXT IS NULL
                   OR EXISTS (
@@ -3627,7 +3711,8 @@ impl PgCatalogStore {
             ORDER BY cnt DESC, tag ASC
             LIMIT 80
             "#,
-        )
+            unpublished = unpublished_original_sql!()
+        ))
         .bind(norm_parent.as_deref())
         .fetch_all(&self.pool)
         .await?;
@@ -3720,9 +3805,11 @@ impl PgCatalogStore {
             WHERE ($2::TEXT IS NULL OR w.canonical_tag_keys @> ARRAY[$2]::TEXT[])
               AND ($3::TEXT IS NULL OR w.canonical_tag_keys @> ARRAY[$3]::TEXT[])
               {format_clause}
+              AND NOT {unpublished}
             ORDER BY rank_score DESC, average_rating DESC, chapter_count DESC, w.work_id ASC
             LIMIT $4
             "#,
+            unpublished = unpublished_original_sql!(),
         );
 
         let rows = sqlx::query(&sql)
@@ -3910,10 +3997,59 @@ fn row_to_candidate(row: sqlx::postgres::PgRow) -> Result<WorkCandidate, sqlx::E
     })
 }
 
-/// Works sharing the exact title, an alias or an external ID, canonical titles first.
+/// Drops the IDs that an unpublished comic still holds, since a second work can't store them.
+async fn drop_ids_of_unpublished(
+    conn: &mut PgConnection,
+    ids: &mut WireExternalIds,
+) -> Result<(), sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let rows = sqlx::query(&format!(
+        r#"
+        SELECT w.mal_id, w.anilist_id, w.kitsu_id, w.mangadex_id, w.mangaupdates_id
+        FROM canonical_works w
+        WHERE (w.mal_id = $1 OR w.anilist_id = $2 OR w.kitsu_id = $3
+            OR w.mangadex_id = $4 OR w.mangaupdates_id = $5)
+          AND {}
+        "#,
+        unpublished_original_sql!()
+    ))
+    .bind(ids.mal)
+    .bind(ids.anilist)
+    .bind(ids.kitsu)
+    .bind(ids.mangadex.as_deref())
+    .bind(ids.mangaupdates.as_deref())
+    .fetch_all(conn)
+    .await?;
+    for row in rows {
+        ids.mal = ids
+            .mal
+            .filter(|id| row.get::<Option<i64>, _>("mal_id") != Some(*id));
+        ids.anilist = ids
+            .anilist
+            .filter(|id| row.get::<Option<i64>, _>("anilist_id") != Some(*id));
+        ids.kitsu = ids
+            .kitsu
+            .filter(|id| row.get::<Option<i64>, _>("kitsu_id") != Some(*id));
+        ids.mangadex = ids
+            .mangadex
+            .take()
+            .filter(|id| row.get::<Option<String>, _>("mangadex_id").as_ref() != Some(id));
+        ids.mangaupdates = ids
+            .mangaupdates
+            .take()
+            .filter(|id| row.get::<Option<String>, _>("mangaupdates_id").as_ref() != Some(id));
+    }
+    Ok(())
+}
+
+/// Works sharing the exact title, an alias or an external ID, canonical titles first. Unpublished
+/// comics are left out unless a creator is adding their own.
 async fn exact_candidates(
     conn: &mut PgConnection,
     query: &WorkQuery,
+    with_unpublished: bool,
 ) -> Result<Vec<WorkCandidate>, sqlx::Error> {
     sqlx::query(&format!(
         r#"
@@ -3928,8 +4064,10 @@ async fn exact_candidates(
             UNION SELECT work_id FROM canonical_works WHERE mangadex_id = $5
             UNION SELECT work_id FROM canonical_works WHERE mangaupdates_id = $6
         )
+          AND ($7 OR NOT {unpublished})
         ORDER BY (w.normalized_title = $1) DESC, w.created_at_ms, w.work_id
-        "#
+        "#,
+        unpublished = unpublished_original_sql!()
     ))
     .bind(&query.title)
     .bind(query.ids.mal)
@@ -3937,6 +4075,7 @@ async fn exact_candidates(
     .bind(query.ids.kitsu)
     .bind(query.ids.mangadex.as_deref())
     .bind(query.ids.mangaupdates.as_deref())
+    .bind(with_unpublished)
     .fetch_all(conn)
     .await?
     .into_iter()
@@ -3948,6 +4087,7 @@ async fn match_candidates(
     conn: &mut PgConnection,
     query: &WorkQuery,
     candidates: &[WorkCandidate],
+    with_unpublished: bool,
 ) -> Result<Option<WorkMatch>, sqlx::Error> {
     let exact = pick_match(query, candidates);
     if exact.is_some() || query.title.is_empty() {
@@ -3963,13 +4103,16 @@ async fn match_candidates(
             WHEN $2::TEXT IS NOT NULL AND w.normalized_author = $2 THEN 0.72
             ELSE 0.84
         END
+          AND ($3 OR NOT {unpublished})
         ORDER BY (w.creator_original AND w.normalized_author IS DISTINCT FROM $2::TEXT),
             similarity(w.normalized_title, $1) DESC
         LIMIT 1
-        "#
+        "#,
+        unpublished = unpublished_original_sql!()
     ))
     .bind(&query.title)
     .bind(query.author.as_deref())
+    .bind(with_unpublished)
     .fetch_optional(conn)
     .await?
     .map(row_to_candidate)

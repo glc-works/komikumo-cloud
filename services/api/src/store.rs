@@ -2987,6 +2987,19 @@ impl CatalogBackend {
         }
     }
 
+    /// Whether `work_id` is an unpublished creator's comic that `viewer_sub` did not make. Works in
+    /// memory have no link to creator series, so none is hidden there.
+    pub async fn is_hidden_from(
+        &self,
+        work_id: &str,
+        viewer_sub: Option<&str>,
+    ) -> Result<bool, sqlx::Error> {
+        match self {
+            Self::Memory(_) => Ok(false),
+            Self::Postgres(pg) => pg.is_hidden_from(work_id, viewer_sub).await,
+        }
+    }
+
     /// Whether search engines should skip this work's page: adult works, and creator originals
     /// that are not publicly published.
     pub async fn is_kept_from_search(&self, work: &WorkSummary) -> Result<bool, sqlx::Error> {

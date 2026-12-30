@@ -2,6 +2,7 @@ mod admin;
 mod creators;
 mod lists;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -258,34 +259,7 @@ pub fn build_router(state: AppState) -> Router {
         .layer(DefaultBodyLimit::max(crate::mcp::MCP_MAX_BODY_BYTES))
         .layer(from_fn_with_state(origins.into(), crate::mcp::check_origin));
 
-    let api = Router::new()
-        .route("/health", get(health))
-        .route("/metrics", get(get_metrics))
-        .route("/robots.txt", get(api_robots_txt))
-        .route(
-            "/.well-known/oauth-protected-resource",
-            get(crate::mcp::oauth_protected_resource_metadata),
-        )
-        .route(
-            "/.well-known/oauth-protected-resource/mcp",
-            get(crate::mcp::oauth_protected_resource_metadata),
-        )
-        .route("/v1/stats", get(get_stats))
-        .route("/v1/sitemap", get(get_sitemap))
-        .route("/v1/admin/overview", get(get_admin_overview))
-        .route("/v1/admin/telemetry", get(get_admin_telemetry))
-        .route("/v1/admin/proposals", get(list_admin_proposals))
-        .route(
-            "/v1/admin/proposals/{proposal_id}/approve",
-            post(approve_proposal),
-        )
-        .route(
-            "/v1/admin/proposals/{proposal_id}/reject",
-            post(reject_proposal),
-        )
-        .route("/v1/works", get(list_works))
-        .route("/v1/works/catalog-check", post(catalog_check))
-        .route("/v1/works/resolve", post(resolve_work))
+    let work_routes = Router::new()
         .route("/v1/works/{work_id}", get(get_work))
         .route("/v1/works/{work_id}/details", get(get_work_details))
         .route("/v1/works/{work_id}/metadata", put(update_work_metadata))
@@ -317,6 +291,36 @@ pub fn build_router(state: AppState) -> Router {
             "/v1/works/{work_id}/comments/{comment_id}/report",
             post(report_comment),
         )
+        .route_layer(from_fn_with_state(state.clone(), hide_unpublished_work));
+
+    let api = Router::new()
+        .route("/health", get(health))
+        .route("/metrics", get(get_metrics))
+        .route("/robots.txt", get(api_robots_txt))
+        .route(
+            "/.well-known/oauth-protected-resource",
+            get(crate::mcp::oauth_protected_resource_metadata),
+        )
+        .route(
+            "/.well-known/oauth-protected-resource/mcp",
+            get(crate::mcp::oauth_protected_resource_metadata),
+        )
+        .route("/v1/stats", get(get_stats))
+        .route("/v1/sitemap", get(get_sitemap))
+        .route("/v1/admin/overview", get(get_admin_overview))
+        .route("/v1/admin/telemetry", get(get_admin_telemetry))
+        .route("/v1/admin/proposals", get(list_admin_proposals))
+        .route(
+            "/v1/admin/proposals/{proposal_id}/approve",
+            post(approve_proposal),
+        )
+        .route(
+            "/v1/admin/proposals/{proposal_id}/reject",
+            post(reject_proposal),
+        )
+        .route("/v1/works", get(list_works))
+        .route("/v1/works/catalog-check", post(catalog_check))
+        .route("/v1/works/resolve", post(resolve_work))
         .route(
             "/v1/creators/series",
             get(list_creator_series).post(create_creator_series),
@@ -368,6 +372,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/v1/me/lists/{list_id}/items", put(replace_my_list_items))
         .route("/v1/plugins/inspect-site", post(inspect_plugin_site))
+        .merge(work_routes)
         .merge(media_upload_route)
         .merge(batch_contribute_route)
         .merge(mcp_route)
@@ -392,6 +397,42 @@ async fn keep_api_out_of_search(req: Request, next: Next) -> axum::response::Res
         .headers_mut()
         .insert("x-robots-tag", HeaderValue::from_static("noindex"));
     response
+}
+
+/// Answers as if an unpublished comic did not exist, except to its creator.
+async fn hide_unpublished_work(
+    State(state): State<AppState>,
+    Path(params): Path<HashMap<String, String>>,
+    req: Request,
+    next: Next,
+) -> Result<axum::response::Response, StatusCode> {
+    let work_id = params.get("work_id").ok_or(StatusCode::NOT_FOUND)?;
+    let hidden_from = |viewer_sub: Option<String>| {
+        let store = Arc::clone(&state.store);
+        async move {
+            store
+                .is_hidden_from(work_id, viewer_sub.as_deref())
+                .await
+                .map_err(|err| {
+                    tracing::error!(error = %err, "unpublished work lookup failed");
+                    StatusCode::INTERNAL_SERVER_ERROR
+                })
+        }
+    };
+    if hidden_from(None).await? {
+        let viewer = state.auth.authenticate(req.headers()).await;
+        if viewer.is_none() || hidden_from(viewer.map(|v| v.sub)).await? {
+            return Err(StatusCode::NOT_FOUND);
+        }
+        // Some of these pages are cached publicly, which must not happen with a creator's copy.
+        let mut response = next.run(req).await;
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        );
+        return Ok(response);
+    }
+    Ok(next.run(req).await)
 }
 
 /// Serves a request for a merged work from the work that replaced it.
@@ -6071,9 +6112,13 @@ mod tests {
         assert!(!is_noindex(&app, "wrk_was_original").await);
     }
 
+    /// Unpublished comics are not served to readers at all, which keeps them out of search too.
     async fn is_noindex(app: &Router, work_id: &str) -> bool {
         let uri = format!("/v1/works/{work_id}");
         let (status, work) = send(app, "GET", &uri, None, serde_json::Value::Null).await;
+        if status == StatusCode::NOT_FOUND {
+            return true;
+        }
         assert_eq!(status, StatusCode::OK);
         assert_eq!(work["workId"], work_id);
         work["noindex"] == true
@@ -6211,6 +6256,226 @@ mod tests {
         assert!(!is_noindex(&app, &second).await);
         let adult = over_mcp("Night Garden Story", true).await;
         assert!(is_noindex(&app, &adult).await);
+    }
+
+    #[tokio::test]
+    async fn pg_api_drafts_are_shown_to_their_creator_only() {
+        let Some((app, store, _guard)) = pg_test_router().await else {
+            return;
+        };
+        let creator = Some("dev:draft-owner");
+        let reader = Some("dev:reader");
+        let null = serde_json::Value::Null;
+        let public = submit_title(&app, "Public Neighbour", serde_json::json!({
+            "fingerprint": { "normalizedTitle": "public neighbour", "canonicalTags": ["Action", "Quiet"] }
+        }))
+        .await;
+        let (status, series) = send(
+            &app,
+            "POST",
+            "/v1/creators/series",
+            creator,
+            serde_json::json!({
+                "title": "Secret Lantern",
+                "synopsis": "Nobody may read this yet.",
+                "tags": ["Action", "Lanternpunk"],
+                "visibility": "draft",
+                "originalWorkAttested": true
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let work_id = series["workId"].as_str().unwrap().to_string();
+        let series_uri = format!(
+            "/v1/creators/series/{}",
+            series["seriesId"].as_str().unwrap()
+        );
+        let list = |title: &str| {
+            serde_json::json!({
+                "title": title, "visibility": "public", "items": [{ "workId": work_id }, { "workId": public }]
+            })
+        };
+        let (status, readers_list) =
+            send(&app, "POST", "/v1/me/lists", reader, list("Reader picks")).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let readers_list = format!("/v1/lists/{}", readers_list["listId"].as_str().unwrap());
+
+        let catalog = [
+            "/v1/works?q=Secret+Lantern".to_string(),
+            "/v1/works".into(),
+            "/v1/works?tag=Lanternpunk".into(),
+            "/v1/rankings".into(),
+            "/v1/genres".into(),
+            format!("/v1/works/{public}/details"),
+            readers_list.clone(),
+            "/v1/lists".into(),
+            "/v1/sitemap".into(),
+            "/v1/creators/series".into(),
+        ];
+        let pages = [
+            "",
+            "/details",
+            "/chapters",
+            "/chapters/counts",
+            "/comments",
+            "/reviews",
+        ]
+        .map(|page| format!("/v1/works/{work_id}{page}"));
+        let encoded = format!("/v1/works/{}", work_id.replacen('_', "%5F", 1));
+        let mentions_draft = |body: &serde_json::Value| {
+            let text = body.to_string().to_lowercase();
+            [
+                "secret lantern",
+                "nobody may read",
+                "lanternpunk",
+                work_id.as_str(),
+            ]
+            .iter()
+            .any(|part| text.contains(part))
+        };
+        let assert_hidden = async || {
+            for viewer in [None, reader] {
+                for uri in &catalog {
+                    let (status, body) = send(&app, "GET", uri, viewer, null.clone()).await;
+                    assert_eq!(status, StatusCode::OK, "{uri}");
+                    assert!(!mentions_draft(&body), "{uri}: {body}");
+                }
+                for uri in pages.iter().chain([&encoded]) {
+                    let (status, _) = send(&app, "GET", uri, viewer, null.clone()).await;
+                    assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+                }
+            }
+        };
+        assert_hidden().await;
+        for uri in &pages {
+            let request = Request::builder()
+                .uri(uri)
+                .header("authorization", "Bearer dev:draft-owner")
+                .body(Body::empty())
+                .unwrap();
+            let res = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "{uri}");
+            assert_eq!(res.headers()["cache-control"], "private, no-store", "{uri}");
+        }
+
+        // Writing to the draft's address, or naming its title, tells a reader nothing either.
+        for (method, uri, body) in [
+            (
+                "PUT",
+                format!("/v1/works/{work_id}/rating"),
+                serde_json::json!({ "stars": 5 }),
+            ),
+            (
+                "POST",
+                format!("/v1/works/{work_id}/comments"),
+                serde_json::json!({ "body": "hi" }),
+            ),
+            (
+                "PUT",
+                format!("/v1/me/library/{work_id}"),
+                serde_json::json!({ "status": "reading" }),
+            ),
+        ] {
+            let (status, _) = send(&app, method, &uri, reader, body).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}");
+        }
+        let clone = format!("{readers_list}/clone");
+        let (status, _) = send(
+            &app,
+            "POST",
+            &clone,
+            Some("dev:cloner"),
+            serde_json::json!({}),
+        )
+        .await;
+        assert!(status.is_success());
+        let (_, library) = send(
+            &app,
+            "GET",
+            "/v1/me/library",
+            Some("dev:cloner"),
+            null.clone(),
+        )
+        .await;
+        assert!(!mentions_draft(&library), "{library}");
+        let (status, _) = send(&app, "POST", &clone, creator, serde_json::json!({})).await;
+        assert!(status.is_success());
+        let (_, library) = send(&app, "GET", "/v1/me/library", creator, null.clone()).await;
+        assert!(mentions_draft(&library), "{library}");
+        let check = serde_json::json!({
+            "items": [
+                { "key": "a", "normalizedTitle": "secret lantern" },
+                { "key": "b", "normalizedTitle": "secret lanterns" }
+            ]
+        });
+        let (status, checked) = send(&app, "POST", "/v1/works/catalog-check", reader, check).await;
+        assert_eq!(status, StatusCode::OK);
+        for result in checked["results"].as_array().unwrap() {
+            assert_eq!(result["exists"], false);
+        }
+        let mirror = store.list_works_needing_cover_mirror(200).await.unwrap();
+        assert!(mirror.iter().any(|(id, ..)| *id == public));
+        assert!(mirror.iter().all(|(id, ..)| *id != work_id));
+
+        // A reader's own comic by that title is a separate work, even with a tracker ID the draft holds.
+        let CatalogBackend::Postgres(pg) = store.as_ref() else {
+            panic!("expected postgres backend");
+        };
+        sqlx::query("UPDATE canonical_works SET anilist_id = 88001 WHERE work_id = $1")
+            .bind(&work_id)
+            .execute(&pg.pool())
+            .await
+            .unwrap();
+        let other = submit_title(
+            &app,
+            "Lantern Of The Sea",
+            serde_json::json!({
+                "fingerprint": {
+                    "normalizedTitle": "lantern of the sea",
+                    "externalIds": { "anilist": 88001, "mal": 88002 }
+                }
+            }),
+        )
+        .await;
+        assert_ne!(other, work_id);
+        let ids = store
+            .get_work(&other, None)
+            .await
+            .unwrap()
+            .unwrap()
+            .external_ids
+            .unwrap();
+        assert_eq!((ids.anilist, ids.mal), (None, Some(88002)));
+
+        // Publishing shows it at once, and unpublishing hides it again.
+        let set = async |visibility: &str| {
+            let body = serde_json::json!({ "visibility": visibility });
+            let (status, _) = send(&app, "PUT", &series_uri, creator, body).await;
+            assert_eq!(status, StatusCode::OK);
+        };
+        set("published").await;
+        for uri in &catalog[..8] {
+            let (_, body) = send(&app, "GET", uri, None, null.clone()).await;
+            assert!(uri == "/v1/lists" || mentions_draft(&body), "{uri}: {body}");
+        }
+        for uri in &pages {
+            let (status, _) = send(&app, "GET", uri, None, null.clone()).await;
+            assert_eq!(status, StatusCode::OK, "{uri}");
+        }
+        let library_uri = format!("/v1/me/library/{work_id}");
+        let saved = serde_json::json!({ "status": "reading" });
+        let (status, _) = send(&app, "PUT", &library_uri, reader, saved.clone()).await;
+        assert_eq!(status, StatusCode::OK);
+
+        set("draft").await;
+        assert_hidden().await;
+        // Whoever saved it while it was public keeps their own progress.
+        let (status, _) = send(&app, "PUT", &library_uri, reader, saved).await;
+        assert_eq!(status, StatusCode::OK);
+
+        let (status, _) = send(&app, "DELETE", &series_uri, creator, null.clone()).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_hidden().await;
     }
 
     #[tokio::test]
@@ -7030,7 +7295,7 @@ mod tests {
         assert_eq!(stolen_json["result"]["isError"], true);
         assert_eq!(store.stats().await.unwrap().work_count, works_before);
 
-        // The catalog would show a draft to everyone, so it is refused before anything is written.
+        // A draft stays out of the catalog.
         let draft_series = mcp_post(
             &app,
             Some(alice),
@@ -7048,8 +7313,16 @@ mod tests {
         let draft_series: serde_json::Value =
             serde_json::from_slice(&draft_series.into_body().collect().await.unwrap().to_bytes())
                 .unwrap();
-        assert_eq!(draft_series["result"]["isError"], true);
-        assert_eq!(store.stats().await.unwrap().work_count, works_before);
+        assert_eq!(draft_series["result"]["isError"], false);
+        let (_, found) = send(
+            &app,
+            "GET",
+            "/v1/works?q=Komik+Rahasia",
+            None,
+            serde_json::Value::Null,
+        )
+        .await;
+        assert_eq!(found["works"].as_array().unwrap().len(), 0);
 
         let create_res = mcp_post(
             &app,
