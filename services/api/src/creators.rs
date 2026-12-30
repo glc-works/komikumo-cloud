@@ -753,6 +753,11 @@ impl CreatorBackend {
                 count
             }
             Self::Postgres(pool) => {
+                let mut tx = pool.begin().await.map_err(db_error)?;
+                lock_creator(&mut tx, owner_sub).await?;
+                if let Some(asset_id) = cover_asset_id.as_deref() {
+                    check_cover_owned(&mut tx, asset_id, owner_sub).await?;
+                }
                 sqlx::query(
                     r#"
                     INSERT INTO creator_series (
@@ -779,17 +784,18 @@ impl CreatorBackend {
                 .bind(req.is_nsfw)
                 .bind(&visibility)
                 .bind(ts)
-                .execute(pool)
+                .execute(&mut *tx)
                 .await
-                .map_err(|_| CreatorError::Db)?;
+                .map_err(db_error)?;
 
                 let count: i64 = sqlx::query_scalar(
                     "SELECT COUNT(*) FROM creator_follows WHERE creator_sub = $1",
                 )
                 .bind(owner_sub)
-                .fetch_one(pool)
+                .fetch_one(&mut *tx)
                 .await
-                .map_err(|_| CreatorError::Db)?;
+                .map_err(db_error)?;
+                tx.commit().await.map_err(db_error)?;
                 count.max(0) as usize
             }
         };
@@ -1255,13 +1261,15 @@ impl CreatorBackend {
                 })
             }
             Self::Postgres(pool) => {
+                let mut tx = pool.begin().await.map_err(db_error)?;
+                lock_creator(&mut tx, owner_sub).await?;
                 let existing = sqlx::query(
                     "SELECT owner_sub, visibility, title, synopsis, lang, status, tags, cover_asset_id, support_url, is_nsfw FROM creator_series WHERE series_id = $1",
                 )
                 .bind(series_id)
-                .fetch_optional(pool)
+                .fetch_optional(&mut *tx)
                 .await
-                .map_err(|_| CreatorError::Db)?
+                .map_err(db_error)?
                 .ok_or(CreatorError::NotFound)?;
 
                 let db_owner: String = existing.get("owner_sub");
@@ -1319,6 +1327,9 @@ impl CreatorBackend {
                 let is_nsfw = req.is_nsfw.unwrap_or_else(|| existing.get("is_nsfw"));
                 let visibility = next_vis.unwrap_or(db_vis);
 
+                if let Some(asset_id) = cover_asset_id.as_deref() {
+                    check_cover_owned(&mut tx, asset_id, owner_sub).await?;
+                }
                 sqlx::query(
                     r#"
                     UPDATE creator_series
@@ -1339,9 +1350,10 @@ impl CreatorBackend {
                 .bind(is_nsfw)
                 .bind(&visibility)
                 .bind(ts)
-                .execute(pool)
+                .execute(&mut *tx)
                 .await
-                .map_err(|_| CreatorError::Db)?;
+                .map_err(db_error)?;
+                tx.commit().await.map_err(db_error)?;
 
                 Ok(self
                     .get_series_detail(series_id, Some(owner_sub))
@@ -1873,7 +1885,7 @@ impl CreatorBackend {
 }
 
 /// Serializes a creator's uploads, publishing and deletes until the transaction ends. Without it, two
-/// uploads could both take the last of the quota, or a page could be deleted while being published.
+/// uploads could both take the last of the quota, or an image could be deleted while being put to use.
 async fn lock_creator(conn: &mut PgConnection, owner_sub: &str) -> Result<(), CreatorError> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('creator:' || $1, 0))")
         .bind(owner_sub)
@@ -1881,6 +1893,27 @@ async fn lock_creator(conn: &mut PgConnection, owner_sub: &str) -> Result<(), Cr
         .await
         .map_err(db_error)?;
     Ok(())
+}
+
+/// Checked again under `lock_creator`, as a cleanup may have deleted the image in the meantime.
+async fn check_cover_owned(
+    conn: &mut PgConnection,
+    asset_id: &str,
+    owner_sub: &str,
+) -> Result<(), CreatorError> {
+    let owned: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM creator_media WHERE asset_id = $1 AND owner_sub = $2)",
+    )
+    .bind(asset_id)
+    .bind(owner_sub)
+    .fetch_one(conn)
+    .await
+    .map_err(db_error)?;
+    if owned {
+        Ok(())
+    } else {
+        Err(CreatorError::BadRequest("invalid coverAssetId"))
+    }
 }
 
 async fn owned_series_work(
@@ -1966,7 +1999,7 @@ async fn unlist_chapters(
         FROM creator_chapters c
         JOIN creator_series s ON s.series_id = c.series_id
         WHERE s.work_id = $1 AND s.visibility <> 'taken_down' AND c.visibility = 'published'
-          AND ROUND(c.chapter_number::NUMERIC, 3)::FLOAT8 = ANY($2)
+          AND FLOOR(c.chapter_number * 1000 + 0.5) / 1000 = ANY($2)
         ORDER BY c.created_at_ms
         "#,
     )

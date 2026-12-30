@@ -7279,6 +7279,116 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pg_api_missed_chapters_are_relisted_under_the_number_used_when_publishing() {
+        let Some((state, pool, _guard)) = pg_test_state().await else {
+            return;
+        };
+        let app = build_router(state.clone());
+        let alice = "dev:number-owner";
+        let (series, work_id) = new_series(&app, alice, "Nomor Pecahan").await;
+        // In binary, 2.0035 * 1000 is just below 2003.5.
+        for number in [2.0035, 3.0034, 4.0625, 5.1] {
+            let (_, page) = upload(&app, alice, 10).await;
+            let (_, first) = publish(&app, alice, &series, number, "Satu", &[&page]).await;
+            let (_, second) = publish(&app, alice, &series, number, "Dua", &[&page]).await;
+            sqlx::raw_sql(include_str!(
+                "../migrations/0015_relist_creator_chapters.sql"
+            ))
+            .execute(&pool)
+            .await
+            .unwrap();
+            assert_eq!(catalog_titles(&state.store, &work_id).await, ["Satu"]);
+            delete(&app, alice, &first).await;
+            assert_eq!(catalog_titles(&state.store, &work_id).await, ["Dua"]);
+            delete(&app, alice, &second).await;
+            assert!(catalog_titles(&state.store, &work_id).await.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn pg_api_every_remaining_chapter_is_relisted() {
+        let Some((state, pool, _guard)) = pg_test_state().await else {
+            return;
+        };
+        let app = build_router(state.clone());
+        let alice = "dev:many-chapters";
+        let (first, work_id) = new_series(&app, alice, "Seri Panjang").await;
+        let (_, same_work) = new_series(&app, alice, "Seri Panjang").await;
+        assert_eq!(same_work, work_id);
+        let count = crate::store::MAX_CHAPTER_SYNC_BATCH as i64 + 1;
+        sqlx::query(
+            r#"
+            INSERT INTO creator_chapters (chapter_id, series_id, chapter_number, title, created_at_ms, updated_at_ms)
+            SELECT s.series_id || n, s.series_id, n, 'Bab', 1, 1
+            FROM creator_series s, GENERATE_SERIES(1, $1) n
+            "#,
+        )
+        .bind(count)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::raw_sql(include_str!(
+            "../migrations/0015_relist_creator_chapters.sql"
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+        delete(&app, alice, &first).await;
+        assert_eq!(
+            catalog_titles(&state.store, &work_id).await.len() as i64,
+            count
+        );
+    }
+
+    #[tokio::test]
+    async fn pg_api_a_cover_deleted_by_a_running_cleanup_is_refused() {
+        let Some((state, pool, _guard)) = pg_test_state().await else {
+            return;
+        };
+        let app = build_router(state.clone());
+        let alice = "dev:cover-race";
+        let (series, _) = new_series(&app, alice, "Sampul Berebut").await;
+        let (_, cover) = upload(&app, alice, 10).await;
+        let owner = dev_sub(alice).await;
+
+        // Stands in for a cleanup that already chose this image.
+        let mut cleanup = pool.begin().await.unwrap();
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('creator:' || $1, 0))")
+            .bind(&owner)
+            .execute(&mut *cleanup)
+            .await
+            .unwrap();
+        let update = send(
+            &app,
+            "PUT",
+            &series,
+            Some(alice),
+            serde_json::json!({ "coverAssetId": cover }),
+        );
+        let create = send(
+            &app,
+            "POST",
+            "/v1/creators/series",
+            Some(alice),
+            serde_json::json!({
+                "title": "Sampul Lain", "originalWorkAttested": true, "coverAssetId": cover
+            }),
+        );
+        let finish = async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            sqlx::query("DELETE FROM creator_media WHERE asset_id = $1")
+                .bind(&cover)
+                .execute(&mut *cleanup)
+                .await
+                .unwrap();
+            cleanup.commit().await.unwrap();
+        };
+        let (update, create, ()) = tokio::join!(update, create, finish);
+        assert_eq!(update.0, StatusCode::BAD_REQUEST);
+        assert_eq!(create.0, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
     async fn pg_api_refused_creator_series_leave_no_work_behind() {
         let Some((state, _, _guard)) = pg_test_state().await else {
             return;

@@ -1367,6 +1367,7 @@ impl PgCatalogStore {
 
         let now = now_ms();
         let mut tx = self.pool.begin().await?;
+        let chapters = chapters.into_iter().take(MAX_CHAPTER_SYNC_BATCH).collect();
         let synced_count = upsert_work_chapters(&mut tx, work_id, chapters, now).await?;
 
         let total_chapters: i64 =
@@ -4167,7 +4168,7 @@ pub(crate) async fn upsert_work_chapters(
 ) -> Result<usize, sqlx::Error> {
     let mut synced_count = 0usize;
 
-    for item in chapters.into_iter().take(MAX_CHAPTER_SYNC_BATCH) {
+    for item in chapters {
         let Some(ch_num) = sanitize_chapter_number(item.chapter_number) else {
             continue;
         };
