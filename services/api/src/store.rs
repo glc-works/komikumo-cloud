@@ -3511,7 +3511,7 @@ fn find_in(works: &HashMap<String, WorkRecord>, query: &WorkQuery) -> Option<Wor
                 (score >= threshold).then_some((w, score))
             })
             .max_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(w, _)| similar_match(query, &to_candidate(w)))
+            .and_then(|(w, _)| similar_match(query, &to_candidate(w)))
     })
 }
 

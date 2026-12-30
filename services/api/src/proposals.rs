@@ -129,27 +129,20 @@ pub fn title_fits(title: &str, known: &[String], same_author: bool) -> bool {
 /// Picks the work for `query`, preferring one whose title and ID both match, then the title.
 /// `candidates` must list canonical-title matches before alias matches.
 pub fn pick_match(query: &WorkQuery, candidates: &[WorkCandidate]) -> Option<WorkMatch> {
+    let candidates = || candidates.iter().filter(|c| !c.is_another_comic(query));
     let has_id = |c: &&WorkCandidate| ids_overlap(&c.ids, &query.ids);
     let has_title = |c: &&WorkCandidate| !query.title.is_empty() && c.titles.contains(&query.title);
-    let chosen = candidates
-        .iter()
+    let chosen = candidates()
         .find(|c| has_id(c) && has_title(c))
-        .or_else(|| {
-            candidates
-                .iter()
-                .find(|c| has_title(c) && !c.is_someone_elses_original(query))
-        })
-        .or_else(|| candidates.iter().find(has_id))
-        .or_else(|| candidates.iter().find(has_title))?;
+        .or_else(|| candidates().find(|c| has_title(c) && !c.is_someone_elses_original(query)))
+        .or_else(|| candidates().find(has_id))
+        .or_else(|| candidates().find(has_title))?;
 
-    let ids_owned_elsewhere = candidates
-        .iter()
-        .any(|c| c.work_id != chosen.work_id && has_id(&c));
+    let ids_owned_elsewhere = candidates().any(|c| c.work_id != chosen.work_id && has_id(&c));
     let same_author = query.author.is_some() && query.author == chosen.normalized_author;
     Some(WorkMatch {
         work_id: chosen.work_id.clone(),
         agrees: !ids_owned_elsewhere
-            && !chosen.is_another_comic(query)
             && !ids_conflict(&chosen.ids, &query.ids)
             && title_fits(&query.title, &chosen.titles, same_author),
         ids_owned_elsewhere,
@@ -157,12 +150,12 @@ pub fn pick_match(query: &WorkQuery, candidates: &[WorkCandidate]) -> Option<Wor
 }
 
 /// A match found by title similarity alone, which means no work holds the submitted IDs.
-pub fn similar_match(query: &WorkQuery, candidate: &WorkCandidate) -> WorkMatch {
-    WorkMatch {
+pub fn similar_match(query: &WorkQuery, candidate: &WorkCandidate) -> Option<WorkMatch> {
+    (!candidate.is_another_comic(query)).then(|| WorkMatch {
         work_id: candidate.work_id.clone(),
-        agrees: !candidate.is_another_comic(query) && !ids_conflict(&candidate.ids, &query.ids),
+        agrees: !ids_conflict(&candidate.ids, &query.ids),
         ids_owned_elsewhere: false,
-    }
+    })
 }
 
 /// What the catalog already holds for the work a proposal targets.
@@ -391,8 +384,9 @@ mod tests {
                 .unwrap()
                 .agrees
         );
-        assert!(!similar_match(&query("one piece x", Some(1)), &one_piece).agrees);
-        assert!(similar_match(&query("one piece x", None), &one_piece).agrees);
+        let agrees = |id| similar_match(&query("one piece x", id), &one_piece).map(|m| m.agrees);
+        assert_eq!(agrees(Some(1)), Some(false));
+        assert_eq!(agrees(None), Some(true));
         assert_eq!(pick_match(&query("bleach", None), &[]), None);
     }
 
@@ -407,28 +401,25 @@ mod tests {
             ..query("love letter", None)
         };
         let pick = |q: &WorkQuery, works: &[WorkCandidate]| {
-            let m = pick_match(q, works).unwrap();
-            (m.work_id, m.agrees)
+            pick_match(q, works).map(|m| {
+                assert!(m.agrees);
+                m.work_id
+            })
         };
+        let by_title = query("love letter", None);
+        let by_id = query("love letter", Some(77001));
 
         let both = [original.clone(), published];
-        assert_eq!(
-            pick(&query("love letter", None), &both),
-            ("pub".into(), true)
-        );
-        assert_eq!(pick(&by("mika tan"), &both), ("pub".into(), true));
-        assert_eq!(pick(&by("cid"), &both), ("cid".into(), true));
+        for reader in [&by_title, &by("mika tan"), &by_id] {
+            assert_eq!(pick(reader, &both).as_deref(), Some("pub"));
+        }
+        assert_eq!(pick(&by("cid"), &both).as_deref(), Some("cid"));
 
+        // Without the published one, a title alone still finds the creator's comic.
         let alone = &both[..1];
-        assert_eq!(
-            pick(&query("love letter", None), alone),
-            ("cid".into(), true)
-        );
-        assert_eq!(pick(&by("mika tan"), alone), ("cid".into(), false));
-        assert_eq!(
-            pick(&query("love letter", Some(77001)), alone),
-            ("cid".into(), false)
-        );
-        assert!(!similar_match(&by("mika tan"), &original).agrees);
+        assert_eq!(pick(&by_title, alone).as_deref(), Some("cid"));
+        assert_eq!(pick(&by("mika tan"), alone), None);
+        assert_eq!(pick(&by_id, alone), None);
+        assert_eq!(similar_match(&by("mika tan"), &original), None);
     }
 }

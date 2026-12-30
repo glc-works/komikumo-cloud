@@ -6109,12 +6109,13 @@ mod tests {
                 "externalIds": { "anilist": 77001 }
             }
         });
-        assert_eq!(submit_title(&app, "Love Letter", ids).await, original);
+        let submitted = submit_title(&app, "Love Letter", ids).await;
+        assert_ne!(submitted, original);
         let work = store.get_work(original, None).await.unwrap().unwrap();
         assert_eq!(work.external_ids.and_then(|ids| ids.anilist), None);
 
         let seeded = store.upsert_seeded_work(published).await.unwrap().unwrap();
-        assert_ne!(seeded, original);
+        assert_eq!(seeded, submitted);
         assert!(!is_noindex(&app, &seeded).await);
         assert!(is_noindex(&app, original).await);
 
@@ -6134,20 +6135,35 @@ mod tests {
         )
         .await
         .1;
-        let mut published_too = draft("Moon Garden");
-        published_too["visibility"] = "published".into();
-        let second = send(
-            &app,
-            "POST",
-            "/v1/creators/series",
-            Some("creator_bob_123456"),
-            published_too,
-        )
-        .await
-        .1;
-        assert_ne!(first["workId"], second["workId"]);
-        assert!(is_noindex(&app, first["workId"].as_str().unwrap()).await);
-        assert!(!is_noindex(&app, second["workId"].as_str().unwrap()).await);
+        let over_mcp = |title: &str, is_nsfw: bool| {
+            let mut series = draft(title);
+            series["visibility"] = "published".into();
+            series["isNsfw"] = is_nsfw.into();
+            let call = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": { "name": "komikumo_create_series", "arguments": series }
+            });
+            let app = app.clone();
+            async move {
+                let res = mcp_post(&app, Some("dev:mcp-bob"), call).await;
+                let body: serde_json::Value =
+                    serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes())
+                        .unwrap();
+                body["result"]["structuredContent"]["workId"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            }
+        };
+        let first = first["workId"].as_str().unwrap();
+        let second = over_mcp("Moon Garden", false).await;
+        assert_ne!(first, second);
+        assert!(is_noindex(&app, first).await);
+        assert!(!is_noindex(&app, &second).await);
+        let adult = over_mcp("Night Garden Story", true).await;
+        assert!(is_noindex(&app, &adult).await);
     }
 
     #[tokio::test]

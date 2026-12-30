@@ -203,8 +203,7 @@ impl PgCatalogStore {
     }
 
     /// Only `Submitter::Seeder` may merge into the work holding its ID under any title, though never
-    /// into one whose IDs differ. Everyone else merges only when title and IDs agree. A reader whose
-    /// submission doesn't agree gets the matching work unchanged; the others get a work of their own.
+    /// into one whose IDs differ. Everyone else merges only when title and IDs agree.
     async fn resolve_or_create_tx(
         &self,
         req: &WorkResolveRequest,
@@ -228,7 +227,7 @@ impl PgCatalogStore {
             verified_owner
         } else {
             match match_candidates(&mut tx, &query, &candidates).await? {
-                Some(found) if !found.agrees && from == Submitter::Reader => {
+                Some(found) if !found.agrees && from != Submitter::Seeder => {
                     return Ok(found.work_id)
                 }
                 Some(found) if !found.agrees => None,
@@ -3963,7 +3962,7 @@ async fn match_candidates(
     .await?
     .map(row_to_candidate)
     .transpose()?;
-    Ok(similar.map(|c| similar_match(query, &c)))
+    Ok(similar.and_then(|c| similar_match(query, &c)))
 }
 
 fn row_to_summary(row: sqlx::postgres::PgRow) -> WorkSummary {
