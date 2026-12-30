@@ -3649,7 +3649,14 @@ impl PgCatalogStore {
                 SELECT $1, li.work_id, 'plan_to_read', NULL, FALSE, $3
                 FROM user_list_items li
                 INNER JOIN canonical_works w ON w.work_id = li.work_id
-                WHERE li.list_id = $2 AND NOT {unpublished}
+                WHERE li.list_id = $2
+                  AND (
+                      NOT {unpublished}
+                      OR EXISTS (
+                          SELECT 1 FROM creator_series own
+                          WHERE own.work_id = w.work_id AND own.owner_sub = $1
+                      )
+                  )
                 ON CONFLICT (user_sub, work_id) DO NOTHING
                     "#,
                     unpublished = unpublished_original_sql!()

@@ -424,6 +424,13 @@ async fn hide_unpublished_work(
         if viewer.is_none() || hidden_from(viewer.map(|v| v.sub)).await? {
             return Err(StatusCode::NOT_FOUND);
         }
+        // Some of these pages are cached publicly, which must not happen with a creator's copy.
+        let mut response = next.run(req).await;
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        );
+        return Ok(response);
     }
     Ok(next.run(req).await)
 }
@@ -6341,8 +6348,14 @@ mod tests {
         };
         assert_hidden().await;
         for uri in &pages {
-            let (status, _) = send(&app, "GET", uri, creator, null.clone()).await;
-            assert_eq!(status, StatusCode::OK, "{uri}");
+            let request = Request::builder()
+                .uri(uri)
+                .header("authorization", "Bearer dev:draft-owner")
+                .body(Body::empty())
+                .unwrap();
+            let res = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "{uri}");
+            assert_eq!(res.headers()["cache-control"], "private, no-store", "{uri}");
         }
 
         // Writing to the draft's address, or naming its title, tells a reader nothing either.
@@ -6385,6 +6398,10 @@ mod tests {
         )
         .await;
         assert!(!mentions_draft(&library), "{library}");
+        let (status, _) = send(&app, "POST", &clone, creator, serde_json::json!({})).await;
+        assert!(status.is_success());
+        let (_, library) = send(&app, "GET", "/v1/me/library", creator, null.clone()).await;
+        assert!(mentions_draft(&library), "{library}");
         let check = serde_json::json!({
             "items": [
                 { "key": "a", "normalizedTitle": "secret lantern" },
