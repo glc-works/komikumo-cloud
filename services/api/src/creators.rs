@@ -1105,12 +1105,26 @@ impl CreatorBackend {
                 if db_owner != owner_sub {
                     return Err(CreatorError::Forbidden);
                 }
+                let mut tx = pool.begin().await.map_err(|_| CreatorError::Db)?;
+                // The catalog keeps the work, so note that its creator took it back.
+                sqlx::query(
+                    r#"
+                    UPDATE canonical_works w SET creator_withdrawn = TRUE
+                    FROM creator_series cs
+                    WHERE cs.series_id = $1 AND cs.work_id = w.work_id
+                      AND LOWER(BTRIM(cs.author_handle)) = LOWER(BTRIM(w.author))
+                    "#,
+                )
+                .bind(series_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| CreatorError::Db)?;
                 sqlx::query("DELETE FROM creator_series WHERE series_id = $1")
                     .bind(series_id)
-                    .execute(pool)
+                    .execute(&mut *tx)
                     .await
                     .map_err(|_| CreatorError::Db)?;
-                Ok(())
+                tx.commit().await.map_err(|_| CreatorError::Db)
             }
         }
     }

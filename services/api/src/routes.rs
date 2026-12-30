@@ -358,15 +358,12 @@ pub fn build_router(state: AppState) -> Router {
         .layer(from_fn(keep_api_out_of_search))
 }
 
-/// Keeps API answers and creator uploads out of search results. Catalog covers stay eligible.
+/// Keeps raw API answers and images out of search results. Pages can still show and load them.
 async fn keep_api_out_of_search(req: Request, next: Next) -> axum::response::Response {
-    let is_cover = req.uri().path().starts_with("/v1/media/covers/");
     let mut response = next.run(req).await;
-    if !is_cover {
-        response
-            .headers_mut()
-            .insert("x-robots-tag", HeaderValue::from_static("noindex"));
-    }
+    response
+        .headers_mut()
+        .insert("x-robots-tag", HeaderValue::from_static("noindex"));
     response
 }
 
@@ -586,7 +583,7 @@ async fn health(State(state): State<AppState>) -> (StatusCode, Json<serde_json::
 }
 
 /// Search engines run the site's JavaScript, so they must be able to fetch what public pages load.
-/// Link previews only need the cover. `keep_api_out_of_search` stops the JSON from being listed.
+/// Link previews only need the cover. `keep_api_out_of_search` stops the answers from being listed.
 const API_ROBOTS_TXT: &str = "\
 User-agent: Googlebot
 User-agent: Bingbot
@@ -611,6 +608,7 @@ User-agent: Discordbot
 User-agent: TelegramBot
 User-agent: WhatsApp
 Allow: /v1/media/covers/
+Allow: /v1/creators/media/
 Disallow: /
 
 User-agent: *
@@ -3299,12 +3297,8 @@ mod tests {
         assert!(!robots_body.contains("/v1/admin"));
         assert!(robots_body.ends_with("User-agent: *\nDisallow: /\n"));
 
-        // JSON answers are never listed in search results; cover images may be
-        for (uri, expected) in [
-            ("/v1/works", Some("noindex")),
-            ("/v1/creators/media/med_missing", Some("noindex")),
-            ("/v1/media/covers/cov_missing", None),
-        ] {
+        // Nothing the API serves is listed in search results
+        for uri in ["/v1/works", "/v1/media/covers/cov_missing"] {
             let resp = app
                 .clone()
                 .oneshot(
@@ -3317,11 +3311,7 @@ mod tests {
                 )
                 .await
                 .unwrap();
-            let tag = resp
-                .headers()
-                .get("x-robots-tag")
-                .and_then(|v| v.to_str().ok());
-            assert_eq!(tag, expected, "{uri}");
+            assert_eq!(resp.headers()["x-robots-tag"], "noindex", "{uri}");
         }
 
         // 2. Anonymous deep offset scraping is rejected with 400
@@ -6007,6 +5997,21 @@ mod tests {
         for id in ["wrk_adult", "wrk_draft", "wrk_series_nsfw"] {
             let work = get_json(format!("/v1/works/{id}")).await;
             assert_eq!(work["noindex"], true, "{id}");
+        }
+
+        // Deleting the series must not bring its work back into search.
+        let creators = CreatorBackend::postgres(pool);
+        for series in ["s1", "s3", "s4", "s5", "s6"] {
+            creators.delete_series(series, "u1").await.unwrap();
+        }
+        for (id, noindex) in [
+            ("wrk_draft", true),
+            ("wrk_published", true),
+            ("wrk_known", false),
+            ("wrk_other_author", false),
+        ] {
+            let work = get_json(format!("/v1/works/{id}")).await;
+            assert_eq!(work["noindex"] == true, noindex, "{id}");
         }
     }
 

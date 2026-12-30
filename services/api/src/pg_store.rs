@@ -39,7 +39,7 @@ use crate::store::{
 };
 
 /// True for works `w` that search engines should skip; `$1` is `PRIVATE_INDEX_TAGS`. Besides adult
-/// works, these are creator originals with no public series. An original has the creator as author
+/// works, these are creator originals with no public series, or whose series was deleted. An original has the creator as author
 /// and is unknown to trackers and sources, so nobody can hide a real title by drafting its name.
 macro_rules! kept_from_search_sql {
     () => {
@@ -48,10 +48,13 @@ macro_rules! kept_from_search_sql {
             OR (
                 w.mal_id IS NULL AND w.anilist_id IS NULL AND w.kitsu_id IS NULL
                 AND w.mangadex_id IS NULL AND w.mangaupdates_id IS NULL
-                AND EXISTS (
-                    SELECT 1 FROM creator_series cs
-                    WHERE cs.work_id = w.work_id
-                      AND LOWER(BTRIM(cs.author_handle)) = LOWER(BTRIM(COALESCE(w.author, '')))
+                AND (
+                    w.creator_withdrawn
+                    OR EXISTS (
+                        SELECT 1 FROM creator_series cs
+                        WHERE cs.work_id = w.work_id
+                          AND LOWER(BTRIM(cs.author_handle)) = LOWER(BTRIM(w.author))
+                    )
                 )
                 AND NOT EXISTS (
                     SELECT 1 FROM creator_series cs
@@ -79,6 +82,7 @@ const MIGRATION_0010: &str = include_str!("../migrations/0010_catalog_and_librar
 const MIGRATION_0011: &str = include_str!("../migrations/0011_catalog_proposals.sql");
 const MIGRATION_0012: &str = include_str!("../migrations/0012_perf_rollups_and_tag_keys.sql");
 const MIGRATION_0013: &str = include_str!("../migrations/0013_work_redirects.sql");
+const MIGRATION_0014: &str = include_str!("../migrations/0014_creator_withdrawn.sql");
 
 /// Holds a PostgreSQL session advisory lock on a dedicated pooled connection until released or dropped.
 pub struct PgAdvisoryLock {
@@ -122,6 +126,7 @@ impl PgCatalogStore {
         sqlx::raw_sql(MIGRATION_0011).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0012).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0013).execute(&pool).await?;
+        sqlx::raw_sql(MIGRATION_0014).execute(&pool).await?;
         let merges_duplicates =
             std::env::var("MSYNC_MERGE_DUPLICATE_WORKS").ok().as_deref() == Some("1");
         Ok(Self {

@@ -824,7 +824,12 @@ export function App() {
       setSelected(null);
     }
     const controller = new AbortController();
-    fetchWork(API_BASE, routeWorkId, { headers: authHeaders, signal: controller.signal })
+    fetchWork(API_BASE, routeWorkId, {
+      headers: authHeaders,
+      signal: controller.signal,
+      // A rating saved a moment ago must not be hidden by the browser's copy.
+      cache: token ? "no-cache" : "default",
+    })
       .catch(() => null)
       .then((work) => {
         if (controller.signal.aborted || loadedRouteWorkIdRef.current === routeWorkId) return;

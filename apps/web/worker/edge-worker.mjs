@@ -12,9 +12,6 @@ import { cleanSynopsisForMeta } from "./synopsis.mjs";
 const API_TIMEOUT_MS = 4000;
 const SITEMAP_CACHE_SECONDS = 3600;
 const MAX_SITEMAP_URLS = 49000;
-const FALLBACK_WORKS_PAGE_SIZE = 60;
-const FALLBACK_WORKS_MAX_PAGES = 25;
-const FALLBACK_WORKS_CONCURRENCY = 5;
 const UPSTREAM_RETRY_SECONDS = 120;
 const WORK_FRESH_MS = 5 * 60 * 1000;
 const WORK_STALE_SECONDS = 24 * 60 * 60;
@@ -536,83 +533,28 @@ async function handleCreatorSeriesRoute(slug, template, apiOrigin, fetchImpl, is
   });
 }
 
+/** Null when the API cannot answer: a partial sitemap would tell crawlers that pages are gone. */
 async function fetchDynamicSitemapEntries(apiOrigin, fetchImpl, page = 1) {
-  // Fast path: single-query backend sitemap index when deployed.
   const endpoint = page > 1 ? `${apiOrigin}/v1/sitemap?page=${page}` : `${apiOrigin}/v1/sitemap`;
-  const fast = await fetchJsonWithTimeout(endpoint, fetchImpl, 5000);
-  if (fast.status === 200 && fast.data && Array.isArray(fast.data.works)) {
-    return {
-      works: fast.data.works,
-      lists: Array.isArray(fast.data.lists) ? fast.data.lists : [],
-      creatorSeries: Array.isArray(fast.data.creatorSeries) ? fast.data.creatorSeries : [],
-      totalPages: Math.max(1, Number(fast.data.totalPages) || 1),
-    };
-  }
-  if (page > 1) {
-    return { works: [], lists: [], creatorSeries: [], totalPages: 1 };
-  }
+  const { status, data } = await fetchJsonWithTimeout(endpoint, fetchImpl, 5000);
+  if (status !== 200 || !data || !Array.isArray(data.works)) return null;
+  return {
+    works: data.works,
+    lists: Array.isArray(data.lists) ? data.lists : [],
+    creatorSeries: Array.isArray(data.creatorSeries) ? data.creatorSeries : [],
+    totalPages: Math.max(1, Number(data.totalPages) || 1),
+  };
+}
 
-  // Zero-downtime fallback before /v1/sitemap deploys: paginate /v1/works in bounded parallel batches.
-  const works = [];
-  for (
-    let batchStart = 0;
-    batchStart < FALLBACK_WORKS_MAX_PAGES;
-    batchStart += FALLBACK_WORKS_CONCURRENCY
-  ) {
-    const offsets = [];
-    for (
-      let i = 0;
-      i < FALLBACK_WORKS_CONCURRENCY && batchStart + i < FALLBACK_WORKS_MAX_PAGES;
-      i += 1
-    ) {
-      offsets.push((batchStart + i) * FALLBACK_WORKS_PAGE_SIZE);
-    }
-    const pages = await Promise.all(
-      offsets.map((offset) =>
-        fetchJsonWithTimeout(
-          `${apiOrigin}/v1/works?limit=${FALLBACK_WORKS_PAGE_SIZE}&offset=${offset}`,
-          fetchImpl,
-          4000,
-        ),
-      ),
-    );
-    let reachedEnd = false;
-    for (const p of pages) {
-      if (p.status !== 200 || !p.data || !Array.isArray(p.data.works)) {
-        reachedEnd = true;
-        break;
-      }
-      for (const item of p.data.works) {
-        if (item && typeof item.workId === "string" && item.workId.trim()) {
-          works.push({ workId: item.workId.trim(), updatedAtMs: item.updatedAtMs ?? null });
-        }
-      }
-      if (p.data.works.length < FALLBACK_WORKS_PAGE_SIZE) {
-        reachedEnd = true;
-        break;
-      }
-    }
-    if (reachedEnd) break;
-  }
-
-  const [listsRes, creatorsRes] = await Promise.all([
-    fetchJsonWithTimeout(`${apiOrigin}/v1/lists?limit=60`, fetchImpl, 3000),
-    fetchJsonWithTimeout(`${apiOrigin}/v1/creators/series`, fetchImpl, 3000),
-  ]);
-  const lists =
-    listsRes.status === 200 && Array.isArray(listsRes.data?.lists)
-      ? listsRes.data.lists
-          .filter((l) => l && l.slug && l.visibility === "public" && !l.isNsfw)
-          .map((l) => ({ slug: l.slug, updatedAtMs: l.updatedAtMs ?? null }))
-      : [];
-  const creatorSeries =
-    creatorsRes.status === 200 && Array.isArray(creatorsRes.data?.series)
-      ? creatorsRes.data.series
-          .filter((s) => s && s.slug && s.visibility === "published" && !s.isNsfw)
-          .map((s) => ({ slug: s.slug, updatedAtMs: s.updatedAtMs ?? null }))
-      : [];
-
-  return { works, lists, creatorSeries, totalPages: 1 };
+function makeSitemapUnavailableResponse(isHead) {
+  return new Response(isHead ? null : "Sitemap temporarily unavailable", {
+    status: 503,
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Retry-After": String(UPSTREAM_RETRY_SECONDS),
+    },
+  });
 }
 
 function buildSitemapEntryXml(loc, lastmod, changefreq, priority) {
@@ -657,6 +599,7 @@ async function handleStaticSitemapRoute(request, env, apiOrigin, fetchImpl, isHe
     seen.add(match[1]);
   }
   const dynamic = await fetchDynamicSitemapEntries(apiOrigin, fetchImpl, 1);
+  if (!dynamic) return makeSitemapUnavailableResponse(isHead);
   const extraBlocks = [];
   for (const list of dynamic.lists) {
     if (seen.size >= MAX_SITEMAP_URLS) break;
@@ -688,6 +631,7 @@ async function handleStaticSitemapRoute(request, env, apiOrigin, fetchImpl, isHe
 
 async function handleWorksSitemapPageRoute(page, apiOrigin, fetchImpl, isHead) {
   const dynamic = await fetchDynamicSitemapEntries(apiOrigin, fetchImpl, page);
+  if (!dynamic) return makeSitemapUnavailableResponse(isHead);
   if (page < 1 || page > dynamic.totalPages || dynamic.works.length === 0) {
     return new Response(isHead ? null : "Not Found", {
       status: 404,
@@ -724,6 +668,7 @@ async function handleSitemapRoute(request, env, ctx, apiOrigin, fetchImpl, isHea
   }
 
   const dynamic = await fetchDynamicSitemapEntries(apiOrigin, fetchImpl, 1);
+  if (!dynamic) return makeSitemapUnavailableResponse(isHead);
   if (dynamic.totalPages > 1) {
     const indexXml = buildSitemapIndexXml(dynamic.totalPages);
     const response = makeXmlResponse(indexXml, false);

@@ -22,7 +22,8 @@ export function cleanSynopsisParagraphs(raw) {
   );
 
   // Strip leading scraped metadata banner like "**Year:** 2020 · **Views:** 147.9K ---"
-  text = text.replace(/^(?:\*\*[^*]+:\*\*[^\n-]*?(?:·|\|)?\s*)+(?:-{3,}|\n+)\s*/i, "");
+  // Each label ends where the next one starts, which keeps hostile input from backtracking.
+  text = text.replace(/^(?:\*\*[^*]+:\*\*[^*\n-]*(?:\n\s*)?)+(?:-{3,}|\n+)\s*/i, "");
 
   // Strip stray horizontal rules (`---` or `***`)
   text = text.replace(/(?:^|\s)[-*_]{3,}(?=\s|$)/g, "\n\n");

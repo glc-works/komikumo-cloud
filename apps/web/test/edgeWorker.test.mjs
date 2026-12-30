@@ -252,7 +252,7 @@ test("trailing slashes and legacy routes return 301 permanent redirects and /lib
   assert.equal(libRes.headers.get("x-robots-tag"), "noindex, nofollow");
 });
 
-test("/sitemap.xml merges static pages with /v1/sitemap fast path and falls back cleanly to paginated /v1/works", async () => {
+test("/sitemap.xml merges static pages with /v1/sitemap and answers 503 instead of a partial sitemap when the API fails", async () => {
   const fastRes = await handleEdgeRequest(
     new Request("https://komikumo.com/sitemap.xml"),
     makeEnv(),
@@ -280,30 +280,23 @@ test("/sitemap.xml merges static pages with /v1/sitemap fast path and falls back
   assert.ok(fastXml.includes("<loc>https://komikumo.com/l/editors-picks</loc>"));
   assert.ok(fastXml.includes("<loc>https://komikumo.com/creators/kumo-original</loc>"));
 
-  // Fallback when /v1/sitemap is not yet deployed (404)
-  const fallbackRes = await handleEdgeRequest(
-    new Request("https://komikumo.com/sitemap.xml"),
-    makeEnv(),
-    {},
-    async (url) => {
-      if (url.includes("/v1/sitemap")) return new Response("", { status: 404 });
-      if (url.includes("/v1/works?limit=60&offset=0")) {
-        return new Response(JSON.stringify({ works: [{ workId: "wrk_fallback" }] }), {
-          status: 200,
-        });
-      }
-      if (url.includes("/v1/works?"))
-        return new Response(JSON.stringify({ works: [] }), { status: 200 });
-      if (url.includes("/v1/lists?"))
-        return new Response(JSON.stringify({ lists: [] }), { status: 200 });
-      if (url.includes("/v1/creators/series"))
-        return new Response(JSON.stringify({ series: [] }), { status: 200 });
-      return new Response("", { status: 404 });
-    },
-  );
-  assert.equal(fallbackRes.status, 200);
-  const fallbackXml = await fallbackRes.text();
-  assert.ok(fallbackXml.includes("<loc>https://komikumo.com/work/wrk_fallback</loc>"));
+  const realError = console.error;
+  console.error = () => {};
+  try {
+    for (const path of ["/sitemap.xml", "/sitemap-static.xml", "/sitemap-works-1.xml"]) {
+      const res = await handleEdgeRequest(
+        new Request(`https://komikumo.com${path}`),
+        makeEnv(),
+        {},
+        async () => new Response("", { status: 500 }),
+      );
+      assert.equal(res.status, 503, path);
+      assert.equal(res.headers.get("retry-after"), "120");
+      assert.equal(res.headers.get("cache-control"), "no-store");
+    }
+  } finally {
+    console.error = realError;
+  }
 });
 
 test("public/_headers security headers stay in sync with shared worker/sitePolicy.mjs", async () => {
@@ -557,4 +550,21 @@ test("link previews get the same clean synopsis as the app", async () => {
   const html = await res.text();
   assert.ok(html.includes('<meta name="description" content="A hero rises." />'));
   assert.ok(html.includes("<p>A hero rises.</p>"));
+});
+
+test("a synopsis made of endless labels cannot stall the edge worker", async () => {
+  const started = performance.now();
+  const res = await handleEdgeRequest(
+    new Request("https://komikumo.com/work/wrk_slow"),
+    makeEnv(),
+    {},
+    async () =>
+      Response.json({
+        workId: "wrk_slow",
+        canonicalTitle: "Slow",
+        synopsis: `${"**a:** ".repeat(280)}x`,
+      }),
+  );
+  assert.equal(res.status, 200);
+  assert.ok(performance.now() - started < 1000);
 });
