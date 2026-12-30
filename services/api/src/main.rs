@@ -23,7 +23,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use crate::admin::AdminConfig;
 use crate::auth::{AuthVerifier, OidcConfig};
-use crate::creators::CreatorBackend;
+use crate::creators::{creator_quota_from_env, CreatorBackend};
 use crate::media::MediaStore;
 use crate::metrics::ApiMetrics;
 use crate::pg_store::PgCatalogStore;
@@ -99,6 +99,7 @@ async fn main() {
         store,
         creators: Arc::new(creators),
         media,
+        creator_quota_bytes: creator_quota_from_env(),
         auth: AuthVerifier::new(oidc_cfg),
         rate_limiter: WriteRateLimiter::default(),
         inspect_semaphore: Arc::new(tokio::sync::Semaphore::new(INSPECT_SITE_MAX_CONCURRENT)),

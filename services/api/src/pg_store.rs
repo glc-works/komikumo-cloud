@@ -87,6 +87,7 @@ const MIGRATION_0011: &str = include_str!("../migrations/0011_catalog_proposals.
 const MIGRATION_0012: &str = include_str!("../migrations/0012_perf_rollups_and_tag_keys.sql");
 const MIGRATION_0013: &str = include_str!("../migrations/0013_work_redirects.sql");
 const MIGRATION_0014: &str = include_str!("../migrations/0014_creator_original.sql");
+const MIGRATION_0015: &str = include_str!("../migrations/0015_relist_creator_chapters.sql");
 
 /// Holds a PostgreSQL session advisory lock on a dedicated pooled connection until released or dropped.
 pub struct PgAdvisoryLock {
@@ -140,6 +141,7 @@ impl PgCatalogStore {
         sqlx::raw_sql(MIGRATION_0012).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0013).execute(&pool).await?;
         sqlx::raw_sql(MIGRATION_0014).execute(&pool).await?;
+        sqlx::raw_sql(MIGRATION_0015).execute(&pool).await?;
         let merges_duplicates =
             std::env::var("MSYNC_MERGE_DUPLICATE_WORKS").ok().as_deref() == Some("1");
         Ok(Self {
@@ -1365,51 +1367,7 @@ impl PgCatalogStore {
 
         let now = now_ms();
         let mut tx = self.pool.begin().await?;
-        let mut synced_count = 0usize;
-
-        for item in chapters.into_iter().take(MAX_CHAPTER_SYNC_BATCH) {
-            let Some(ch_num) = sanitize_chapter_number(item.chapter_number) else {
-                continue;
-            };
-            let vol = item.volume_number.and_then(sanitize_chapter_number);
-            let title = sanitize_chapter_title(item.chapter_title.as_deref());
-            let published = sanitize_published_at(item.published_at_ms);
-
-            sqlx::query(
-                r#"
-                INSERT INTO work_chapters (
-                    work_id, chapter_number, volume_number, chapter_title, published_at_ms, updated_at_ms
-                )
-                VALUES ($1, $2, $3, $4, $5, $6)
-                ON CONFLICT (work_id, chapter_number)
-                DO UPDATE SET
-                    volume_number = COALESCE(work_chapters.volume_number, EXCLUDED.volume_number),
-                    chapter_title = CASE
-                        WHEN work_chapters.chapter_title = '' THEN EXCLUDED.chapter_title
-                        ELSE work_chapters.chapter_title
-                    END,
-                    published_at_ms = COALESCE(work_chapters.published_at_ms, EXCLUDED.published_at_ms),
-                    updated_at_ms = EXCLUDED.updated_at_ms
-                "#,
-            )
-            .bind(work_id)
-            .bind(ch_num)
-            .bind(vol)
-            .bind(&title)
-            .bind(published)
-            .bind(now)
-            .execute(&mut *tx)
-            .await?;
-            synced_count += 1;
-        }
-
-        if synced_count > 0 {
-            sqlx::query("UPDATE canonical_works SET updated_at_ms = $2 WHERE work_id = $1")
-                .bind(work_id)
-                .bind(now)
-                .execute(&mut *tx)
-                .await?;
-        }
+        let synced_count = upsert_work_chapters(&mut tx, work_id, chapters, now).await?;
 
         let total_chapters: i64 =
             sqlx::query_scalar("SELECT COUNT(*)::bigint FROM work_chapters WHERE work_id = $1")
@@ -4200,6 +4158,61 @@ async fn follow_item_redirects(
     }
 }
 
+/// Adds chapters to a work, filling in only what the catalog doesn't know about them yet.
+pub(crate) async fn upsert_work_chapters(
+    conn: &mut PgConnection,
+    work_id: &str,
+    chapters: Vec<ChapterMetadataInput>,
+    now: i64,
+) -> Result<usize, sqlx::Error> {
+    let mut synced_count = 0usize;
+
+    for item in chapters.into_iter().take(MAX_CHAPTER_SYNC_BATCH) {
+        let Some(ch_num) = sanitize_chapter_number(item.chapter_number) else {
+            continue;
+        };
+        let vol = item.volume_number.and_then(sanitize_chapter_number);
+        let title = sanitize_chapter_title(item.chapter_title.as_deref());
+        let published = sanitize_published_at(item.published_at_ms);
+
+        sqlx::query(
+            r#"
+            INSERT INTO work_chapters (
+                work_id, chapter_number, volume_number, chapter_title, published_at_ms, updated_at_ms
+            )
+            VALUES ($1, $2, $3, $4, $5, $6)
+            ON CONFLICT (work_id, chapter_number)
+            DO UPDATE SET
+                volume_number = COALESCE(work_chapters.volume_number, EXCLUDED.volume_number),
+                chapter_title = CASE
+                    WHEN work_chapters.chapter_title = '' THEN EXCLUDED.chapter_title
+                    ELSE work_chapters.chapter_title
+                END,
+                published_at_ms = COALESCE(work_chapters.published_at_ms, EXCLUDED.published_at_ms),
+                updated_at_ms = EXCLUDED.updated_at_ms
+            "#,
+        )
+        .bind(work_id)
+        .bind(ch_num)
+        .bind(vol)
+        .bind(&title)
+        .bind(published)
+        .bind(now)
+        .execute(&mut *conn)
+        .await?;
+        synced_count += 1;
+    }
+
+    if synced_count > 0 {
+        sqlx::query("UPDATE canonical_works SET updated_at_ms = $2 WHERE work_id = $1")
+            .bind(work_id)
+            .bind(now)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(synced_count)
+}
+
 fn is_unique_violation(err: &sqlx::Error) -> bool {
     match err {
         sqlx::Error::Database(db_err) => db_err.code().as_deref() == Some("23505"),
@@ -4448,7 +4461,7 @@ mod pg_tests {
         let creators = crate::creators::CreatorBackend::postgres(store.pool());
         let asset_id = format!("ast_{}", Uuid::new_v4().simple());
         creators
-            .record_media(&asset_id, "creator-sub-1", "image/png", 1024)
+            .reserve_media(&asset_id, "creator-sub-1", "image/png", 1024, 4096)
             .await
             .expect("record media");
         let series = creators
@@ -4485,6 +4498,7 @@ mod pg_tests {
 
         let ch = creators
             .create_chapter(
+                &crate::store::CatalogBackend::postgres(store.clone()),
                 &series.series_id,
                 "creator-sub-1",
                 crate::creators::CreateChapterRequest {

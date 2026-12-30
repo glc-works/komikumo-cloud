@@ -1211,6 +1211,17 @@ impl CatalogStore {
         Some(list)
     }
 
+    pub fn remove_work_chapter(&self, work_id: &str, number: f64, title: &str, published: i64) {
+        let mut guard = self.works.write().expect("catalog lock");
+        if let Some(record) = guard.get_mut(work_id) {
+            record.chapters.retain(|key, ch| {
+                *key != chapter_key(number)
+                    || ch.chapter_title != title
+                    || ch.published_at_ms != Some(published)
+            });
+        }
+    }
+
     pub fn sync_work_chapters(
         &self,
         work_id: &str,
